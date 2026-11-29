@@ -1768,7 +1768,11 @@ async function servedRequest(sql, page, kind, at, size) {
       if (ac?.signal.aborted) throw new DOMException("superseded", "AbortError");
     }
     if (r.status === 409) throw new DOMException("superseded", "AbortError");
-    if (r.status === 401) embedPost("expired"); // #771: the host mints a new token
+    if (r.status === 401) {
+      embedPost("expired"); // #771: the host mints a new token
+      servedSignedOut(await r.text());
+      throw new Error(SIGNED_OUT);
+    }
     if (!r.ok) throw new Error(await r.text());
     const tag = r.headers.get("X-Anofox-Deps");
     if (tag && window.__served.depsTag && tag !== window.__served.depsTag && !servedDepsOff) {
@@ -16683,9 +16687,29 @@ function errorDetail(msg) {
     .join("\n")
     .trim();
 }
+// #1392: a 401 means the viewer's session or sign-in has ended — said once,
+// above the dashboard, in the server's words; each panel only points there.
+const SIGNED_OUT = "dp-signed-out";
+function servedSignedOut(msg) {
+  if (document.getElementById(SIGNED_OUT)) return;
+  const bar = document.createElement("div");
+  bar.id = SIGNED_OUT;
+  bar.className = "dp-signed-out";
+  bar.setAttribute("role", "alert");
+  const t = String(msg || "").replace(/^unauthorized:\s*/i, "").trim() || "Your session has ended.";
+  bar.textContent = t[0].toUpperCase() + t.slice(1);
+  const dash = document.querySelector(".dash");
+  if (dash) dash.before(bar);
+  else document.body.prepend(bar);
+}
 function mkErrorBody(e, sql) {
   const box = document.createElement("div");
   box.className = "dp-err";
+  if (String(e).includes(SIGNED_OUT)) {
+    box.classList.add("dp-err-signed-out");
+    box.textContent = "Not loaded: signed out (see the note above).";
+    return box;
+  }
   const head = document.createElement("div");
   head.className = "dp-err-head";
   head.textContent = "Couldn't load this panel";
