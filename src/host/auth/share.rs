@@ -346,12 +346,18 @@ impl Share {
     }
 
     /// The page session in `token`: signed by us for a dashboard that is still
-    /// shared, with the password it has now.
+    /// shared, with the password it has now. Its claims, groups and locked
+    /// variables are the dashboard's current ones, not the token's (#1413: a
+    /// config that narrows them applies to pages already open).
     pub fn verify_page(&self, token: &str) -> Result<super::session::Session, &'static str> {
         let mut last = "bad_audience";
         for (id, d) in &self.dashboards {
             match self.sessions.verify(&aud_for(PAGE_AUD, &d.access), token) {
-                Ok(s) if s.scope.dashboards.as_deref() == Some(&[id.clone()][..]) => return Ok(s),
+                Ok(mut s) if s.scope.dashboards.as_deref() == Some(&[id.clone()][..]) => {
+                    s.claims = d.claims.clone();
+                    s.scope = d.scope.clone();
+                    return Ok(s);
+                }
                 // public dashboards share one audience: try the next one
                 Ok(_) => last = "out_of_scope",
                 Err("bad_audience") => {}
@@ -792,6 +798,33 @@ mod tests {
         let (pub_page, _) = s3.page_session("pub").unwrap();
         assert!(s3.verify_page(&pub_page).is_ok());
         assert!(s2.verify_page(&pub_page).is_err());
+    }
+
+    #[test]
+    fn an_open_page_takes_the_current_claims_and_vars() {
+        // #1413: narrowing a public share's vars / groups / claims applies
+        // to a page session issued before (no password to rotate)
+        let key = "k".repeat(40);
+        let env = |_: &str| Some(key.clone());
+        let share = |v: Value| Share::from_json(v.as_object().unwrap(), &env).unwrap();
+        let before = share(
+            json!({"mode": "share", "session_secret_env": "SHARE_SESSION",
+            "dashboards": {"sales": {"access": "public", "groups": ["partner"],
+                                     "claims": {"tenant": "acme"}, "vars": {"region": "EU"}}}}),
+        );
+        let (page, _) = before.page_session("sales").unwrap();
+        let s = before.verify_page(&page).unwrap();
+        assert_eq!(s.claims.groups, ["partner"]);
+        assert_eq!(s.scope.vars, [("region".to_string(), "'EU'".to_string())]);
+        let after = share(
+            json!({"mode": "share", "session_secret_env": "SHARE_SESSION",
+            "dashboards": {"sales": {"access": "public", "vars": {"region": "US"}}}}),
+        );
+        let s = after.verify_page(&page).unwrap();
+        assert!(s.claims.groups.is_empty());
+        assert!(s.claims.attrs.is_empty());
+        assert_eq!(s.scope.vars, [("region".to_string(), "'US'".to_string())]);
+        assert_eq!(s.scope.dashboards, Some(vec!["sales".to_string()]));
     }
 
     #[test]

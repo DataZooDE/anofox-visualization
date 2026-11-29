@@ -112,6 +112,19 @@ pub struct Denied {
 }
 
 impl Denied {
+    /// The body of the `401` for this refusal (#1392): what ended, from the
+    /// method that refused (not a login proxy the server may not have).
+    pub fn message(&self) -> &'static str {
+        match self.method {
+            Some("embed" | "share") => "unauthorized: your session has ended — open the link again",
+            Some("oidc") => "unauthorized: your sign-in has ended — sign in again",
+            Some("proxy") => access::UNAUTHORIZED,
+            // (a bearer credential gets the generic text whether JWT or API
+            // keys refused it, so a probe can't tell which are configured)
+            _ => "unauthorized: sign in to open this dashboard",
+        }
+    }
+
     /// The refusal is the server's (its revocation file can't be trusted
     /// right now): `503` with `Retry-After`, no login redirect.
     pub fn unavailable(&self) -> Option<Reply> {

@@ -2571,7 +2571,7 @@ fn route_serve(
                     if let Some(rep) = auth.login_redirect(&r, &d) {
                         return send(req, rep);
                     }
-                    return reply(req, 401, access::UNAUTHORIZED);
+                    return reply(req, 401, d.message());
                 }
             }
         }

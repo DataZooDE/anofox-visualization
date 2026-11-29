@@ -162,6 +162,9 @@ try {
   const after = await a.text();
   check(panelStatus.length > 0 && panelStatus.every((s) => s === 401), `alice: her open page's next panel requests are refused (${panelStatus})`);
   check(none(after, OWN.bob), "alice: her expired page shows no other viewer's rows");
+  // #1392: the page says once that the session ended, and not "login proxy"
+  const notes = await a.page.evaluate(() => [...document.querySelectorAll(".dp-signed-out")].map((e) => e.textContent));
+  check(notes.length === 1 && /session has ended/i.test(notes[0]) && !/login proxy/i.test(await a.page.evaluate(() => document.body.innerText)), `alice: one "session has ended" note, no login-proxy hint (${JSON.stringify(notes)})`);
 
   // 3. bob, right after, on the same (warm) server
   const b = await open("bob");

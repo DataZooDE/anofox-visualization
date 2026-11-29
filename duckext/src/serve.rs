@@ -9074,7 +9074,7 @@ fn route_locked(st: &Locked, mut req: Request, path: &str, info: &mut LogInfo) -
                     if let Some(rep) = auth.login_redirect(&r, &d) {
                         return send(req, rep);
                     }
-                    return reply(req, 401, access::UNAUTHORIZED);
+                    return reply(req, 401, d.message());
                 }
             }
         }
