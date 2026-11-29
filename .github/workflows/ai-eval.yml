@@ -41,7 +41,10 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    # The full set runs one question at a time: 147.5 min on 11-16, and the
+    # 11-23 run hit the old 150 min limit and was cancelled with nothing
+    # reported (its spend wasted). 300 leaves room; GitHub's cap is 360.
+    timeout-minutes: 300
     permissions:
       contents: read
       issues: write
