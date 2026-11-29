@@ -41,11 +41,6 @@ const overview = readFileSync(path.join(docs, "start", "overview.mdx"), "utf8");
 assert.ok(overview.includes(`all ${roleRows.length} roles`), `start/overview.mdx: "all ${roleRows.length} roles"`);
 const readme = readFileSync(path.join(root, "README.md"), "utf8");
 assert.ok(readme.includes(`${kinds} chart kinds`), `README.md: "${kinds} chart kinds"`);
-// …and so do the overview page's and the README's (#1422)
-const overview = readFileSync(path.join(docs, "start", "overview.mdx"), "utf8");
-assert.ok(overview.includes(`all ${roleRows.length} roles`), `start/overview.mdx: "all ${roleRows.length} roles"`);
-const readme = readFileSync(path.join(root, "README.md"), "utf8");
-assert.ok(readme.includes(`${kinds} chart kinds`), `README.md: "${kinds} chart kinds"`);
 
 // The docs' own dashboards (showcase/shots/*.sql) are the SQL their pages show, and lint clean.
 const shots = path.join(root, "website", "showcase", "shots");
