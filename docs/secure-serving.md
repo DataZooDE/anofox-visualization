@@ -3184,6 +3184,10 @@ How it works:
   at most 4 checks at a time (`503`). Counted per replica. A password check
   takes PBKDF2-HMAC-SHA256 with 600,000 iterations. Behind a reverse proxy
   every viewer has the proxy's address: limit failed `POST /share/*` there too.
+- An open page's session carries no rights of its own: each request takes
+  the dashboard's `groups`, `claims` and `vars` from the configuration the
+  server runs now. A restart with narrower (or wider) ones applies to pages
+  already open, until their session ends.
 - Other logins come first: a viewer who also signed in another way (OIDC, a
   token, an embed link) is that identity on a shared dashboard too.
 - The audit log records `share_login` (`ok`, `wrong_password`,

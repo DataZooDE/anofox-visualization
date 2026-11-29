@@ -118,9 +118,9 @@ impl Denied {
         match self.method {
             Some("embed" | "share") => "unauthorized: your session has ended — open the link again",
             Some("oidc") => "unauthorized: your sign-in has ended — sign in again",
-            Some("jwt") => "unauthorized: the sign-in token was refused — sign in again",
-            Some("api_key") => "unauthorized: the API key was refused",
             Some("proxy") => access::UNAUTHORIZED,
+            // (a bearer credential gets the generic text whether JWT or API
+            // keys refused it, so a probe can't tell which are configured)
             _ => "unauthorized: sign in to open this dashboard",
         }
     }
