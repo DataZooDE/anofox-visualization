@@ -32,7 +32,7 @@ builder runs on DuckDB-Wasm, nothing to install.
 
 ## What you can do
 
-- **Draw charts in SQL.** 36 chart kinds (bars, lines, scatter, heatmaps, waterfalls, Sankey, Gantt, diagrams and factor graphs …) and maps (countries and regions built in, or your own geometry), as SVG from any query. [Chart catalogue](https://datazoode.github.io/anofox-visualization/build/charts/)
+- **Draw charts in SQL.** 42 chart kinds (bars, lines, scatter, heatmaps, waterfalls, Sankey, Gantt, diagrams and factor graphs …) and maps (countries and regions built in, or your own geometry), as SVG from any query. [Chart catalogue](https://datazoode.github.io/anofox-visualization/build/charts/)
 - **Build dashboards from a `.sql` file.** KPI tiles, tables, inputs (`getvariable`), tabs, cross-filtering, drill-down and share links. [Building dashboards](https://datazoode.github.io/anofox-visualization/build/)
 - **Author in the browser.** The builder edits and renders on DuckDB-Wasm or against your own database (`anofox_serve`). [Authoring](https://datazoode.github.io/anofox-visualization/deploy/authoring/)
 - **Publish without a server.** Static HTML, one SVG, or a whole static site (`dashboard --site`). [Static site](https://datazoode.github.io/anofox-visualization/deploy/static-site/)
@@ -49,7 +49,7 @@ builder runs on DuckDB-Wasm, nothing to install.
 - **DuckDB 1.5.6 is the release target.** 2.0 is built and tested in CI (non-blocking); the pin moves with 2.0.1.
 - **No drag-and-drop.** Dashboards are SQL. The builder helps you write it; it doesn't hide it.
 - **The AI assistant is off** unless an installation turns it on, and it then uses your own Claude API key. It is still being evaluated.
-- **Plugins are new.** The `dashboard` CLI, `serve` (builds with the `plugins` feature) and the browser builder load them; the DuckDB extension follows ([#1213](https://github.com/DataZooDE/anofox-visualization/issues/1213)). The release builds don't enable them yet, and the interface may still change.
+- **Plugins are new.** The `dashboard` CLI, `serve`, the DuckDB extension and the browser builder load them, and the releases ship plugin `.wasm` files; the plugin interface may still change.
 
 ## Quick start
 

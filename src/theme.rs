@@ -4,7 +4,7 @@
 //! HTML export (plan T1/T8).
 //!
 //! A theme is selected or defined in SQL with `::THEME` (a built-in name, a
-//! stack `'acme+dark'`, or a JSON object, e.g. `SELECT content::THEME FROM
+//! stack of built-ins `'colorblind+dark'`, or a JSON object, e.g. `SELECT content::THEME FROM
 //! read_text('acme.json')`), with `dashboard --theme` / `serve --theme`, or for
 //! the SQL macros with `SET VARIABLE anofox_theme = …`. It resolves to a
 //! [`ThemeSet`]: a light and a dark [`ResolvedTheme`] plus a [`Mode`] that says
@@ -488,8 +488,8 @@ fn did_you_mean(name: &str) -> String {
     }
 }
 
-/// Resolve a theme spec: a built-in name, a stack `a+b` (`'acme+dark'` =
-/// the light look of `acme` with a dark variant, following the viewer), or a
+/// Resolve a theme spec: a built-in name, a stack of built-ins `a+b` (`'colorblind+dark'` =
+/// colorblind with a dark variant, following the viewer), or a
 /// JSON object (leading `{`). An empty spec is the default (`light`).
 pub fn resolve(spec: &str) -> Result<ThemeSet, String> {
     let spec = spec.trim();

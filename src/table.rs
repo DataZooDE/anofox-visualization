@@ -523,8 +523,9 @@ pub fn profile_column(spec: &ColumnSpec, values: &[Cell], locale: &Locale) -> Co
         let word = scale_word(word, locale);
         let label = format!("{pre}{word}{post}")
             .replace('\u{a0}', " ")
-            .trim()
-            .to_string();
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let in_head = !label.is_empty() && spec.many && !name.contains(&label);
         Unit {
             div,
@@ -575,26 +576,25 @@ pub fn profile_column(spec: &ColumnSpec, values: &[Cell], locale: &Locale) -> Co
     }
 }
 
-/// The scale word of a unit in the locale (`M` → ` Mio.` in German).
+/// The scale word of a unit in the locale, from its compact units, so a
+/// header reads like the locale's KPIs (`M` → ` Mio.` in German, ` mln` in
+/// Polish). English writes it against the symbol (`€M`); a locale without a
+/// word at that step keeps the English letter (`Tsd.` for German thousands).
 fn scale_word(w: &str, l: &Locale) -> String {
-    if w.is_empty() {
-        return String::new();
+    if w.is_empty() || l.tag.starts_with("en") {
+        return w.into();
     }
-    match l.tag {
-        "de-DE" => match w {
-            "K" => "\u{a0}Tsd.",
-            "M" => "\u{a0}Mio.",
-            _ => "\u{a0}Mrd.",
-        }
-        .into(),
-        "fr-FR" => match w {
-            "K" => "\u{a0}k",
-            "M" => "\u{a0}M",
-            _ => "\u{a0}Md",
-        }
-        .into(),
-        _ => w.into(),
-    }
+    let i = match w {
+        "K" => 0,
+        "M" => 1,
+        _ => 2,
+    };
+    let word = match l.compact[i] {
+        "" if i == 0 && l.tag.starts_with("de") => "Tsd.",
+        "" => w,
+        u => u,
+    };
+    format!("\u{a0}{word}")
 }
 
 /// How negative numbers read (theme `chrome.negatives`).
@@ -921,6 +921,20 @@ pub fn count_text(n: usize, l: &Locale) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1428: a table header's scale word is the locale's own, as its KPIs.
+    #[test]
+    fn scale_words_come_from_the_locale() {
+        let w = |t: &str, u: &str| scale_word(u, &Locale::from_tag(t).unwrap());
+        assert_eq!(w("en-US", "M"), "M");
+        assert_eq!(w("de-DE", "K"), "\u{a0}Tsd.");
+        assert_eq!(w("de-DE", "M"), "\u{a0}Mio.");
+        assert_eq!(w("de-DE", "B"), "\u{a0}Mrd.");
+        assert_eq!(w("fr-FR", "B"), "\u{a0}Md");
+        assert_eq!(w("de-AT", "M"), "\u{a0}Mio.");
+        assert_eq!(w("pl-PL", "M"), "\u{a0}mln");
+        assert_eq!(w("es-ES", "B"), "\u{a0}B");
+    }
 
     /// #884: `::PVALUE` and `::SCIENTIFIC`.
     #[test]

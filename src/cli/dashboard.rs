@@ -49,7 +49,7 @@ fn kpi_size_json(
 const USAGE: &str = "usage:\n  \
      dashboard <file.sql> [out.html] [--theme T] [--dark] [--data <dir>]\n  \
                                              render to interactive HTML (T: a built-in theme,\n  \
-                                             'acme+dark', or a theme .json file); --data sets\n  \
+                                             'colorblind+dark', or a theme .json file); --data sets\n  \
                                              getvariable('anofox_data'), as a locked server\n  \
      dashboard --svg <file.sql> [out.svg] [--theme T] [--dark] [--width N] [--data <dir>]\n  \
                                              render the whole dashboard headless to one SVG\n  \
@@ -1565,7 +1565,7 @@ fn cmd_svg(args: &[String]) {
 }
 
 /// `--theme` value: a `.json` path is read (a theme definition file),
-/// anything else is a theme spec (`dark`, `acme+dark`, inline JSON).
+/// anything else is a theme spec (`dark`, `colorblind+dark`, inline JSON).
 fn theme_spec_arg(v: &str) -> String {
     if v.ends_with(".json") && std::path::Path::new(v).exists() {
         std::fs::read_to_string(v).unwrap_or_else(|e| {

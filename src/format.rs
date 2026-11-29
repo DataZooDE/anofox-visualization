@@ -449,10 +449,23 @@ impl Locale {
         let date = self.date.replace('Y', y).replace('M', m).replace('D', d);
         let rest = &s[10..];
         let time = rest.trim_start_matches(['T', ' ']);
+        // Only a time may follow the date (`14:30`, `14:30:00.123+01`); text
+        // that merely starts with a date (`2026-10-15 Ärger …`) is not one.
+        let t = time.as_bytes();
+        let is_time = t.len() >= 5
+            && t[..2].iter().all(u8::is_ascii_digit)
+            && t[2] == b':'
+            && t[3..5].iter().all(u8::is_ascii_digit);
+        if !time.is_empty() && !is_time {
+            return iso.to_string();
+        }
         if time.is_empty() || time.trim_start_matches("00:00:00").is_empty() {
             date
         } else {
-            format!("{date} {}", &time[..time.len().min(8)])
+            // `HH:MM:SS`; the text after it may be anything (non-ASCII
+            // too), so cut on a char boundary.
+            let end = time.char_indices().nth(8).map_or(time.len(), |(i, _)| i);
+            format!("{date} {}", &time[..end])
         }
     }
 }
@@ -661,10 +674,14 @@ fn compact_l(n: f64, l: &Locale) -> String {
     if round1(a) < mags[first] {
         return grouped(n, if first == 0 { 1 } else { 0 });
     }
-    // English-style locales (en-US, en-GB, en-IE: `.` decimal) write the
-    // compact unit right against the number (`53.8M`); continental locales
-    // (`,` decimal) put a space before it (`53,8 Mio.`, `1,2 M`).
-    let sep = if l.decimal == '.' { "" } else { UNIT_SPACE };
+    // English locales (en-US, en-GB, en-IE) write the compact unit right
+    // against the number (`53.8M`); every other locale puts a space before
+    // it (`53,8 Mio.`, `1,2 M`, de-CH `1.2 Mio.`), as Intl does.
+    let sep = if l.tag.starts_with("en") {
+        ""
+    } else {
+        UNIT_SPACE
+    };
     let units: Vec<(f64, String)> = mags
         .iter()
         .zip(l.compact.iter())
@@ -679,8 +696,10 @@ fn compact_l(n: f64, l: &Locale) -> String {
         .rposition(|(s, _)| round1(a) >= *s)
         .unwrap_or(0);
     let mut scaled = round1(a / UNITS[k].0);
-    // Re-pick the unit after rounding, so 999_950 → "1M" (not "1000K").
-    if scaled >= 1e3 && k + 1 < UNITS.len() {
+    // Re-pick the unit after rounding, so 999_950 → "1M" (not "1000K"),
+    // only into the next magnitude: a locale without a unit there (es-ES
+    // has none for 1e9) stays at its last one, `2500 M`, as Intl does.
+    if scaled >= 1e3 && k + 1 < UNITS.len() && UNITS[k + 1].0 == UNITS[k].0 * 1e3 {
         k += 1;
         scaled = round1(a / UNITS[k].0);
     }
@@ -1130,5 +1149,56 @@ mod cldr_1358_tests {
         let es = Locale::from_tag("es-ES").unwrap();
         assert_eq!(format_number_l(1234.5, MetricFmt::Plain, &es), "1234,5");
         assert_eq!(format_number_l(12345.0, MetricFmt::Plain, &es), "12.345");
+    }
+
+    #[test]
+    fn a_locale_without_a_unit_stays_at_its_last_one() {
+        // #1423: es-ES / es-MX have no unit for 1e9 — Intl gives `2500 M`
+        let es = Locale::from_tag("es-ES").unwrap();
+        assert_eq!(format_number_l(2.5e9, MetricFmt::Compact, &es), "2500 M");
+        assert_eq!(
+            format_number_l(999.0e9, MetricFmt::Compact, &es),
+            "999.000 M"
+        );
+        assert_eq!(format_number_l(2.5e12, MetricFmt::Compact, &es), "2,5 B");
+        let mx = Locale::from_tag("es-MX").unwrap();
+        assert_eq!(format_number_l(2.5e9, MetricFmt::Compact, &mx), "2,500 M");
+        // every locale: a value never prints as 0 in compact notation
+        for t in Locale::TAGS {
+            let l = Locale::from_tag(t).unwrap();
+            for e in 3..=14 {
+                let n = 2.5 * 10f64.powi(e);
+                let out = format_number_l(n, MetricFmt::Compact, &l);
+                assert!(
+                    out.starts_with(|c: char| c.is_ascii_digit() && c != '0'),
+                    "{t} {n}: {out}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_english_writes_the_compact_unit_without_a_space() {
+        // #1428: de-CH, it-CH, es-MX use a `.` decimal but are not English
+        let f =
+            |t: &str, n: f64| format_number_l(n, MetricFmt::Compact, &Locale::from_tag(t).unwrap());
+        assert_eq!(f("de-CH", 1.2e6), "1.2 Mio.");
+        assert_eq!(f("it-CH", 2.5e9), "2.5 Mld");
+        assert_eq!(f("es-MX", 1.2e6), "1.2 M");
+        assert_eq!(f("en-GB", 1.2e6), "1.2M");
+    }
+
+    #[test]
+    fn text_that_starts_with_a_date_is_not_a_date() {
+        // #1424: this used to panic (a byte slice inside `Ä`)
+        let de = Locale::DE_DE;
+        let note = "2026-10-15 Ärger über Lieferung";
+        assert_eq!(de.format_date(note), note);
+        assert_eq!(de.format_date("2026-10-15 14:30:00"), "15.10.2026 14:30:00");
+        assert_eq!(
+            de.format_date("2026-10-15T14:30:00.123ü"),
+            "15.10.2026 14:30:00"
+        );
+        assert_eq!(de.format_date("2026-10-15"), "15.10.2026");
     }
 }
