@@ -15503,8 +15503,18 @@ function makeControl(meta, bar) {
     input = document.createElement("input");
     input.type = meta.kind === "NUMBER" ? "number" : meta.kind === "DATE" ? "date" : "text";
     input.value = dpVars[meta.varname] ?? "";
+    // #1419: a change made in the field (Enter, an arrow key, a date picked)
+    // re-runs and rebuilds the controls; keep the keyboard in the new field.
+    // A change on leaving it (Tab, a click elsewhere) is followed by a blur
+    // while the field is still on the page: then the focus goes on.
+    const key = "in:" + meta.varname;
+    refocus(key, input);
     input.onchange = () => {
       dpVars[meta.varname] = input.value;
+      if (document.activeElement === input) {
+        dpRefocus = key;
+        input.addEventListener("blur", () => input.isConnected && dpRefocus === key && (dpRefocus = null), { once: true });
+      }
       run(false);
     };
   }
@@ -16038,12 +16048,19 @@ function storyChrome(dash, on, sql) {
     .reduce((n, t) => n + (t.match(/[A-Za-z]{2,}/g) || []).length, 0);
   const parts = dash.querySelectorAll(":scope > .tabwrap > .tabpane").length;
   add("p", "story-meta", [parts > 1 ? `${parts} parts` : "", words > 150 ? `${Math.max(1, Math.round(words / 220))} min read` : ""].filter(Boolean).join(" · "));
-  if (!hero.children.length) return;
-  dash.querySelector(":scope > .grid")?.before(hero);
+  // (no title and no parts: no opening, the rest still applies, #1434)
+  if (hero.children.length) dash.querySelector(":scope > .grid")?.before(hero);
   // the contents stay in view below the app's own bar, when it stays too
   const bar = document.querySelector("body > header");
   const fixed = bar && /^(sticky|fixed)$/.test(getComputedStyle(bar).position);
-  dash.style.setProperty("--story-top", `${fixed ? Math.round(bar.getBoundingClientRect().height) : 0}px`);
+  const measure = () => dash.style.setProperty("--story-top", `${fixed ? Math.round(bar.getBoundingClientRect().height) : 0}px`);
+  measure();
+  // #1420: the bar's height changes with the width (it wraps on a phone)
+  if (fixed && typeof ResizeObserver === "function") {
+    dash._storyTopRo?.disconnect();
+    dash._storyTopRo = new ResizeObserver(() => (dash.isConnected && dash.classList.contains("dp-story") ? measure() : dash._storyTopRo?.disconnect()));
+    dash._storyTopRo.observe(bar);
+  }
   const btns = [...dash.querySelectorAll(":scope > .tabbar > .tab-btn")];
   const panes = [...dash.querySelectorAll(":scope > .tabwrap > .tabpane")];
   // #1376: every part has an id (`#part-3` in the text jumps there) and a
@@ -16167,7 +16184,13 @@ function storyChrome(dash, on, sql) {
       if (caption) {
         const label = caption.textContent.replace(/:\s*$/, "").trim();
         const field = ctl.querySelector("input,select");
-        (field && !ctl.querySelector("[role=radio],[role=radiogroup] button") ? field : ctl).setAttribute("aria-label", label);
+        // #1418: buttons are named on their radiogroup, whose
+        // aria-labelledby pointed at the caption removed here
+        const group = ctl.querySelector("[role=radiogroup]");
+        if (group) {
+          if (caption.id && group.getAttribute("aria-labelledby") === caption.id) group.removeAttribute("aria-labelledby");
+          group.setAttribute("aria-label", label);
+        } else (field || ctl).setAttribute("aria-label", label);
         caption.remove();
       }
       ctl.classList.add("story-inline");
@@ -16179,55 +16202,88 @@ function storyChrome(dash, on, sql) {
     // same, slot and old control with it: the new control takes the old one's
     // place, so the sentence holds the one control that is live (no stale
     // copy there, no second one in the bar).
-    for (const slot of dash.querySelectorAll(":scope > .tabwrap .story-inline-slot[data-var]")) {
+    for (const slot of dash.querySelectorAll(":scope > :is(.tabwrap, .grid) .story-inline-slot[data-var]")) {
       const ctl = loose(slot.dataset.var);
       if (ctl) put(slot, ctl);
     }
-    for (const body of dash.querySelectorAll(":scope > .tabwrap .md-body")) {
+    for (const body of dash.querySelectorAll(":scope > :is(.tabwrap, .grid) .md-body")) {
       if (!body.textContent.includes("{{@")) continue;
       const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       const hits = [];
       for (let n = walk.nextNode(); n; n = walk.nextNode()) if (/\{\{@[A-Za-z_]\w*\}\}/.test(n.data)) hits.push(n);
-      for (const n of hits) {
-        const m = /\{\{@([A-Za-z_]\w*)\}\}/.exec(n.data);
-        const name = m[1].toLowerCase();
-        const ctl = loose(name);
-        if (!ctl) continue;
-        const rest = n.splitText(m.index);
-        rest.splitText(m[0].length);
-        const slot = document.createElement("span");
-        slot.className = "story-inline-slot";
-        slot.dataset.var = name;
-        rest.replaceWith(slot);
-        put(slot, ctl);
+      for (let n of hits) {
+        for (let m = /\{\{@([A-Za-z_]\w*)\}\}/.exec(n.data); m; m = /\{\{@([A-Za-z_]\w*)\}\}/.exec(n.data)) {
+          const name = m[1].toLowerCase();
+          const ctl = loose(name);
+          const placed = !ctl && dash.querySelector(`:scope > :is(.tabwrap, .grid) .story-inline-slot[data-var="${name}"]`);
+          if (!ctl && !placed) break;
+          const rest = n.splitText(m.index);
+          const after = rest.splitText(m[0].length);
+          const slot = document.createElement("span");
+          if (ctl) {
+            slot.className = "story-inline-slot";
+            slot.dataset.var = name;
+            rest.replaceWith(slot);
+            put(slot, ctl);
+          } else {
+            // #1417: one control per variable; a later `{{@name}}` shows its pick
+            slot.className = "story-inline-value";
+            slot.dataset.var = name;
+            rest.replaceWith(slot);
+          }
+          n = after;
+        }
       }
     }
+    // the picks a repeated `{{@name}}` shows, now and after each change
+    for (const v of dash.querySelectorAll(":scope > :is(.tabwrap, .grid) .story-inline-value[data-var]")) {
+      const ctl = dash.querySelector(`:scope > :is(.tabwrap, .grid) .story-inline-slot[data-var="${v.dataset.var}"] [data-varname]`);
+      const t = ctl ? pickText(ctl) : "";
+      if (v.textContent !== t) v.textContent = t;
+    }
+  };
+  // the value an input shows: the checked button's or option's text, a field's value
+  const pickText = (ctl) => {
+    const on = ctl.querySelector('[role=radio][aria-checked="true"]');
+    if (on) return on.textContent.trim();
+    const sel = ctl.querySelector("select");
+    if (sel) return sel.selectedOptions[0]?.textContent.trim() ?? "";
+    return ctl.querySelector("input")?.value ?? "";
   };
   // #1378: a chart with ::STORY steps scrolls instead of stepping — the
   // chart stays put while its captions pass by as text cards; the card at the
   // reading line is the step shown (above the first card: the overview)
   const scrolly = (panel) => {
     let box = panel.closest(".story-scrolly");
+    const raw = panel.querySelector(".panel-svg > svg[data-story]")?.getAttribute("data-story") || "[]";
+    let steps = [];
+    try {
+      steps = JSON.parse(raw);
+    } catch (_) {}
     if (!box) {
-      const svg = panel.querySelector(".panel-svg > svg[data-story]");
-      let steps = [];
-      try {
-        steps = JSON.parse(svg?.getAttribute("data-story") || "[]");
-      } catch (_) {}
       if (!steps.length) return;
       box = document.createElement("div");
       box.className = "story-scrolly";
       panel.before(box);
       const cards = document.createElement("div");
       cards.className = "story-steps";
-      steps.forEach((st, i) => {
-        const c = document.createElement("div");
-        c.className = "story-step";
-        c.dataset.step = String(i + 1);
-        c.textContent = st.t;
-        cards.appendChild(c);
-      });
       box.append(panel, cards);
+    }
+    // #1415: the cards follow the chart's steps — a re-run (another input
+    // value) can bring other captions and another number of steps
+    const cardBox = box.querySelector(":scope > .story-steps");
+    if (cardBox && cardBox._sig !== raw) {
+      cardBox._sig = raw;
+      cardBox.replaceChildren(
+        ...steps.map((st, i) => {
+          const c = document.createElement("div");
+          c.className = "story-step";
+          c.dataset.step = String(i + 1);
+          c.textContent = st.t;
+          return c;
+        }),
+      );
+      if (box._synced) box._sync?.();
     }
     // A phone has no room for a tall sticky card: there the chart's caption
     // and "How this is computed" are hidden in it and shown once after the
@@ -16269,6 +16325,7 @@ function storyChrome(dash, on, sql) {
     };
     addEventListener("scroll", onScroll, { passive: true });
     box._synced = true;
+    box._sync = sync;
     // a re-run disconnects it, and the next pass over the panels reconnects
     (dash._storyIos ||= []).push({ disconnect: () => (removeEventListener("scroll", onScroll), (box._synced = false)) });
     sync();
@@ -16281,7 +16338,7 @@ function storyChrome(dash, on, sql) {
   };
   foldAll();
   // a panel further down is drawn later, replacing its placeholder
-  const wrap = dash.querySelector(":scope > .tabwrap");
+  const wrap = dash.querySelector(":scope > .tabwrap") || dash.querySelector(":scope > .grid"); // (#1434: a story without ::TAB)
   if (wrap && typeof MutationObserver === "function") {
     dash._storyMo = new MutationObserver(foldAll);
     dash._storyMo.observe(wrap, { childList: true, subtree: true });
@@ -21305,11 +21362,21 @@ const SNAPSHOT_INPUTS_JS = `(function(){
     var b=e.target.closest('[role="radio"]'); var c=b&&ctl(b); if(!c)return;
     var name=c.dataset.varname, val=b.getAttribute('data-value');
     if(val===null)return;
+    var had=document.activeElement===b;
     show(name,val);
-    // the swapped panels may hold this input again (an input inside a sentence): mark the pick everywhere
-    [].forEach.call(document.querySelectorAll('[data-varname="'+name+'"] [role="radio"]'),function(o){o.setAttribute('aria-checked',o.getAttribute('data-value')===val?'true':'false');});
+    mark(name,val,had);
   });
-  document.addEventListener('change',function(e){var c=e.target.matches&&e.target.matches('select')&&ctl(e.target);if(c)show(c.dataset.varname,e.target.value);});
+  // the swapped panels may hold this input again (an input inside a
+  // sentence, #1416): mark the pick everywhere, a repeated {{@name}} too,
+  // and keep the keyboard on the input
+  function mark(name,val,focus){
+    var sel='[data-varname="'+name+'"]', pick='';
+    [].forEach.call(document.querySelectorAll(sel+' [role="radio"]'),function(o){var on=o.getAttribute('data-value')===val;o.setAttribute('aria-checked',on?'true':'false');o.tabIndex=on?0:-1;if(on)pick=o.textContent.trim();});
+    [].forEach.call(document.querySelectorAll(sel+' select'),function(s){s.value=val;var o=s.selectedOptions[0];if(o)pick=o.textContent.trim();});
+    [].forEach.call(document.querySelectorAll('.story-inline-value[data-var="'+name.toLowerCase()+'"]'),function(v){v.textContent=pick;});
+    if(focus){var f=document.querySelector(sel+' [role="radio"][aria-checked="true"]')||document.querySelector(sel+' select');if(f)f.focus();}
+  }
+  document.addEventListener('change',function(e){var c=e.target.matches&&e.target.matches('select')&&ctl(e.target);if(!c)return;var name=c.dataset.varname,val=e.target.value,had=document.activeElement===e.target;show(name,val);mark(name,val,had);});
 })();`;
 // A story's reading aids offline (#1367, #1376–#1381): the contents scroll
 // to their part and mark the one in view, the progress bar, #part-N links,
