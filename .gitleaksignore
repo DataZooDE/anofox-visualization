@@ -11,3 +11,13 @@ d389babe588ae6cba3368d0c5bd8b923768c7c82:deploy/compose.yaml:curl-auth-user:3
 d389babe588ae6cba3368d0c5bd8b923768c7c82:docs/deployment.md:curl-auth-user:239
 a21ab757e87a8c6adc8a5fba1281c6c3152fa4d0:duckext/scripts/test-locked-server.sh:generic-api-key:386
 c31f26ae46808b15bd0464d91101a68cbf850dc4:duckext/scripts/test-locked-server.sh:generic-api-key:473
+# 2026-11-29: Ask / assistant / agent-mode test fixtures (dummy tok-12345678,
+# 0123…-style test secrets for example.com config, key_env variable *names*).
+0587fa0544e31f76d11464504fc0ae633000c19d:tests/web/assist_openai_test.mjs:generic-api-key:116
+19dc44e45d6201fcbf874b2de0969144a6eae55a:src/host/ask/tests.rs:generic-api-key:947
+19dc44e45d6201fcbf874b2de0969144a6eae55a:src/host/ask/tests.rs:generic-api-key:952
+78582a006aed0edef39be08f64233156d392740c:duckext/src/serve.rs:generic-api-key:13783
+8d89b05f81016c6b7ce6084c8235b605c554f4c9:tests/serve_ask_b.rs:generic-api-key:132
+a8a2038a2a9a65ad93ef4f1f4eeb951a265d857f:tests/web/assist_openai_test.mjs:generic-api-key:108
+b9053074f8921459e2ea40586c2209fdd31fbe61:src/host/ask/tests.rs:generic-api-key:803
+d3f09bcbdf214046ddf7522d315bf80567b06023:duckext/src/serve.rs:generic-api-key:14017
