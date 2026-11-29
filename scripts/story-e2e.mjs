@@ -422,6 +422,13 @@ SELECT 'k is {{k}}'::MARKDOWN, getvariable('k') AS k;
   await page.waitForTimeout(300);
   const focus = await page.evaluate(() => ({ tag: document.activeElement?.tagName, v: document.activeElement?.closest?.("[data-varname]")?.dataset.varname }));
   check(focus.tag === "INPUT" && focus.v === "k", `(d) #1419 the focus stays in the number field (${JSON.stringify(focus)})`);
+  // …but a change made by leaving it (Tab) lets the focus go on
+  await page.locator('[data-varname="k"] input[type=number]').first().fill("7");
+  await page.keyboard.press("Tab");
+  await page.waitForFunction(() => /k is 7/.test(document.querySelector(".dash").textContent), null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const left = await page.evaluate(() => document.activeElement?.closest?.("[data-varname]")?.dataset.varname ?? document.activeElement?.tagName);
+  check(left !== "k", `(d) #1419 Tab out of the field is not pulled back (${left})`);
   // #1420: the contents bar's offset follows the app bar's height
   const top = async () => page.evaluate(() => [document.querySelector(".dash").style.getPropertyValue("--story-top"), Math.round(document.querySelector("body > header")?.getBoundingClientRect().height || 0)]);
   await page.setViewportSize({ width: 390, height: 800 });

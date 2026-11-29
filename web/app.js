@@ -15505,15 +15505,17 @@ function makeControl(meta, bar) {
     input.value = dpVars[meta.varname] ?? "";
     // #1419: a change made in the field (Enter, an arrow key, a date picked)
     // re-runs and rebuilds the controls; keep the keyboard in the new field.
-    // A change on leaving it (Tab, a click elsewhere) has blurred it by the
-    // next tick, and lets the focus go on.
-    refocus("in:" + meta.varname, input);
+    // A change on leaving it (Tab, a click elsewhere) is followed by a blur
+    // while the field is still on the page: then the focus goes on.
+    const key = "in:" + meta.varname;
+    refocus(key, input);
     input.onchange = () => {
       dpVars[meta.varname] = input.value;
-      setTimeout(() => {
-        if (document.activeElement === input) dpRefocus = "in:" + meta.varname;
-        run(false);
-      }, 0);
+      if (document.activeElement === input) {
+        dpRefocus = key;
+        input.addEventListener("blur", () => input.isConnected && dpRefocus === key && (dpRefocus = null), { once: true });
+      }
+      run(false);
     };
   }
   wrap.appendChild(input);
