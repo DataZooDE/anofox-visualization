@@ -369,6 +369,93 @@ SELECT x::XAXIS, (y + CASE coalesce(getvariable('scen'), 'calm') WHEN 'storm' TH
   await page.close();
 }
 
+// (d) the bug hunt of 2026-11-28 (#1414–#1420)
+{
+  const SQL = `-- @title Hunt
+-- @layout story
+SELECT 'Steps'::TAB;
+SELECT m ::BUTTONS, 'Mode'::LABEL FROM (VALUES ('two'), ('three')) v(m);
+SELECT 'In mode {{@m}} the chart has steps; again: {{@m}}.'::MARKDOWN;
+SELECT 'Cards'::TAB;
+SELECT c ::BUTTONS FROM (VALUES ('two'), ('three')) v(c);
+SELECT x::XAXIS, x * 2 AS y ::LINECHART,
+       CASE WHEN x = 1 THEN 'first of ' || coalesce(getvariable('c'), 'two') WHEN x = 2 THEN 'second' WHEN x = 3 AND getvariable('c') = 'three' THEN 'third' END ::STORY
+FROM range(1, 5) t(x);
+SELECT 'Numbers'::TAB;
+SELECT 3 AS k ::NUMBER;
+SELECT 'k is {{k}}'::MARKDOWN, getvariable('k') AS k;
+`;
+  const { page, errs } = await open(SQL);
+  // #1414: the story layout prints (the ::STORY stepper's print rule hid it)
+  await page.emulateMedia({ media: "print" });
+  const printed = await page.evaluate(() => getComputedStyle(document.querySelector(".dash")).display);
+  check(printed !== "none", `(d) #1414 the story prints (.dash display ${printed})`);
+  await page.emulateMedia({ media: "screen" });
+  // #1418: the inline buttons keep their name
+  const name = await page.evaluate(() => {
+    const g = document.querySelector(".story-inline-slot [role=radiogroup]");
+    const by = g?.getAttribute("aria-labelledby");
+    return { label: g?.getAttribute("aria-label"), dangling: !!by && !document.getElementById(by) };
+  });
+  check(name.label === "Mode" && !name.dangling, `(d) #1418 the inline radiogroup is named Mode (${JSON.stringify(name)})`);
+  // #1417: a repeated {{@m}} shows the pick, not the placeholder
+  const text = () => page.evaluate(() => document.querySelector(".story-inline-slot")?.closest(".md-body")?.textContent || "");
+  let t = await text();
+  check(!t.includes("{{@m}}") && /again: two/.test(t), `(d) #1417 a repeated {{@m}} shows the pick (${t.slice(0, 80)})`);
+  // #1417: …and follows it
+  await page.click('.story-inline-slot [role=radio][data-value="three"]');
+  await page.waitForFunction(() => /again: three/.test(document.querySelector(".story-inline-slot")?.closest(".md-body")?.textContent || ""), null, { timeout: 30000 }).catch(() => {});
+  t = await text();
+  check(/again: three/.test(t), `(d) #1417 the repeated pick follows the input (${t.slice(0, 80)})`);
+  // #1415: choosing 'three' (an input in the bar) brings new step cards
+  await page.click('[data-varname="c"] [role=radio][data-value="three"]');
+  await page.waitForFunction(() => document.querySelector(".panel-svg > svg[data-story]")?.getAttribute("data-story")?.includes("three"), null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  const cards = await page.$$eval(".story-steps > .story-step", (c) => c.map((x) => x.textContent));
+  check(cards.join(",") === "first of three,second,third", `(d) #1415 the step cards follow the input (${cards})`);
+  // #1419: Enter in a ::NUMBER field keeps the focus there after the re-run
+  const num = page.locator('[data-varname="k"] input[type=number]').first();
+  await num.focus();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => /k is 4/.test(document.querySelector(".dash").textContent), null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  const focus = await page.evaluate(() => ({ tag: document.activeElement?.tagName, v: document.activeElement?.closest?.("[data-varname]")?.dataset.varname }));
+  check(focus.tag === "INPUT" && focus.v === "k", `(d) #1419 the focus stays in the number field (${JSON.stringify(focus)})`);
+  // #1420: the contents bar's offset follows the app bar's height
+  const top = async () => page.evaluate(() => [document.querySelector(".dash").style.getPropertyValue("--story-top"), Math.round(document.querySelector("body > header")?.getBoundingClientRect().height || 0)]);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForTimeout(400);
+  const [cssTop, barH] = await top();
+  check(cssTop === `${barH}px` || cssTop === "0px", `(d) #1420 --story-top follows the bar after a resize (${cssTop} vs ${barH}px)`);
+  check(!errs.length, "(d) no page errors: " + errs.join(" | "));
+  await page.close();
+}
+
+// (e) #1416: a ::DROPDOWN inside a sentence, in the HTML export
+{
+  const SQL = `-- @title Drop
+-- @layout story
+SELECT 'Groups'::TAB;
+SELECT g ::DROPDOWN FROM (VALUES ('a'), ('b'), ('c')) v(g);
+SELECT 'Group {{@g}} has {{n}} rows.'::MARKDOWN, (SELECT count(*) FROM range(CASE coalesce(getvariable('g'), 'a') WHEN 'a' THEN 1 WHEN 'b' THEN 2 ELSE 3 END)) AS n;
+`;
+  const { page, errs } = await open(SQL);
+  const ctx = await browser.newContext();
+  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 180000 }), page.click("#dlhtml")]);
+  const html = await (await import("fs")).promises.readFile(await dl.path(), "utf8");
+  const ep = await ctx.newPage();
+  await ep.setContent(html, { waitUntil: "load" });
+  await ep.waitForTimeout(300);
+  await ep.selectOption(".story-inline-slot select", "c");
+  await ep.waitForTimeout(200);
+  const r = await ep.evaluate(() => ({ v: document.querySelector(".story-inline-slot select")?.value, t: document.querySelector(".story-inline-slot")?.closest("p")?.textContent }));
+  check(r.v === "c" && /has 3 rows/.test(r.t || ""), `(e) #1416 the export's sentence dropdown shows its pick (${JSON.stringify(r)})`);
+  check(!errs.length, "(e) no page errors: " + errs.join(" | "));
+  await ctx.close();
+  await page.close();
+}
+
 await browser.close();
 console.log(`story-e2e: ${bad} failed`);
 process.exit(bad ? 1 : 0);

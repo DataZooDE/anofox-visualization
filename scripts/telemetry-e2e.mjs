@@ -132,7 +132,7 @@ rmSync(path.dirname(netlog), { recursive: true, force: true });
 console.log(`anofox extensions loaded in the browser: ${[...extLoads].sort().join(", ") || "none"}`);
 for (const [h, [n, u]] of [...seen].sort()) console.log(`     ${h}: ${n} (${u.slice(0, 100)})`);
 for (const [h, [, u]] of seen) {
-  if (TELEMETRY.test(h) || TELEMETRY.test(u)) fail(`telemetry request: ${u}`);
+  if (TELEMETRY.test(h) || TELEMETRY.test(u)) fail(`telemetry request: ${u}${selftest ? " (expected: the --selftest probe, if this is the only one)" : ""}`);
   else if (REPORTING.has(h)) console.log(`note ${h}: a CDN's browser report (Reporting API), not from the app or an extension`);
   else if (!local(h) && !ALLOWED.has(h)) fail(`request to an unexpected host: ${u}`);
 }
