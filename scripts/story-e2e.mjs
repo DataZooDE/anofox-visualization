@@ -456,6 +456,19 @@ SELECT 'Group {{@g}} has {{n}} rows.'::MARKDOWN, (SELECT count(*) FROM range(CAS
   await page.close();
 }
 
+// (f) #1434: a story without ::TAB (and without a title) puts the input into its sentence too
+{
+  const { page, errs } = await open(`-- @layout story
+SELECT g ::DROPDOWN FROM (VALUES ('a'), ('b')) v(g);
+SELECT 'Group {{@g}} is picked, again {{@g}}.'::MARKDOWN;
+`);
+  await page.waitForSelector(".story-inline-slot select", { timeout: 30000 }).catch(() => {});
+  const r = await page.evaluate(() => ({ slot: !!document.querySelector(".story-inline-slot select"), t: document.querySelector(".md-body")?.textContent || "" }));
+  check(r.slot && !r.t.includes("{{@g}}") && /again a/.test(r.t), `(f) #1434 the input is in the sentence (${JSON.stringify(r)})`);
+  check(!errs.length, "(f) no page errors: " + errs.join(" | "));
+  await page.close();
+}
+
 await browser.close();
 console.log(`story-e2e: ${bad} failed`);
 process.exit(bad ? 1 : 0);

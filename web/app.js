@@ -16046,8 +16046,8 @@ function storyChrome(dash, on, sql) {
     .reduce((n, t) => n + (t.match(/[A-Za-z]{2,}/g) || []).length, 0);
   const parts = dash.querySelectorAll(":scope > .tabwrap > .tabpane").length;
   add("p", "story-meta", [parts > 1 ? `${parts} parts` : "", words > 150 ? `${Math.max(1, Math.round(words / 220))} min read` : ""].filter(Boolean).join(" · "));
-  if (!hero.children.length) return;
-  dash.querySelector(":scope > .grid")?.before(hero);
+  // (no title and no parts: no opening, the rest still applies, #1434)
+  if (hero.children.length) dash.querySelector(":scope > .grid")?.before(hero);
   // the contents stay in view below the app's own bar, when it stays too
   const bar = document.querySelector("body > header");
   const fixed = bar && /^(sticky|fixed)$/.test(getComputedStyle(bar).position);
@@ -16200,11 +16200,11 @@ function storyChrome(dash, on, sql) {
     // same, slot and old control with it: the new control takes the old one's
     // place, so the sentence holds the one control that is live (no stale
     // copy there, no second one in the bar).
-    for (const slot of dash.querySelectorAll(":scope > .tabwrap .story-inline-slot[data-var]")) {
+    for (const slot of dash.querySelectorAll(":scope > :is(.tabwrap, .grid) .story-inline-slot[data-var]")) {
       const ctl = loose(slot.dataset.var);
       if (ctl) put(slot, ctl);
     }
-    for (const body of dash.querySelectorAll(":scope > .tabwrap .md-body")) {
+    for (const body of dash.querySelectorAll(":scope > :is(.tabwrap, .grid) .md-body")) {
       if (!body.textContent.includes("{{@")) continue;
       const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       const hits = [];
@@ -16213,7 +16213,7 @@ function storyChrome(dash, on, sql) {
         for (let m = /\{\{@([A-Za-z_]\w*)\}\}/.exec(n.data); m; m = /\{\{@([A-Za-z_]\w*)\}\}/.exec(n.data)) {
           const name = m[1].toLowerCase();
           const ctl = loose(name);
-          const placed = !ctl && dash.querySelector(`:scope > .tabwrap .story-inline-slot[data-var="${name}"]`);
+          const placed = !ctl && dash.querySelector(`:scope > :is(.tabwrap, .grid) .story-inline-slot[data-var="${name}"]`);
           if (!ctl && !placed) break;
           const rest = n.splitText(m.index);
           const after = rest.splitText(m[0].length);
@@ -16234,8 +16234,8 @@ function storyChrome(dash, on, sql) {
       }
     }
     // the picks a repeated `{{@name}}` shows, now and after each change
-    for (const v of dash.querySelectorAll(":scope > .tabwrap .story-inline-value[data-var]")) {
-      const ctl = dash.querySelector(`:scope > .tabwrap .story-inline-slot[data-var="${v.dataset.var}"] [data-varname]`);
+    for (const v of dash.querySelectorAll(":scope > :is(.tabwrap, .grid) .story-inline-value[data-var]")) {
+      const ctl = dash.querySelector(`:scope > :is(.tabwrap, .grid) .story-inline-slot[data-var="${v.dataset.var}"] [data-varname]`);
       const t = ctl ? pickText(ctl) : "";
       if (v.textContent !== t) v.textContent = t;
     }
@@ -16336,7 +16336,7 @@ function storyChrome(dash, on, sql) {
   };
   foldAll();
   // a panel further down is drawn later, replacing its placeholder
-  const wrap = dash.querySelector(":scope > .tabwrap");
+  const wrap = dash.querySelector(":scope > .tabwrap") || dash.querySelector(":scope > .grid"); // (#1434: a story without ::TAB)
   if (wrap && typeof MutationObserver === "function") {
     dash._storyMo = new MutationObserver(foldAll);
     dash._storyMo.observe(wrap, { childList: true, subtree: true });
