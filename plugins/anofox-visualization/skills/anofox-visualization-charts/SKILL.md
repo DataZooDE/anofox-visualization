@@ -86,7 +86,7 @@ Limits: 200,000 rows and 64 MiB per spec. Build the spec with `json_object` / `t
 
 ## Themes and locale
 
-Every chart macro takes `theme :=` and `locale :=`; unset, they read the session variables `anofox_theme` / `anofox_locale`:
+Every chart macro except the shorthands (`anofox_bar` / `_line` / `_scatter` / `_area`) takes `theme :=` and `locale :=`; unset, they read the session variables `anofox_theme` / `anofox_locale`:
 
 ```sql
 SET VARIABLE anofox_theme = 'dark';

@@ -7,8 +7,8 @@ One theme styles the whole dashboard: the charts (palette, fills, ink), the page
 
 ```sql
 SELECT 'dark'::THEME;                                      -- built-in: light, dark, print, colorblind, high-contrast
-SELECT 'acme+dark'::THEME;                                 -- your theme with a dark variant
-SELECT content::THEME FROM read_text('themes/acme.json');  -- a corporate theme from a file
+SELECT 'colorblind+dark'::THEME;                           -- built-ins stacked: colorblind with a dark variant
+SELECT content::THEME FROM read_text('themes/acme.json');  -- your theme from a file (with a dark variant unless its "mode" pins one)
 SELECT 'de-DE'::LOCALE;                                    -- numbers and dates: 1.234,5 · 7. Nov. 2026
 SELECT 'Sales cockpit'::DASHBOARD_TITLE;
 SELECT 'ACME Analytics'::BRAND;

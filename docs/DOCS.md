@@ -162,7 +162,7 @@ terminal.
 | `::YBREAKS` | `::Y_BREAKS` | modifier | explicit y-axis tick positions, like ::XBREAKS |
 | `::FACET_NCOL` | `::NCOL` | modifier | panels per row of a ::FACET / ::FACET_FREE |
 | `::SMOOTH_METHOD` | `::METHOD` | modifier | trend line method of a ::SMOOTH: 'loess' (default), 'lm', 'gam' ('glm' = Gaussian lm) |
-| `::HIST_BINS` |  | modifier | a ::HISTOGRAM's bin count ('20') or explicit edges ('0,10,20,30'), shared by every ::CATEGORY / ::FACET group — distinct from ::BINS, which aliases ::CLASSES (a map's colour-class breaks) |
+| `::HIST_BINS` |  | modifier | a ::HISTOGRAM's bin count ('20', at most 1000) or explicit edges ('0,10,20,30'), shared by every ::CATEGORY / ::FACET group — distinct from ::BINS, which aliases ::CLASSES (a map's colour-class breaks) |
 | `::HIST_NORM` |  | modifier | a ::HISTOGRAM's per-group normalisation: 'share' draws each ::CATEGORY / ::FACET group's bars as a share of that group's own count (groups of unequal size stay comparable); default: raw counts |
 | `::ALPHA` | `::OPACITY` | modifier | opacity 0..1: a map layer, or a scatter's / bubble's / jitter's points (dense scatters) |
 | `::SYNC_ZOOM` | `::ZOOM_GROUP` | modifier | maps with the same value (e.g. 'routes') zoom and pan together in the browser |
@@ -299,7 +299,7 @@ terminal.
 | `::HEADER_IMAGE` | `::HEADERIMAGE` | chrome | banner image URL |
 | `::FOOTER_LINK` | `::FOOTERLINK` | chrome | link at the bottom |
 | `::SECTION` | `::SECTION_HEADING` | layout | a section heading that always starts a new row |
-| `::THEME` |  | chrome | dashboard theme: 'light'/'dark'/'print'/'colorblind'/'high-contrast', a stack 'acme+dark', or JSON |
+| `::THEME` |  | chrome | dashboard theme: 'light'/'dark'/'print'/'colorblind'/'high-contrast', a stack of built-ins 'colorblind+dark', or JSON |
 | `::LOCALE` |  | chrome | number/date locale for KPIs, tables and axes: 'en-US', 'en-GB', 'en-IE' (English with €), 'de-DE', 'fr-FR', and CLDR's de-AT, de-CH, fr-BE, fr-CH, fr-CA, it-IT, it-CH, es-ES, es-MX, nl-NL, nl-BE, pt-PT, pt-BR, pl-PL, sv-SE, da-DK, nb-NO, fi-FI, cs-CZ; another region falls back to its language's main locale ('de-LU' → de-DE, 'pt' → pt-BR), an unknown language to en-US (`--check` warns) |
 | `::DASHBOARD_TITLE` | `::DASHBOARDTITLE`, `::PAGE_TITLE` | chrome | dashboard title: page header, browser tab and export title |
 | `::BRAND` | `::BRAND_NAME` | chrome | brand / organisation name shown above the dashboard title |
@@ -616,7 +616,7 @@ shared, saved edits are #684.
 Inputs change what a dashboard shows; `::SUBMIT` *records* what a viewer
 picked, append-only, one row per recorded variable per click — a quiz a
 learner answers, a check-in a field worker files, any form whose answers
-need to outlive the page. It needs a **locked server** (`serve --locked`)
+need to outlive the page. It needs a **locked server** (`serve --dashboards <dir>`)
 with `options.state` naming this dashboard — the browser builder and
 `serve`'s live-authoring backend only ever preview it (below).
 
@@ -655,7 +655,7 @@ SELECT 'Check my answer' AS quiz_1 ::SUBMIT,       -- the button; column name = 
   ```sql
   -- viewer_state: seq, ts, "user", dashboard, submit, name, value, value_list
   -- viewer_state_latest: the same columns, one row per (user, dashboard, submit, name) — the current answer
-  SELECT dashboard::XAXIS, count(*)::BARCHART FROM viewer_state GROUP BY ALL ::TABLE;
+  SELECT dashboard::XAXIS, count(*)::BARCHART FROM viewer_state GROUP BY ALL;
   ```
   A plain state dashboard sees only the signed-in viewer's own rows (a "my
   progress" page can read several dashboards' state). A
@@ -3109,8 +3109,8 @@ All of it follows the light/dark variant and a custom theme's `colors`.
 
 ```sql
 SELECT 'dark'::THEME;                                    -- a built-in
-SELECT 'acme+dark'::THEME;                               -- stacked: acme, with a dark variant
-SELECT content::THEME FROM read_text('themes/acme.json');-- a corporate theme from a file
+SELECT 'colorblind+dark'::THEME;                         -- stacked built-ins: colorblind, with a dark variant
+SELECT content::THEME FROM read_text('themes/acme.json');-- a corporate theme from a file (with a dark variant unless its "mode" pins one)
 SELECT to_json(t)::THEME FROM themes t WHERE name = 'acme'; -- …or from a table
 SELECT 'de-DE'::LOCALE;                                  -- numbers and dates
 SELECT 'Sales cockpit'::DASHBOARD_TITLE;                 -- header, browser tab, export title

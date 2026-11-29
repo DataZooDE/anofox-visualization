@@ -2061,6 +2061,28 @@ where
         // #424); ::CATEGORY on ::HISTOGRAM (a ggplot-rs gap, #423);
         // ::HIST_BINS/::HIST_NORM anywhere but a ::HISTOGRAM.
         diags.extend(histogram_qq_diags(&p.roles, stmt, &short));
+        // A ::HIST_BINS count is drawn clamped to 1..=1000.
+        if let Some((idx, _)) = p.roles.iter().find(|(_, r)| *r == Role::HistBins) {
+            let spec = rows.first().and_then(|row| {
+                row.get(&format!("c{idx}"))
+                    .or_else(|| row.values().nth(*idx))
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+            });
+            if let Some(n) = spec.and_then(|s| s.trim().parse::<f64>().ok()) {
+                if !(1.0..=crate::MAX_HIST_BINS).contains(&n.round()) {
+                    diags.push(Diagnostic {
+                        severity: Severity::Warning,
+                        stmt,
+                        code: "histogram/bins-range",
+                        message: format!(
+                            "::HIST_BINS {n} is outside 1–{} and is drawn clamped",
+                            crate::MAX_HIST_BINS
+                        ),
+                        sql: short.clone(),
+                    });
+                }
+            }
+        }
         // #424: ::IDENTITY / ::REFLINE are still dropped on a ::HEATMAP
         // (cartesian()'s only drawn there, and a heatmap never reaches it).
         diags.extend(heatmap_line_diags(&p.roles, stmt, &short));
@@ -5973,52 +5995,88 @@ fn creates_reserved_state_name(sql: &str) -> Option<&'static str> {
 /// DuckDB scalar types that are *not* role tokens — so a `::TYPE` cast to one of
 /// these is legitimate SQL, not a mistyped role. (Types that are also roles —
 /// TEXT, DATE, NUMBER, MAP — parse as roles first and never reach here.)
+/// Every one-word name of `SELECT DISTINCT upper(type_name) FROM
+/// duckdb_types()` in DuckDB 1.5 and 2.0 (#1427).
 const KNOWN_TYPES: &[&str] = &[
-    "INT",
-    "INTEGER",
-    "INT1",
-    "INT2",
-    "INT4",
-    "INT8",
-    "TINYINT",
-    "SMALLINT",
+    "ARRAY",
     "BIGINT",
-    "HUGEINT",
-    "UTINYINT",
-    "USMALLINT",
-    "UINTEGER",
-    "UBIGINT",
-    "UHUGEINT",
+    "BIGNUM",
+    "BINARY",
+    "BIT",
+    "BITSTRING",
+    "BLOB",
+    "BOOL",
+    "BOOLEAN",
+    "BPCHAR",
+    "BYTEA",
+    "CHAR",
+    "DATETIME",
+    "DEC",
+    "DECIMAL",
+    "DOUBLE",
+    "ENUM",
     "FLOAT",
     "FLOAT4",
     "FLOAT8",
-    "REAL",
-    "DOUBLE",
-    "DECIMAL",
+    "GEOMETRY",
+    "GUID",
+    "HUGEINT",
+    "INT",
+    "INT1",
+    "INT128",
+    "INT16",
+    "INT2",
+    "INT32",
+    "INT4",
+    "INT64",
+    "INT8",
+    "INTEGER",
+    "INTEGRAL",
+    "INTERVAL",
+    "JSON",
+    "LIST",
+    "LOGICAL",
+    "LONG",
+    "NULL",
     "NUMERIC",
-    "VARCHAR",
-    "CHAR",
-    "BPCHAR",
-    "BLOB",
-    "BYTEA",
-    "BOOL",
-    "BOOLEAN",
-    "BIT",
+    "NVARCHAR",
+    "OID",
+    "PARQUET_VARIANT",
+    "REAL",
+    "ROW",
+    "SHORT",
+    "SIGNED",
+    "SMALLINT",
+    "STRING",
+    "STRUCT",
+    "TIME",
     "TIMESTAMP",
     "TIMESTAMPTZ",
-    "TIMESTAMP_S",
+    "TIMESTAMPTZ_NS",
     "TIMESTAMP_MS",
     "TIMESTAMP_NS",
-    "TIME",
+    "TIMESTAMP_S",
+    "TIMESTAMP_US",
     "TIMETZ",
-    "INTERVAL",
+    "TIME_NS",
+    "TINYINT",
+    "TUPLE",
+    "UBIGINT",
+    "UHUGEINT",
+    "UINT128",
+    "UINT16",
+    "UINT32",
+    "UINT64",
+    "UINT8",
+    "UINTEGER",
+    "UNION",
+    "USMALLINT",
+    "UTINYINT",
     "UUID",
-    "JSON",
-    "STRUCT",
-    "LIST",
-    "ARRAY",
-    "ENUM",
-    "NULL",
+    "VARBINARY",
+    "VARCHAR",
+    "VARIANT",
+    "VARINT",
 ];
 
 /// `::TOKEN` casts that are neither a recognised role nor a known SQL type —
@@ -9399,6 +9457,18 @@ fn tab_always_hidden(stmt: usize, unknown: &[String], after: &[String], short: &
 #[cfg(test)]
 mod design_tests {
     use super::*;
+
+    #[test]
+    fn duckdb_type_aliases_are_not_unknown_casts() {
+        // #1427
+        let sql = "SELECT now()::DATETIME AS ts, 1::INT64 AS a, 'x'::BINARY AS b, 2::UINT8 AS c, 3::VARINT, 'y'::VARBINARY, 'z'::VARIANT";
+        assert!(
+            super::unknown_casts(sql).is_empty(),
+            "{:?}",
+            super::unknown_casts(sql)
+        );
+        assert_eq!(super::unknown_casts("SELECT 1::BARCHRT"), ["BARCHRT"]);
+    }
     use crate::inputs::input_defaults;
     use serde_json::json;
 

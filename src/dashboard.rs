@@ -3195,8 +3195,64 @@ fn panel_chrome(
 /// does not depend on a script. An unknown column, or anything that is not a
 /// `{{…}}` placeholder (a `$…$` TeX formula, `**bold**`, …), is left exactly
 /// as written for `markdown_lines` below to handle (#327).
+///
+/// Each value goes in inert ([`inert_value`]): [`markdown_lines`] shows it
+/// as written, never as Markdown, and drops it from an image or link URL,
+/// as the HTML path does (#1426).
 pub(crate) fn markdown_fill(md: &str, rows: &[(String, Vec<Value>)], l: &Locale) -> String {
-    markdown_fill_with(md, rows, l, &mut |v| v)
+    markdown_fill_with(md, rows, l, &mut inert_value)
+}
+
+/// Brackets a filled `{{name}}` value in the text [`markdown_fill`] hands
+/// to [`markdown_lines`].
+const VAL_OPEN: char = '\u{E0FE}';
+const VAL_CLOSE: char = '\u{E0FF}';
+/// ASCII punctuation in a value is shifted to `U+E100 + c`, so no Markdown
+/// (emphasis, links, `$` math, list or heading marks) reads it.
+const VAL_SHIFT: u32 = 0xE100;
+
+/// A filled value, inert for [`markdown_lines`]: bracketed, its ASCII
+/// punctuation shifted out of Markdown's reach, line breaks as spaces.
+fn inert_value(v: String) -> String {
+    let mut o = String::with_capacity(v.len() + 8);
+    o.push(VAL_OPEN);
+    for c in v.chars() {
+        match c {
+            '\n' | '\r' | '\t' => o.push(' '),
+            c if c.is_ascii_punctuation() => {
+                o.push(char::from_u32(VAL_SHIFT + c as u32).unwrap_or(c));
+            }
+            c => o.push(c),
+        }
+    }
+    o.push(VAL_CLOSE);
+    o
+}
+
+/// Text with its inert values back as written.
+pub(crate) fn plain_values(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| match c as u32 {
+            0xE0FE | 0xE0FF => None,
+            u @ 0xE121..=0xE17E => char::from_u32(u - VAL_SHIFT),
+            _ => Some(c),
+        })
+        .collect()
+}
+
+/// A URL without its inert values (a placeholder in a URL is dropped).
+fn drop_values(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0;
+    for c in s.chars() {
+        match c {
+            VAL_OPEN => depth += 1,
+            VAL_CLOSE => depth = 0,
+            c if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// [`markdown_fill`], with each filled value passed through `put` (the
@@ -3565,6 +3621,7 @@ pub(crate) fn markdown_lines(md: &str, w: f64) -> Vec<MdLine> {
         // here).
         if !in_code {
             if let Some((alt, src)) = whole_paragraph_image(trimmed) {
+                let (alt, src) = (plain_values(&alt), drop_values(&src));
                 if !out.is_empty() {
                     out.push(MdLine::Text(String::new()));
                 }
@@ -3616,7 +3673,8 @@ pub(crate) fn markdown_lines(md: &str, w: f64) -> Vec<MdLine> {
                         plain.push_str(&rest[..pre_end]);
                         // #601 review N2: drop an optional title the same
                         // way whole_paragraph_image does.
-                        let src = strip_image_title(&rest[b + 2..c]);
+                        let src = drop_values(strip_image_title(&rest[b + 2..c]));
+                        let src = src.as_str();
                         if is_image
                             && matches!(crate::image::src_ok(src), crate::image::SrcKind::Https)
                         {
@@ -3644,9 +3702,10 @@ pub(crate) fn markdown_lines(md: &str, w: f64) -> Vec<MdLine> {
                                 if w == LINE_MARK {
                                     MD_BREAK.to_string()
                                 } else {
-                                    w.to_string()
+                                    plain_values(w)
                                 }
-                            }),
+                            })
+                            .filter(|w| !w.is_empty()),
                     );
                 }
                 crate::math::Seg::Math { tex, display } => {
@@ -3656,7 +3715,8 @@ pub(crate) fn markdown_lines(md: &str, w: f64) -> Vec<MdLine> {
                     words.extend(
                         crate::math::tex_to_text(&tex)
                             .split_whitespace()
-                            .map(str::to_string),
+                            .map(plain_values)
+                            .filter(|w| !w.is_empty()),
                     );
                     if display {
                         words.push(MD_BREAK.into());
@@ -4022,75 +4082,46 @@ mod md_tests {
     // ---- #601 review S2: the height estimate must see the FILLED text ----
 
     #[test]
-    fn a_templated_image_source_only_resolves_once_filled() {
-        // render_inner's own height estimate used to call markdown_lines on
-        // the RAW `{{col}}` template while the actual render filled it
-        // first — a mismatched, squashed estimate (#601 S2). Both the
-        // unfilled AND the filled text classify as an (unresolved, #601
-        // S1) `MdLine::Image` — `src_ok`'s cheap, syntax-only check can't
-        // tell a template placeholder from a real relative path (neither
-        // has a forbidden character or a recognised scheme) — so the gap
-        // only shows up at RESOLVE time: "{{src}}" is never under
-        // `assets/` at all, so it never resolves to anything, while the
-        // FILLED real path does. render_inner now composes markdown_fill
-        // then markdown_lines, the same order render_panel_svg already
-        // used — asserted here through that exact composition, down to
-        // resolution.
-        let raw = "![filled]({{src}})";
+    fn a_value_in_an_image_source_is_dropped() {
+        // #1426: a `{{name}}` value is text, never Markdown — one in an
+        // image or link URL is dropped, as the HTML path does, so a value
+        // can't make the static render embed a file from the asset root.
         let rows = vec![(
             "md:src".to_string(),
             vec![Value::Str("assets/wide.svg".into())],
         )];
-        let filled = super::markdown_fill(raw, &rows, &crate::format::Locale::EN_US);
-        assert_eq!(
-            filled, "![filled](assets/wide.svg)",
-            "the placeholder is substituted"
+        let l = crate::format::Locale::EN_US;
+        let filled = super::markdown_fill("![filled]({{src}})", &rows, &l);
+        assert!(
+            !super::markdown_lines(&filled, 400.0)
+                .iter()
+                .any(|m| matches!(m, MdLine::Image { src, .. } if !src.is_empty())),
+            "no image from a value"
         );
-
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("anofox-md-s2-test-{}-{nanos}", std::process::id()));
-        let assets = dir.join("assets");
-        std::fs::create_dir_all(&assets).unwrap();
-        std::fs::write(
-            assets.join("wide.svg"),
-            br#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20"/>"#,
-        )
-        .unwrap();
-        let root = assets.canonicalize().unwrap();
-
-        // Unfilled (today's bug, before render_inner's fix): the estimate
-        // would see "{{src}}" — classified as an Image (not Alt — #601 S1
-        // made this syntax-only, no I/O), but it never resolves to an
-        // actual aspect: not a real path under assets/ at all.
-        match &super::markdown_lines(raw, 400.0)[..] {
-            [MdLine::Image { src, .. }] => {
-                let mut budget = super::MD_IMAGE_BUDGET_BYTES;
-                assert_eq!(
-                    super::md_image_aspect(src, Some(&root), &mut budget),
-                    None,
-                    "an unfilled template never resolves, whatever the real file's aspect is"
-                );
-            }
-            other => panic!("expected one MdLine::Image, got {other:?}"),
-        }
-        // Filled (render_inner's own fix: fill BEFORE calling
-        // markdown_lines, matching render_panel_svg): the real relative
-        // path resolves to the real image's own aspect.
+        let rows = vec![(
+            "md:v".to_string(),
+            vec![Value::Str("![a](assets/wide.svg)".into())],
+        )];
+        let filled = super::markdown_fill("{{v}}", &rows, &l);
         match &super::markdown_lines(&filled, 400.0)[..] {
-            [MdLine::Image { src, .. }] => {
-                let mut budget = super::MD_IMAGE_BUDGET_BYTES;
-                assert_eq!(
-                    super::md_image_aspect(src, Some(&root), &mut budget),
-                    Some((80.0, 20.0))
-                );
-            }
-            other => panic!("expected one MdLine::Image, got {other:?}"),
+            [MdLine::Text(t)] => assert_eq!(t, "![a](assets/wide.svg)"),
+            other => panic!("expected the value as text, got {other:?}"),
         }
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn values_are_not_markdown_in_the_static_render() {
+        let rows = vec![(
+            "md:product".to_string(),
+            vec![Value::Str("A_B **Promo** [draft](x) 2*3*4 $x$".into())],
+        )];
+        let l = crate::format::Locale::EN_US;
+        let filled = super::markdown_fill("Top **product**: {{product}}", &rows, &l);
+        let lines: Vec<String> = super::markdown_lines(&filled, 900.0)
+            .iter()
+            .map(|l| text_of(l).to_string())
+            .collect();
+        assert_eq!(lines, ["Top product: A_B **Promo** [draft](x) 2*3*4 $x$"]);
     }
 
     // ---- #601 review N1: an image inside a fenced/indented code block ----
@@ -4284,7 +4315,7 @@ mod link_tests {
         ];
         let l = crate::format::Locale::EN_US;
         let out = markdown_fill("z = {{z}} at {{lvl}}; {{nope}} stays", &rows, &l);
-        assert_eq!(out, "z = 1.64 at 95 %; {{nope}} stays");
+        assert_eq!(plain_values(&out), "z = 1.64 at 95 %; {{nope}} stays");
     }
 
     #[test]
@@ -4292,7 +4323,7 @@ mod link_tests {
         let rows = vec![("md:extra".to_string(), vec![Value::Float(18.2)])];
         let l = crate::format::Locale::EN_US;
         assert_eq!(
-            markdown_fill("{{extra:eur}}", &rows, &l),
+            plain_values(&markdown_fill("{{extra:eur}}", &rows, &l)),
             crate::format::format_number_l(18.2, crate::MetricFmt::Money, &l)
         );
     }

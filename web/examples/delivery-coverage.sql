@@ -190,8 +190,8 @@ WHERE deliveries > 0 GROUP BY state ORDER BY state;
 
 -- #149 M2e-A: a `::FRAME` time map — one result holds every week; shared
 -- classes keep the colours comparable from week to week. Saarland's weekly
--- share swings from 0 % to 100 % (small weekly volumes), while Hamburg
--- stays in the mid-90s every single week — a pattern the 12-week
+-- share swings from 40 % to 79 % (small weekly volumes), while Hamburg
+-- stays between 96 % and 99 % every single week — a pattern the 12-week
 -- aggregate map above can't show.
 SELECT 'Week by week' AS ontime ::VIEW;
 SELECT 520::HEIGHT;

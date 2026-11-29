@@ -741,7 +741,7 @@ pub enum Role {
     /// reference vs. a current period) are still comparable (#423). Without
     /// it, bars are raw counts.
     HistNorm,
-    /// Dashboard theme (`::THEME`): a built-in name, a stack `'acme+dark'` or
+    /// Dashboard theme (`::THEME`): a built-in name, a stack of built-ins `'colorblind+dark'` or
     /// a JSON definition (see [`theme`]).
     Theme,
     /// Dashboard locale for numbers and dates (`::LOCALE 'de-DE'`).
@@ -5675,6 +5675,10 @@ fn hist_aligned_edges(min: f64, max: f64, bins: usize) -> Vec<f64> {
     (0..=n).map(|i| origin + i as f64 * width).collect()
 }
 
+/// The most bins a `::HIST_BINS` count draws: the value may come from a
+/// viewer's input (`getvariable(..)::HIST_BINS`), and every bin is memory.
+pub(crate) const MAX_HIST_BINS: f64 = 1000.0;
+
 /// `::HIST_BINS`-aware bin edges, pooled over every row (every `::CATEGORY`
 /// / `::FACET` group shares them, #423): a bare number is a bin count (like
 /// ggplot2's default 30), comma-separated numbers with more than one value
@@ -5713,7 +5717,7 @@ fn hist_edges(values: &[Value], bins_spec: Option<&str>) -> Vec<f64> {
                 return edges;
             }
         } else if let [n] = parts[..] {
-            return hist_aligned_edges(min, max, (n.round().max(1.0)) as usize);
+            return hist_aligned_edges(min, max, n.round().clamp(1.0, MAX_HIST_BINS) as usize);
         }
     }
     hist_aligned_edges(min, max, 30)
