@@ -1277,7 +1277,7 @@ fn render_dashboard_html(
                     &opts,
                     false,
                     &tracks,
-                    None,
+                    Default::default(),
                     compact,
                 )
             } else {

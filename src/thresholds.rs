@@ -396,8 +396,8 @@ pub fn is_level_map(spec: &str) -> bool {
 /// `neutral` and their aliases) or `#rrggbb`.
 pub fn parse_level_colors(spec: &str) -> Result<Vec<(String, LevelColor)>, String> {
     let mut out = Vec::new();
-    for entry in spec
-        .split([';', ','])
+    for entry in level_entries(spec)
+        .into_iter()
         .map(str::trim)
         .filter(|e| !e.is_empty())
     {
@@ -421,6 +421,27 @@ pub fn parse_level_colors(spec: &str) -> Result<Vec<(String, LevelColor)>, Strin
         return Err("::COLORS is empty — e.g. 'Critical:bad; Watch:warn; OK:good'".into());
     }
     Ok(out)
+}
+
+/// A level map's entries: split at `;` and `,`, except a `,` between two
+/// digits — a decimal comma in a German / French level name (`'≈ innerhalb
+/// ±2,5 %:neutral; ▼ unter −2,5 %:bad'`, #1432).
+fn level_entries(spec: &str) -> Vec<&str> {
+    let b = spec.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, &c) in b.iter().enumerate() {
+        let decimal = c == b','
+            && i > 0
+            && b[i - 1].is_ascii_digit()
+            && b.get(i + 1).is_some_and(u8::is_ascii_digit);
+        if (c == b';' || c == b',') && !decimal {
+            out.push(&spec[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&spec[start..]);
+    out
 }
 
 /// A colour word as `::COLORS` reads it: a status (`good`, `warn`, `bad`,
@@ -452,6 +473,11 @@ mod tests {
         assert_eq!(m[1], ("Watch".into(), LevelColor::Status(Status::Warn)));
         assert_eq!(m[2], ("OK".into(), LevelColor::Status(Status::Good)));
         assert_eq!(m[3], ("Other".into(), LevelColor::Hex((0x11, 0x22, 0x33))));
+        // #1432: a decimal comma stays in the level name
+        let m = parse_level_colors("≈ innerhalb ±2,5 %:neutral; ▼ unter −2,5 %:bad").unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0].0, "≈ innerhalb ±2,5 %");
+        assert_eq!(m[1].0, "▼ unter −2,5 %");
         assert!(parse_level_colors("Critical:purple").is_err());
         assert!(parse_level_colors("Critical").is_err());
         assert!(is_level_map("a:bad") && !is_level_map("#ff0000,#00ff00"));

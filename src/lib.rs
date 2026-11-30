@@ -271,6 +271,9 @@ pub enum TableOpt {
     Highlight,
     /// `::SUBTOTAL`: a subtotal row after each group of a column (`'region'`).
     Subtotal,
+    /// `::TREND_NEUTRAL`: a band around zero in which a `::TREND` value reads
+    /// neutral (`'1'`, `'delta_pct: -2..1'`, #1432).
+    TrendNeutral,
     /// `::TOOLBAR`: the next table's toolbar — `'none'` hides it entirely, or
     /// a comma-separated allow-list of parts to keep (`'search,export'`).
     Toolbar,
