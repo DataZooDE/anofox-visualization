@@ -622,26 +622,6 @@ pub(super) fn acf(
     grid(plots, grid_cols(n, 3), labels.title.as_deref(), w, h, place)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trapezoid_auc() {
-        assert!((auc(&[(0.0, 0.0), (1.0, 1.0)]) - 0.5).abs() < 1e-12);
-        assert!((auc(&[(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]) - 1.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn pr_ties_on_recall_fall_in_precision() {
-        let f = |v: &[f64]| v.iter().map(|&n| Value::Float(n)).collect::<Vec<_>>();
-        let (x, y) = (f(&[1.0, 0.5, 1.0, 1.0]), f(&[0.25, 1.0, 0.43, 0.28]));
-        let mut idx = vec![0, 1, 2, 3];
-        pr_order(&mut idx, &x, &y);
-        assert_eq!(idx, [1, 2, 3, 0]);
-    }
-}
-
 /// The `q`-quantile of a Binomial(n, p) count — exact by its CDF up to
 /// n = 2000, a continuity-corrected normal above.
 fn binom_quantile(n: usize, p: f64, q: f64) -> f64 {
@@ -795,4 +775,24 @@ pub(super) fn pit(
     }
     let n = plots.len();
     grid(plots, grid_cols(n, 3), labels.title.as_deref(), w, h, place)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trapezoid_auc() {
+        assert!((auc(&[(0.0, 0.0), (1.0, 1.0)]) - 0.5).abs() < 1e-12);
+        assert!((auc(&[(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pr_ties_on_recall_fall_in_precision() {
+        let f = |v: &[f64]| v.iter().map(|&n| Value::Float(n)).collect::<Vec<_>>();
+        let (x, y) = (f(&[1.0, 0.5, 1.0, 1.0]), f(&[0.25, 1.0, 0.43, 0.28]));
+        let mut idx = vec![0, 1, 2, 3];
+        pr_order(&mut idx, &x, &y);
+        assert_eq!(idx, [1, 2, 3, 0]);
+    }
 }
