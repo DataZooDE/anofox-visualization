@@ -548,6 +548,14 @@ body.dark .dp-img-row.has-dark .dp-img-missing{display:none}
 .tot-menu .tot-mi.on .v{color:var(--ax-accent)}
 .dp-table tfoot td.neg .tot-v,.dp-table td.num.neg{color:var(--ax-negative)}
 .dp-table tfoot td{position:sticky;bottom:0;z-index:1}
+/* ::STICKY_COLUMNS (#1431): the first columns stay in view on a sideways scroll */
+.dp-table .dp-sticky{position:sticky;z-index:2;background-color:var(--ax-card)}
+.dp-table tbody tr:nth-child(even) td.dp-sticky{background-color:var(--ax-card);background-image:linear-gradient(var(--ax-zebra),var(--ax-zebra))}
+.dp-table tbody tr:hover td.dp-sticky{background-color:var(--ax-card);background-image:linear-gradient(var(--ax-row-hover),var(--ax-row-hover))}
+.dp-table tbody tr.row-sel td.dp-sticky{background-color:var(--ax-card);background-image:linear-gradient(var(--ax-row-focus),var(--ax-row-focus))}
+.dp-table th.dp-sticky{z-index:3;background:var(--ax-th-bg)}
+.dp-table tfoot td.dp-sticky{z-index:3}
+.dp-scrolled-x .dp-table .dp-sticky-last{box-shadow:1px 0 0 var(--ax-line)}
 .tbl-scroll.long{max-height:min(640px,75vh);overflow-y:auto}
 .dp-table.bars{--ax-zebra:transparent}
 .dp-table tr.th-group th{position:static;border-bottom:0;padding-bottom:.1rem;cursor:default;text-align:center;vertical-align:bottom}

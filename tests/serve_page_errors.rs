@@ -37,6 +37,44 @@ impl Drop for Scratch {
     }
 }
 
+/// A raw HTTP/1.1 response as text, its chunked body joined first: a chunk
+/// boundary can fall inside a multi-byte character, so the raw stream is
+/// not UTF-8 on its own (as `serve_ask_b.rs` `dechunk`). The result carries
+/// no `Transfer-Encoding` header any more.
+fn dechunk_bytes(raw: &[u8]) -> String {
+    let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return String::from_utf8_lossy(raw).into_owned();
+    };
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let mut rest = &raw[split + 4..];
+    let chunked = head.lines().any(|l| {
+        l.to_ascii_lowercase()
+            .starts_with("transfer-encoding: chunked")
+    });
+    if !chunked {
+        return format!("{head}\r\n\r\n{}", String::from_utf8_lossy(rest));
+    }
+    let mut body = Vec::new();
+    while let Some(eol) = rest.windows(2).position(|w| w == b"\r\n") {
+        let size =
+            usize::from_str_radix(String::from_utf8_lossy(&rest[..eol]).trim(), 16).unwrap_or(0);
+        if size == 0 || rest.len() < eol + 2 + size {
+            break;
+        }
+        body.extend_from_slice(&rest[eol + 2..eol + 2 + size]);
+        rest = rest[eol + 2 + size..].strip_prefix(b"\r\n").unwrap_or(&[]);
+    }
+    let head: Vec<&str> = head
+        .lines()
+        .filter(|l| !l.to_ascii_lowercase().starts_with("transfer-encoding:"))
+        .collect();
+    format!(
+        "{}\r\n\r\n{}",
+        head.join("\r\n"),
+        String::from_utf8_lossy(&body)
+    )
+}
+
 /// Split a raw HTTP/1.1 response into (status-line-and-headers, body),
 /// dechunking the body first when `Transfer-Encoding: chunked` is present.
 fn http_body(resp: &str) -> String {
@@ -82,9 +120,9 @@ fn http_get(port: u16, path: &str) -> String {
                 conn,
                 "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
             )?;
-            let mut resp = String::new();
-            conn.read_to_string(&mut resp)?;
-            Ok(resp)
+            let mut raw = Vec::new();
+            conn.read_to_end(&mut raw)?;
+            Ok(dechunk_bytes(&raw))
         })();
         match attempt {
             Ok(r) if !r.is_empty() => return r,

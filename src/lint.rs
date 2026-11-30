@@ -584,6 +584,9 @@ where
     let mut empty_msg = false;
     // A ::TOTALS value waiting for the next table (totals/summed-rate).
     let mut next_totals: Option<String> = None;
+    // the next table's column-naming options (#1431, #1432) and its ::TOOLBAR
+    let mut next_col_opts: Vec<(&'static str, String)> = Vec::new();
+    let mut next_toolbar: Option<String> = None;
     // A ::ROWSELECT directive waiting for the next table (#330): its click-to-
     // variable binding is named after that table's first (non-TITLE/INFO)
     // column, never written by the author, so two tables that happen to
@@ -820,6 +823,8 @@ where
             // instead (a false `interaction/shared-unused` et al.).
             pending_rowselect = None;
             next_totals = None;
+            next_col_opts.clear();
+            next_toolbar = None;
             empty_msg = false;
             continue;
         }
@@ -2485,6 +2490,28 @@ where
                     .and_then(Value::as_str)
                     .map(str::to_string);
             }
+            let first_str = || {
+                rows.first()
+                    .and_then(|row| row.values().next())
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+            };
+            for (opt, token) in [
+                (TableOpt::HiddenColumns, "HIDDEN_COLUMNS"),
+                (TableOpt::StickyColumns, "STICKY_COLUMNS"),
+                (TableOpt::TrendNeutral, "TREND_NEUTRAL"),
+            ] {
+                if p.roles.iter().any(|(_, r)| *r == Role::TableOpt(opt)) {
+                    if let Some(s) = first_str() {
+                        next_col_opts.push((token, s));
+                    }
+                }
+            }
+            if p.roles
+                .iter()
+                .any(|(_, r)| *r == Role::TableOpt(TableOpt::Toolbar))
+            {
+                next_toolbar = first_str();
+            }
             if p.roles.iter().any(|(_, r)| *r == Role::RowSelect) {
                 pending_rowselect = Some((stmt, p.shared.clone()));
             }
@@ -2549,6 +2576,22 @@ where
 
         let expect_empty = std::mem::take(&mut empty_msg);
         let totals_spec = next_totals.take();
+        let col_opts = std::mem::take(&mut next_col_opts);
+        let toolbar_spec = next_toolbar.take();
+        if !col_opts.is_empty()
+            && p.roles
+                .iter()
+                .any(|(_, r)| matches!(r, Role::Table | Role::PagedTable))
+        {
+            diags.extend(table_col_opt_diags(
+                &p.roles,
+                &rows,
+                &col_opts,
+                toolbar_spec.as_deref(),
+                stmt,
+                &short,
+            ));
+        }
         if rows.is_empty() && (expect_empty || is_track) {
             // the author wrote a message for this case (::EMPTY); a track
             // without events still shows its lanes
@@ -8191,6 +8234,104 @@ fn summed_rate_diag(
 /// — the browser's `colNamed`): the browser and `--svg` skip it silently.
 /// With `,` separators a header holding a comma splits ('Customers per
 /// 10,000 people'): the note then says to use `;`.
+/// #1431 / #1432: a `::HIDDEN_COLUMNS` / `::STICKY_COLUMNS` /
+/// `::TREND_NEUTRAL` entry naming no column of the next table
+/// (`table/unknown-column`), and hidden columns nobody can show — the
+/// table's `::TOOLBAR` has no Columns menu (`table/hidden-no-columns-menu`).
+fn table_col_opt_diags(
+    roles: &[(usize, Role)],
+    rows: &[Map<String, Value>],
+    opts: &[(&'static str, String)],
+    toolbar: Option<&str>,
+    stmt: usize,
+    short: &str,
+) -> Vec<Diagnostic> {
+    use crate::table::names_column;
+    let mut out = Vec::new();
+    let Some(first) = rows.first() else {
+        return out;
+    };
+    let chrome = |i: usize| {
+        roles
+            .iter()
+            .any(|(j, r)| *j == i && roles::is_table_chrome(*r))
+    };
+    let cols: Vec<&String> = first
+        .keys()
+        .enumerate()
+        .filter(|(i, _)| !chrome(*i))
+        .map(|(_, k)| k)
+        .collect();
+    let digits = |s: &str| {
+        let s = s.trim().replace(',', ".");
+        s.split("..").all(|p| {
+            p.trim()
+                .trim_start_matches(['-', '\u{2212}'])
+                .parse::<f64>()
+                .is_ok()
+        })
+    };
+    for (token, spec) in opts {
+        let names: Vec<String> = match *token {
+            // a band ('1', '-2..1') or 'name: band'
+            "TREND_NEUTRAL" => crate::table::parse_trend_neutral(spec)
+                .col
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect(),
+            // a count ('1') or names
+            "STICKY_COLUMNS" if digits(spec) => Vec::new(),
+            _ => spec
+                .split([',', ';'])
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .collect(),
+        };
+        let missing: Vec<&String> = names
+            .iter()
+            .filter(|n| !cols.iter().any(|c| names_column(c, n)))
+            .collect();
+        if !missing.is_empty() {
+            out.push(Diagnostic {
+                severity: Severity::Warning,
+                stmt,
+                code: "table/unknown-column",
+                message: format!(
+                    "::{token} '{spec}' names `{}` — no column of this table, so that entry is \
+                     ignored; name a column by its raw name or its header",
+                    missing
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join("`, `")
+                ),
+                sql: short.to_string(),
+            });
+        }
+        if *token == "HIDDEN_COLUMNS" && missing.len() < names.len() {
+            let menu = match toolbar.map(|t| t.trim().to_lowercase()) {
+                None => true,
+                Some(t) if t == "none" => false,
+                Some(t) => t.split([',', ';']).any(|p| p.trim() == "columns"),
+            };
+            if !menu {
+                out.push(Diagnostic {
+                    severity: Severity::Warning,
+                    stmt,
+                    code: "table/hidden-no-columns-menu",
+                    message: format!(
+                        "::HIDDEN_COLUMNS '{spec}' hides columns, but this table's ::TOOLBAR has \
+                         no Columns menu — a viewer can never show them; add 'columns' to the \
+                         toolbar or leave the columns out of the SELECT"
+                    ),
+                    sql: short.to_string(),
+                });
+            }
+        }
+    }
+    out
+}
+
 fn totals_unknown_column_diag(
     roles: &[(usize, Role)],
     rows: &[Map<String, Value>],
@@ -10295,6 +10436,53 @@ mod design_tests {
             )),
             0
         );
+    }
+
+    /// #1431 / #1432: table options naming no column; hidden columns with no
+    /// Columns menu to show them.
+    #[test]
+    fn table_column_options_are_checked() {
+        let lint = |pre: &str| {
+            let table = rows(
+                3,
+                |i| json!({ "district": format!("D{i}"), "people": 1000 + i, "delta": 0.5 }),
+            );
+            let sql = format!("{pre}SELECT district::TABLE, people, delta::TREND FROM t;\n");
+            check(&sql, move |q| {
+                Ok(if q.contains("FROM t") {
+                    table.clone()
+                } else {
+                    // a directive's own value: its SELECT's string literal
+                    let v = q.split('\'').nth(1).unwrap_or("").to_string();
+                    rows(1, |_| json!({ "c0": v }))
+                })
+            })
+        };
+        let codes = |d: &[Diagnostic]| {
+            d.iter()
+                .map(|x| x.code)
+                .filter(|c| c.starts_with("table/"))
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            codes(&lint(
+                "SELECT 'people'::HIDDEN_COLUMNS;\nSELECT 'unit'::STICKY_COLUMNS;\n"
+            )) == ["table/unknown-column"]
+        );
+        assert!(codes(&lint("SELECT 'People, delta'::HIDDEN_COLUMNS;\nSELECT '1'::STICKY_COLUMNS;\nSELECT 'delta: 1'::TREND_NEUTRAL;\n")).is_empty());
+        assert!(codes(&lint("SELECT 'nope: 1'::TREND_NEUTRAL;\n")) == ["table/unknown-column"]);
+        assert!(
+            codes(&lint(
+                "SELECT 'people'::HIDDEN_COLUMNS;\nSELECT 'none'::TOOLBAR;\n"
+            )) == ["table/hidden-no-columns-menu"]
+        );
+        assert!(codes(&lint(
+            "SELECT 'people'::HIDDEN_COLUMNS;\nSELECT 'search,columns'::TOOLBAR;\n"
+        ))
+        .is_empty());
+        // the next table only
+        let d = lint("SELECT 'nope'::HIDDEN_COLUMNS;\nSELECT district::TABLE FROM t;\n");
+        assert_eq!(codes(&d).len(), 1, "{d:?}");
     }
 
     #[test]
