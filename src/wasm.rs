@@ -727,6 +727,11 @@ pub fn table_profile(spec_json: &str) -> String {
                 first: c.get("first").and_then(|f| f.as_bool()).unwrap_or(false),
                 range: num("lo").zip(num("hi")),
                 many,
+                // #1430: the column's ::MONEY_SCALE entry ('Amount: K')
+                scale: c
+                    .get("scale")
+                    .and_then(|s| s.as_str())
+                    .and_then(crate::format::ScaleSpec::parse),
             };
             let values: Vec<crate::table::Cell> = c
                 .get("values")

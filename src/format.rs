@@ -38,6 +38,10 @@ pub struct Locale {
     pub months: [&'static str; 12],
     /// Date pattern: `Y`, `M`, `D` placeholders (`D.M.Y`, `M/D/Y`, …).
     pub date: &'static str,
+    /// A panel's `::MONEY_SCALE` (#1430): `::MONEY` amounts in thousands /
+    /// millions (`268 T€`); `None`: as always (compact from 10⁶). Carried in
+    /// the tag as a private-use extension, `de-DE-x-sc-k`.
+    pub amount_scale: Option<ScaleSpec>,
 }
 
 /// The space between amount and unit (`1.234 €`, `12,5 %`, `1,2 Mio.`) —
@@ -60,6 +64,7 @@ impl Locale {
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ],
         date: "M/D/Y",
+        amount_scale: None,
     };
     /// British English (`£`, day-first dates).
     pub const EN_GB: Locale = Locale {
@@ -67,6 +72,7 @@ impl Locale {
         currency: "£",
         currency_code: "GBP",
         date: "D/M/Y",
+        amount_scale: None,
         ..Locale::EN_US
     };
     /// Irish English — English text with the euro (`€12,400`, `12.5%`,
@@ -76,6 +82,7 @@ impl Locale {
         currency: "€",
         currency_code: "EUR",
         date: "D/M/Y",
+        amount_scale: None,
         ..Locale::EN_US
     };
     /// German (Germany): `1.234.567,5`, `1.234 €`, `12,5 %`, `1,2 Mio.`.
@@ -94,6 +101,7 @@ impl Locale {
             "Dez.",
         ],
         date: "D.M.Y",
+        amount_scale: None,
     };
     /// French (France): `1 234 567,5`, `1 234 €`, `12,5 %`.
     pub const FR_FR: Locale = Locale {
@@ -111,6 +119,7 @@ impl Locale {
             "nov.", "déc.",
         ],
         date: "D/M/Y",
+        amount_scale: None,
     };
 
     /// CLDR presets beyond the hand-written five (#1358): marks, minimum
@@ -125,6 +134,7 @@ impl Locale {
             compact: ["", "Mio.", "Mrd.", "Bio."],
             months: ["Jän.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."],
             date: "D.M.Y",
+            amount_scale: None,
         },
         Locale {
             tag: "de-CH", decimal: '.', group: "'", min_grouping: 1,
@@ -132,6 +142,7 @@ impl Locale {
             compact: ["", "Mio.", "Mrd.", "Bio."],
             months: ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."],
             date: "D.M.Y",
+            amount_scale: None,
         },
         Locale {
             tag: "fr-BE", decimal: ',', group: " ", min_grouping: 1,
@@ -139,6 +150,7 @@ impl Locale {
             compact: ["k", "M", "Md", "Bn"],
             months: ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "fr-CH", decimal: ',', group: " ", min_grouping: 1,
@@ -146,6 +158,7 @@ impl Locale {
             compact: ["k", "M", "Md", "Bn"],
             months: ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
             date: "D.M.Y",
+            amount_scale: None,
         },
         Locale {
             tag: "fr-CA", decimal: ',', group: " ", min_grouping: 1,
@@ -153,6 +166,7 @@ impl Locale {
             compact: ["k", "M", "G", "T"],
             months: ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juill.", "août", "sept.", "oct.", "nov.", "déc."],
             date: "Y-M-D",
+            amount_scale: None,
         },
         Locale {
             tag: "it-IT", decimal: ',', group: ".", min_grouping: 2,
@@ -160,6 +174,7 @@ impl Locale {
             compact: ["K", "Mln", "Mld", "Bln"],
             months: ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "it-CH", decimal: '.', group: "'", min_grouping: 2,
@@ -167,6 +182,7 @@ impl Locale {
             compact: ["K", "Mln", "Mld", "Bln"],
             months: ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "es-ES", decimal: ',', group: ".", min_grouping: 2,
@@ -174,6 +190,7 @@ impl Locale {
             compact: ["mil", "M", "", "B"],
             months: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "es-MX", decimal: '.', group: ",", min_grouping: 1,
@@ -181,6 +198,7 @@ impl Locale {
             compact: ["k", "M", "", "B"],
             months: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "nl-NL", decimal: ',', group: ".", min_grouping: 1,
@@ -188,6 +206,7 @@ impl Locale {
             compact: ["K", "mln.", "mld.", "bln."],
             months: ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"],
             date: "D-M-Y",
+            amount_scale: None,
         },
         Locale {
             tag: "nl-BE", decimal: ',', group: ".", min_grouping: 1,
@@ -195,6 +214,7 @@ impl Locale {
             compact: ["K", "mln.", "mld.", "bln."],
             months: ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "pt-PT", decimal: ',', group: " ", min_grouping: 2,
@@ -202,6 +222,7 @@ impl Locale {
             compact: ["mil", "M", "mM", "Bi"],
             months: ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez."],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "pt-BR", decimal: ',', group: ".", min_grouping: 1,
@@ -209,6 +230,7 @@ impl Locale {
             compact: ["mil", "mi", "bi", "tri"],
             months: ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez."],
             date: "D/M/Y",
+            amount_scale: None,
         },
         Locale {
             tag: "pl-PL", decimal: ',', group: " ", min_grouping: 2,
@@ -216,6 +238,7 @@ impl Locale {
             compact: ["tys.", "mln", "mld", "bln"],
             months: ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"],
             date: "D.M.Y",
+            amount_scale: None,
         },
         Locale {
             tag: "sv-SE", decimal: ',', group: " ", min_grouping: 1,
@@ -223,6 +246,7 @@ impl Locale {
             compact: ["tn", "mn", "md", "bn"],
             months: ["jan.", "feb.", "mars", "apr.", "maj", "juni", "juli", "aug.", "sep.", "okt.", "nov.", "dec."],
             date: "Y-M-D",
+            amount_scale: None,
         },
         Locale {
             tag: "da-DK", decimal: ',', group: ".", min_grouping: 1,
@@ -230,6 +254,7 @@ impl Locale {
             compact: ["t", "mio.", "mia.", "bio."],
             months: ["jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.", "dec."],
             date: "D.M.Y",
+            amount_scale: None,
         },
         Locale {
             tag: "nb-NO", decimal: ',', group: " ", min_grouping: 1,
@@ -237,6 +262,7 @@ impl Locale {
             compact: ["k", "mill.", "mrd.", "bill."],
             months: ["jan.", "feb.", "mars", "apr.", "mai", "juni", "juli", "aug.", "sep.", "okt.", "nov.", "des."],
             date: "D.M.Y",
+            amount_scale: None,
         },
         Locale {
             tag: "fi-FI", decimal: ',', group: " ", min_grouping: 1,
@@ -244,6 +270,7 @@ impl Locale {
             compact: ["t.", "milj.", "mrd.", "bilj."],
             months: ["tammi", "helmi", "maalis", "huhti", "touko", "kesä", "heinä", "elo", "syys", "loka", "marras", "joulu"],
             date: "D.M.Y",
+            amount_scale: None,
         },
         Locale {
             tag: "cs-CZ", decimal: ',', group: " ", min_grouping: 1,
@@ -251,6 +278,7 @@ impl Locale {
             compact: ["tis.", "mil.", "mld.", "bil."],
             months: ["led", "úno", "bře", "dub", "kvě", "čvn", "čvc", "srp", "zář", "říj", "lis", "pro"],
             date: "D. M. Y",
+            amount_scale: None,
         },
     ];
 
@@ -269,6 +297,14 @@ impl Locale {
     /// for an unknown language.
     pub fn from_tag(tag: &str) -> Option<Locale> {
         let t = tag.trim().replace('_', "-").to_ascii_lowercase();
+        // `de-DE-x-sc-k`: a panel's ::MONEY_SCALE (#1430), private use
+        if let Some((base, sc)) = t.split_once("-x-sc-") {
+            let l = Locale::from_tag(base)?;
+            return Some(Locale {
+                amount_scale: ScaleSpec::parse(sc),
+                ..l
+            });
+        }
         // `en-US-u-cu-eur`: the BCP-47 currency extension (#1064) — the
         // language's marks, another currency.
         if let Some((base, ext)) = t.split_once("-u-") {
@@ -365,6 +401,31 @@ impl Locale {
     /// locale: the base tag, plus `-u-cu-eur` when the currency isn't the
     /// base's own.
     pub fn full_tag(&self) -> String {
+        let base = self.full_tag_unscaled();
+        match self.amount_scale {
+            Some(ScaleSpec::Auto) => format!("{base}-x-sc-auto"),
+            Some(ScaleSpec::Fixed(a)) => format!(
+                "{base}-x-sc-{}",
+                match a {
+                    AmountScale::Full => "full",
+                    AmountScale::K => "k",
+                    AmountScale::M => "m",
+                    AmountScale::B => "b",
+                }
+            ),
+            None => base,
+        }
+    }
+
+    /// This locale without a `::MONEY_SCALE` (a table scales its columns itself).
+    pub fn unscaled(&self) -> Locale {
+        Locale {
+            amount_scale: None,
+            ..*self
+        }
+    }
+
+    fn full_tag_unscaled(&self) -> String {
         match Locale::from_tag(self.tag) {
             Some(b) if b.currency_code != self.currency_code => {
                 format!(
@@ -729,6 +790,10 @@ pub fn format_number_l(n: f64, fmt: MetricFmt, l: &Locale) -> String {
             format!("{}{sp}%", l.localize(&grouped(n, 1)))
         }
         MetricFmt::Compact => l.localize(&compact_l(n, l)),
+        MetricFmt::Money if l.amount_scale.is_some() => {
+            let sc = l.amount_scale.unwrap_or(ScaleSpec::Auto);
+            format_amount(n, sc.pick(n.abs()), l, l.currency)
+        }
         MetricFmt::Money => {
             let body = if n.abs() >= 1e6 {
                 compact_l(n.abs(), l)
@@ -778,6 +843,181 @@ pub fn metric_fmt_of(token: &str) -> MetricFmt {
     match crate::parse_role(token) {
         Some(crate::Role::Metric(f)) => f,
         _ => MetricFmt::Plain,
+    }
+}
+
+/// `::MONEY_SCALE` (#1430): the unit an amount is shown in — full, thousands
+/// (`268 T€`, `€268K`), millions (`61,6 Mio. €`) or billions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AmountScale {
+    Full,
+    K,
+    M,
+    B,
+}
+
+/// A written scale: one unit, or `auto` (picked from the magnitude).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScaleSpec {
+    Auto,
+    Fixed(AmountScale),
+}
+
+impl ScaleSpec {
+    /// `'auto'`, `'K'` (`T`, `Tsd`, `thousand`), `'M'` (`Mio`, `million`),
+    /// `'B'` (`Mrd`, `Bn`, `billion`), `'full'` (`none`, `1`).
+    pub fn parse(s: &str) -> Option<ScaleSpec> {
+        let low = s.trim().trim_end_matches('.').to_lowercase();
+        Some(match low.as_str() {
+            "auto" => ScaleSpec::Auto,
+            "k" | "t" | "tsd" | "thousand" | "thousands" | "t€" | "k€" | "€k" | "$k" => {
+                ScaleSpec::Fixed(AmountScale::K)
+            }
+            "m" | "mio" | "mn" | "million" | "millions" | "€m" | "$m" => {
+                ScaleSpec::Fixed(AmountScale::M)
+            }
+            "b" | "bn" | "mrd" | "md" | "billion" | "billions" | "€b" | "$b" => {
+                ScaleSpec::Fixed(AmountScale::B)
+            }
+            "full" | "none" | "1" | "unit" | "units" => ScaleSpec::Fixed(AmountScale::Full),
+            _ => return None,
+        })
+    }
+
+    /// The unit for values up to `max_abs`: `auto` takes thousands from
+    /// 10 000, millions from 10⁶, billions from 10⁹.
+    pub fn pick(self, max_abs: f64) -> AmountScale {
+        match self {
+            ScaleSpec::Fixed(s) => s,
+            ScaleSpec::Auto if max_abs >= 1e9 => AmountScale::B,
+            ScaleSpec::Auto if max_abs >= 1e6 => AmountScale::M,
+            ScaleSpec::Auto if max_abs >= 1e4 => AmountScale::K,
+            ScaleSpec::Auto => AmountScale::Full,
+        }
+    }
+}
+
+impl AmountScale {
+    pub fn divisor(self) -> f64 {
+        match self {
+            AmountScale::Full => 1.0,
+            AmountScale::K => 1e3,
+            AmountScale::M => 1e6,
+            AmountScale::B => 1e9,
+        }
+    }
+}
+
+/// What goes before and after the number of an amount in `scale` and
+/// currency `sym`, in the locale: German finance writes thousands as `T€`
+/// (`268 T€`, `TCHF`), French `k€`, English `€268K`; millions and billions
+/// take the locale's compact words (`61,6 Mio. €`, `€61.6M`).
+pub fn amount_affixes(scale: AmountScale, l: &Locale, sym: &str) -> (String, String) {
+    let english = l.tag.starts_with("en");
+    let german = l.tag.starts_with("de");
+    let word = match scale {
+        AmountScale::Full => "",
+        AmountScale::K if german => "T",
+        AmountScale::K if l.tag.starts_with("fr") => "k",
+        AmountScale::K => l.compact[0],
+        AmountScale::M => l.compact[1],
+        AmountScale::B => l.compact[2],
+    };
+    let word = if word.is_empty() && scale != AmountScale::Full {
+        // no word at that step (es-ES has none for 10⁹): the English letter
+        match scale {
+            AmountScale::K => "K",
+            AmountScale::M => "M",
+            _ => "B",
+        }
+    } else {
+        word
+    };
+    if scale == AmountScale::Full {
+        return match l.place_currency("", "1", sym).split_once('1') {
+            Some((a, b)) => (a.to_string(), b.to_string()),
+            None => (String::new(), String::new()),
+        };
+    }
+    if english {
+        // €268K, $61.6M (a word symbol keeps its space: CHF 268K)
+        let before = if word_symbol(sym) {
+            format!("{sym}{UNIT_SPACE}")
+        } else {
+            sym.to_string()
+        };
+        (before, word.to_string())
+    } else if german && scale == AmountScale::K {
+        (String::new(), format!("{UNIT_SPACE}T{sym}"))
+    } else if l.tag.starts_with("fr") && scale == AmountScale::K {
+        (String::new(), format!("{UNIT_SPACE}k{sym}"))
+    } else if l.currency_suffix || german {
+        (
+            String::new(),
+            format!("{UNIT_SPACE}{word}{UNIT_SPACE}{sym}"),
+        )
+    } else {
+        (format!("{sym}{UNIT_SPACE}"), format!("{UNIT_SPACE}{word}"))
+    }
+}
+
+/// The unit of a scaled amount as a header names it: `T€`, `Mio. €`, `€K`.
+pub fn amount_unit(scale: AmountScale, l: &Locale, sym: &str) -> String {
+    let (a, b) = amount_affixes(scale, l, sym);
+    format!("{}{}", a.trim(), b.trim())
+}
+
+/// An amount in `scale` (a KPI, an axis tick): ≤ 1 decimal below 100 units
+/// of the scale, none above, a true minus sign (`−268 T€`, `€61.6M`); a full
+/// amount reads as `::MONEY` does, with a true minus.
+pub fn format_amount(n: f64, scale: AmountScale, l: &Locale, sym: &str) -> String {
+    if !n.is_finite() {
+        return "–".into();
+    }
+    let v = n.abs() / scale.divisor();
+    let dec = if scale == AmountScale::Full || v >= 100.0 {
+        0
+    } else {
+        1
+    };
+    let mut body = grouped(v, dec);
+    if body.ends_with(".0") {
+        body.truncate(body.len() - 2);
+    }
+    let neg = n < 0.0 && body.chars().any(|c| c.is_ascii_digit() && c != '0');
+    let (a, b) = amount_affixes(scale, l, sym);
+    format!(
+        "{}{a}{}{b}",
+        if neg { "\u{2212}" } else { "" },
+        l.localize(&body)
+    )
+}
+
+/// An axis tick in `scale`: as [`format_amount`], with up to two decimals
+/// (trailing zeros dropped) so ticks 0.25 apart stay apart (`0,25 Mio. €`).
+pub fn format_amount_tick(n: f64, scale: AmountScale, l: &Locale, sym: &str) -> String {
+    if !n.is_finite() {
+        return "–".into();
+    }
+    let v = n.abs() / scale.divisor();
+    let mut body = grouped(v, if scale == AmountScale::Full { 0 } else { 2 });
+    if body.contains('.') {
+        body = body.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    let neg = n < 0.0 && body.chars().any(|c| c.is_ascii_digit() && c != '0');
+    let (a, b) = amount_affixes(scale, l, sym);
+    format!(
+        "{}{a}{}{b}",
+        if neg { "\u{2212}" } else { "" },
+        l.localize(&body)
+    )
+}
+
+/// The currency symbol a `::YFORMAT` spec names (`'€'`, `'eur'`, `'CHF'`), if any.
+pub fn yformat_currency(spec: &str) -> Option<String> {
+    match ValueFmt::parse(spec) {
+        ValueFmt::Currency(sym) => Some(sym),
+        _ => None,
     }
 }
 
@@ -1186,6 +1426,86 @@ mod cldr_1358_tests {
         assert_eq!(f("it-CH", 2.5e9), "2.5 Mld");
         assert_eq!(f("es-MX", 1.2e6), "1.2 M");
         assert_eq!(f("en-GB", 1.2e6), "1.2M");
+    }
+
+    /// #1430: amounts in thousands / millions, the locale's way.
+    #[test]
+    fn amount_scales() {
+        let de = Locale::DE_DE;
+        let en = Locale::from_tag("en-US-u-cu-eur").unwrap();
+        let fr = Locale::FR_FR;
+        let k = AmountScale::K;
+        assert_eq!(format_amount(-268_365.0, k, &de, "€"), "\u{2212}268 T€");
+        assert_eq!(format_amount(84_000.0, k, &de, "€"), "84 T€");
+        assert_eq!(format_amount(12_500.0, k, &de, "€"), "12,5 T€");
+        assert_eq!(
+            format_amount(61_612_345.0, AmountScale::M, &de, "€"),
+            "61,6 Mio. €"
+        );
+        assert_eq!(format_amount(-268_365.0, k, &en, "€"), "\u{2212}€268K");
+        assert_eq!(
+            format_amount(61_612_345.0, AmountScale::M, &en, "€"),
+            "€61.6M"
+        );
+        assert_eq!(format_amount(268_000.0, k, &fr, "€"), "268 k€");
+        assert_eq!(
+            format_amount(268_000.0, k, &Locale::from_tag("de-CH").unwrap(), "CHF"),
+            "268 TCHF"
+        );
+        assert_eq!(
+            format_amount(-268_365.0, AmountScale::Full, &de, "€"),
+            "\u{2212}268.365 €"
+        );
+        assert_eq!(amount_unit(k, &de, "€"), "T€");
+        assert_eq!(amount_unit(AmountScale::M, &de, "€"), "Mio. €");
+        assert_eq!(amount_unit(k, &en, "€"), "€K");
+        // es-ES has no word for 10⁹: the English letter
+        assert_eq!(
+            format_amount(
+                2.5e9,
+                AmountScale::B,
+                &Locale::from_tag("es-ES").unwrap(),
+                "€"
+            ),
+            "2,5 B €"
+        );
+        // ticks keep two decimals
+        assert_eq!(
+            format_amount_tick(250_000.0, AmountScale::M, &de, "€"),
+            "0,25 Mio. €"
+        );
+        assert_eq!(format_amount_tick(400_000.0, k, &de, "€"), "400 T€");
+        // auto: K from 10 000, M from 10⁶
+        let a = ScaleSpec::Auto;
+        assert_eq!(
+            (a.pick(9_999.0), a.pick(268_365.0), a.pick(6.2e7)),
+            (AmountScale::Full, k, AmountScale::M)
+        );
+        assert_eq!(ScaleSpec::parse("Tsd."), Some(ScaleSpec::Fixed(k)));
+        assert_eq!(ScaleSpec::parse("nope"), None);
+        // the scale rides with the tag, ::MONEY formats in it
+        let l = Locale::from_tag("de-DE-x-sc-auto").unwrap();
+        assert_eq!(l.amount_scale, Some(ScaleSpec::Auto));
+        assert_eq!(
+            format_number_l(-268_365.0, MetricFmt::Money, &l),
+            "\u{2212}268 T€"
+        );
+        assert_eq!(
+            format_number_l(61_612_345.0, MetricFmt::Money, &l),
+            "61,6 Mio. €"
+        );
+        assert_eq!(format_number_l(8_400.0, MetricFmt::Money, &l), "8.400 €");
+        assert_eq!(Locale::from_tag(&l.full_tag()), Some(l));
+        let l = Locale::from_tag("de-DE-u-cu-chf-x-sc-k").unwrap();
+        assert_eq!(
+            (l.currency_code, l.amount_scale),
+            ("CHF", Some(ScaleSpec::Fixed(k)))
+        );
+        // without a scale: unchanged
+        assert_eq!(
+            format_number_l(-268_365.0, MetricFmt::Money, &de),
+            "-268.365 €"
+        );
     }
 
     #[test]

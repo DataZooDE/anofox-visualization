@@ -242,6 +242,8 @@ pub static REGISTRY: &[RoleSpec] = &[
       "swap the axes (horizontal bars; the first row on top)"),
     e("YFORMAT", &["YAXISFORMAT", "YUNIT", "YCURRENCY"], R::YFormat, "modifier", true,
       "value format — y ticks, tooltips, data labels, heatmap legend: '€', '$', 'percent' (values 0–100), 'comma', ' kg'…"),
+    e("MONEY_SCALE", &["MONEYSCALE", "AMOUNT_SCALE"], R::MoneyScale, "modifier", true,
+      "::MONEY amounts in thousands / millions: 'auto' (K from 10 000, M from 10⁶), 'K', 'M', 'B' or 'full'; a table per column 'Amount: K; Delta: auto' — the locale's unit (268 T€, Mio. €, €268K); KPI, table column (unit once in the header) and a currency y axis alike"),
     e("CURRENCY_CODE", &["CURRENCYCODE", "ISO_CURRENCY"], R::CurrencyCode, "modifier", true,
       "the panel's currency as an ISO 4217 code beside the value: 'EUR', 'USD', 'GBP', 'CHF'… — ::MONEY KPIs and table columns, and a chart's y axis without its own ::YFORMAT; symbol and placement follow ::LOCALE (€1,234 / 1.234 €)"),
     e("Y2", &["SECONDARY_AXIS", "RIGHT_AXIS"], R::Y2, "modifier", true,
@@ -905,7 +907,12 @@ pub fn is_chrome_directive(r: Role) -> bool {
 pub fn is_table_chrome(r: Role) -> bool {
     matches!(
         r,
-        Role::Title | Role::Subtitle | Role::Class | Role::Info | Role::CurrencyCode
+        Role::Title
+            | Role::Subtitle
+            | Role::Class
+            | Role::Info
+            | Role::CurrencyCode
+            | Role::MoneyScale
     )
 }
 
@@ -1377,6 +1384,7 @@ mod tests {
             Role::Size,
             Role::YFormat,
             Role::CurrencyCode,
+            Role::MoneyScale,
             Role::XFormat,
             Role::Y2,
             Role::Y2Format,
@@ -1573,6 +1581,7 @@ mod tests {
                 | Role::Size
                 | Role::YFormat
                 | Role::CurrencyCode
+                | Role::MoneyScale
                 | Role::XFormat
                 | Role::Y2
                 | Role::Y2Format
