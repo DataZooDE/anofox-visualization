@@ -203,9 +203,11 @@ row per model and level.",
     MacroSpec {
         name: "anofox_plot_curve",
         params: &["tbl"],
-        named: &[("base_rate", "NULL"), ("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
-        body: contract_body!("curve", "'base_rate', base_rate, 'title', title, 'x_label', x_label, 'y_label', y_label"),
-        description: "Plot a `curve` table; the geom follows curve_type: roc/calibration (line + diagonal), calibrate (apparent and bias-corrected lines + diagonal), pr/pdp/lift/lowess \
+        named: &[("base_rate", "NULL"), ("bins", "NULL"), ("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        body: contract_body!("curve", "'base_rate', base_rate, 'bins', bins, 'title', title, 'x_label', x_label, 'y_label', y_label"),
+        description: "Plot a `curve` table; the geom follows curve_type: roc/calibration (line + diagonal), calibrate (apparent and bias-corrected lines + diagonal), \
+pit (a forecast's PIT values, one row each in `pit` or x: a density histogram on [0, 1] with bins := (default 10), the uniform line and its \
+binomial 5–95 % band, n and a shape hint: U-shape too narrow, hump too wide, skewed biased; a panel per model_id / series), pr/pdp/lift/lowess \
 (line), km (step), acf/pacf (lollipops + bounds from y_low/y_high), lambda_cv (point ± y_low..y_high on a log x), \
 nested_cv (outer-fold points + a mean ± SE band), qq (points + identity). One curve_type per call (GROUP BY curve_type); \
 several model_id/series are coloured.",

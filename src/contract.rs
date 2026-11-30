@@ -252,6 +252,7 @@ fn render_plot(
             "roc" => return direct(&|| curves::roc(&t, options, w, h, o, place)),
             "pr" => return direct(&|| curves::pr(&t, options, w, h, o, place)),
             "calibration" => return direct(&|| curves::calibration(&t, options, w, h, o, place)),
+            "pit" => return direct(&|| curves::pit(&t, options, w, h, o, place)),
             "calibrate" => return direct(&|| curves::calibrate(&t, options, w, h, o, place)),
             ty @ ("acf" | "pacf") => {
                 return direct(&|| curves::acf(&t, ty, options, w, h, o, place))
@@ -1057,7 +1058,7 @@ fn konst(name: &str, role: Role, v: Value) -> Column {
 
 /// The one `curve_type` of a curve table (an error when rows mix types).
 fn curve_type(t: &Table) -> Result<String, String> {
-    t.need(&["curve_type", "x", "y"])?;
+    t.need(&["curve_type"])?;
     let types: std::collections::BTreeSet<String> = t
         .text("curve_type")
         .into_iter()
@@ -1072,7 +1073,16 @@ fn curve_type(t: &Table) -> Result<String, String> {
             types.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
-    Ok(types.into_iter().next().unwrap_or_default())
+    let ty = types.into_iter().next().unwrap_or_default();
+    // a PIT table is one value per observation (`pit` or x), no y (#1443)
+    if ty == "pit" {
+        if !t.has("pit") {
+            t.need(&["x"])?;
+        }
+    } else {
+        t.need(&["x", "y"])?;
+    }
+    Ok(ty)
 }
 
 /// `curve` types drawn by the role renderer: qq (points + identity +
@@ -1098,7 +1108,7 @@ fn curve(t: &Table) -> Result<Vec<Column>, String> {
         }
         other => {
             return Err(format!(
-                "unknown curve_type '{other}' (roc, pr, calibration, calibrate, lambda_cv, nested_cv, km, \
+                "unknown curve_type '{other}' (roc, pr, calibration, calibrate, pit, lambda_cv, nested_cv, km, \
                  acf, pacf, qq, null_dist, pdp, lift, lowess)"
             ))
         }
@@ -1632,6 +1642,47 @@ mod tests {
             {"curve_type":"lambda_cv","x":10.0,"y":3.0,"y_low":2.7,"y_high":3.3,"is_min":false,"is_1se":false}]"#;
         let svg = go("curve", cv, "{}").unwrap();
         assert!(svg.contains("λ.min") && svg.contains("λ.1se"));
+    }
+
+    /// #1443: a PIT histogram with the uniform line, its band and a hint.
+    #[test]
+    fn pit_histogram_with_band_and_hint() {
+        // well calibrated: evenly spread PIT values → no hint
+        let even: Vec<String> = (0..200)
+            .map(|i| {
+                format!(
+                    r#"{{"curve_type":"pit","pit":{}}}"#,
+                    (i as f64 + 0.5) / 200.0
+                )
+            })
+            .collect();
+        let svg = go("curve", &format!("[{}]", even.join(",")), "{}").unwrap();
+        assert!(
+            svg.contains("n 200") && svg.contains("uniform 5–95 %") && svg.contains("PIT"),
+            "{svg}"
+        );
+        assert!(
+            !svg.contains("too narrow") && !svg.contains("too wide"),
+            "no hint when uniform"
+        );
+        // over-confident: PIT piles up at both ends → U-shape
+        let u: Vec<String> = (0..200)
+            .map(|i| {
+                let p = if i % 2 == 0 {
+                    0.01 + (i % 10) as f64 * 0.005
+                } else {
+                    0.95 + (i % 10) as f64 * 0.004
+                };
+                format!(r#"{{"curve_type":"pit","model_id":"m","x":{p}}}"#)
+            })
+            .collect();
+        let svg = go("curve", &format!("[{}]", u.join(",")), r#"{"bins":5}"#).unwrap();
+        assert!(svg.contains("U-shape: intervals too narrow"), "{svg}");
+        // two models: a panel each
+        let two = r#"[{"curve_type":"pit","model_id":"a","pit":0.2},{"curve_type":"pit","model_id":"b","pit":0.7}]"#;
+        let svg = go("curve", two, "{}").unwrap();
+        assert!(svg.contains(">a<") && svg.contains(">b<"), "{svg}");
+        assert!((super::curves::binom_quantile_for_test(100, 0.1, 0.05) - 5.0).abs() <= 1.0);
     }
 
     #[test]
