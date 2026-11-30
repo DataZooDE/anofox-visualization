@@ -593,6 +593,7 @@ fn execute(
                     | Role::Section
                     | Role::TableOpt(TableOpt::Totals)
                     | Role::TableOpt(TableOpt::TrendNeutral)
+                    | Role::TableOpt(TableOpt::HiddenColumns)
                     | Role::Empty
                     | Role::View
                     | Role::GroupStart
@@ -744,7 +745,8 @@ fn render_inner(
     // browser's nextTableOpts, any next panel consumes it.
     let mut next_totals: Option<String> = None;
     let mut next_trend_neutral: Option<String> = None; // ::TREND_NEUTRAL (#1432)
-                                                       // An ::EMPTY message for the next panel (#818), consumed the same way.
+    let mut next_hidden_columns: Option<String> = None; // ::HIDDEN_COLUMNS (#1431)
+                                                        // An ::EMPTY message for the next panel (#818), consumed the same way.
     let mut next_empty: Option<String> = None;
     // A ::VIEW group's width (#214): a ::COL pending when the group's
     // (surviving) marker is reached sets it; absent one, the group spans
@@ -887,6 +889,15 @@ fn render_inner(
             }
             continue;
         }
+        if has(&|r| matches!(r, Role::TableOpt(TableOpt::HiddenColumns))) {
+            next_hidden_columns = step
+                .rows
+                .as_ref()
+                .ok()
+                .and_then(|r| first_text(r))
+                .filter(|s| !s.trim().is_empty());
+            continue;
+        }
         if has(&|r| matches!(r, Role::TableOpt(TableOpt::TrendNeutral))) {
             next_trend_neutral = step
                 .rows
@@ -923,6 +934,7 @@ fn render_inner(
         // every later panel (also a failed one) consumes the value
         let totals_spec = next_totals.take();
         let trend_neutral_spec = next_trend_neutral.take();
+        let hidden_columns_spec = next_hidden_columns.take();
         let empty_spec = next_empty.take();
         let rows = match &step.rows {
             Ok(r) => r,
@@ -1342,6 +1354,7 @@ fn render_inner(
                 TableDirectives {
                     totals: totals_spec.as_deref(),
                     trend_neutral: trend_neutral_spec.as_deref(),
+                    hidden_columns: hidden_columns_spec.as_deref(),
                 },
                 compact[si],
             ),
@@ -1617,12 +1630,14 @@ pub(crate) fn panel_svg_at_origin(
     )
 }
 
-/// The options a table takes from the statements before it (#226, #1432):
-/// `::TOTALS` and `::TREND_NEUTRAL`, as written.
+/// The options a table takes from the statements before it (#226, #1432,
+/// #1431): `::TOTALS`, `::TREND_NEUTRAL` and `::HIDDEN_COLUMNS` (left out
+/// here: a static table has no Columns menu), as written.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TableDirectives<'a> {
     pub totals: Option<&'a str>,
     pub trend_neutral: Option<&'a str>,
+    pub hidden_columns: Option<&'a str>,
 }
 
 /// One panel body → an inner `<svg>` sized (w, h). Charts go through the normal
@@ -2230,11 +2245,23 @@ fn table_svg(
         hex(th.colors.muted),
         hex(th.colors.line),
     );
-    let skip: std::collections::HashSet<usize> = roles
+    let mut skip: std::collections::HashSet<usize> = roles
         .iter()
         .filter(|(_, r)| roles::is_table_chrome(*r))
         .map(|(i, _)| *i)
         .collect();
+    // ::HIDDEN_COLUMNS (#1431): left out — nothing here could show them —
+    // never the first (key) column
+    if let Some(spec) = directives.hidden_columns {
+        let first = (0..rows.len()).find(|i| !skip.contains(i));
+        for want in spec.split([',', ';']).filter(|w| !w.trim().is_empty()) {
+            for (i, (name, _)) in rows.iter().enumerate() {
+                if Some(i) != first && crate::table::names_column(name, want) {
+                    skip.insert(i);
+                }
+            }
+        }
+    }
     // Per-column format roles (::MONEY, ::PERCENT, ::TREND, ::COLORSCALE, …),
     // the tokens the browser table reads.
     let fmt_of: std::collections::HashMap<usize, &'static str> = roles

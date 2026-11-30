@@ -274,6 +274,12 @@ pub enum TableOpt {
     /// `::TREND_NEUTRAL`: a band around zero in which a `::TREND` value reads
     /// neutral (`'1'`, `'delta_pct: -2..1'`, #1432).
     TrendNeutral,
+    /// `::STICKY_COLUMNS`: the first n columns (`'1'`, or by name) stay in
+    /// view when the table scrolls sideways (#1431).
+    StickyColumns,
+    /// `::HIDDEN_COLUMNS`: columns hidden until the viewer shows them under
+    /// Columns (`'key_id, a11'`, #1431).
+    HiddenColumns,
     /// `::TOOLBAR`: the next table's toolbar — `'none'` hides it entirely, or
     /// a comma-separated allow-list of parts to keep (`'search,export'`).
     Toolbar,

@@ -12329,7 +12329,7 @@ async function runOnce(fresh = true, pv = preview) {
         nextEmpty = String((await firstValue(s)) ?? "").replace(/^"|"$/g, "");
       } else if (d === "SELECT_AS" || d === "DRILL") {
         Object.assign(nextIa, dpIa[i] || {});
-      } else if (["TOTALS", "COLGROUP", "FLAG", "HIGHLIGHT", "SUBTOTAL", "THRESHOLDS", "TOOLBAR", "TREND_NEUTRAL"].includes(d)) {
+      } else if (["TOTALS", "COLGROUP", "FLAG", "HIGHLIGHT", "SUBTOTAL", "THRESHOLDS", "TOOLBAR", "TREND_NEUTRAL", "STICKY_COLUMNS", "HIDDEN_COLUMNS"].includes(d)) {
         nextTableOpts[d.toLowerCase()] = String((await firstValue(s)) ?? "").replace(/^"|"$/g, "");
       } else if (d === "TAB") {
         const name = String((await firstValue(s)) ?? "Tab");
@@ -17194,6 +17194,15 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
     const n = String(name).trim().toLowerCase();
     return cols.find((c) => c.toLowerCase() === n || humanHeader(c).toLowerCase() === n);
   };
+  // ::HIDDEN_COLUMNS 'key_id, a11' (#1431): hidden until the viewer picks
+  // their own columns, listed (unchecked) under Columns; the exports keep them
+  const presetHidden = new Set(
+    String(opts.hidden_columns || "")
+      .split(/[,;]/)
+      .map(colNamed)
+      .filter((c) => c && c !== cols[0])
+  );
+  if (saved.hidden === undefined) for (const c of presetHidden) hidden.add(c);
   // ::TOTALS: one aggregation for every numeric column ('none' hides the row),
   // and / or per column ('Revenue: sum; Per 10k: none' — parseTotals)
   const totParsed = parseTotals(opts.totals);
@@ -17368,6 +17377,8 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
   const totalsAuto = opts.totals ? (server ? server.total : rows.length) >= 2 : (server ? server.total : rows.length) >= 3 && hasAdditive;
   let showTotals = !totalsOff && (toolbarOn("totals") ? saved.showTotals ?? totalsAuto : totalsAuto);
   const visCols = () => cols.filter((c) => !hidden.has(c));
+  // what the exports write: the columns shown, and those only the author hid (#1431)
+  const exportCols = () => cols.filter((c) => !hidden.has(c) || presetHidden.has(c));
 
   // ── filtering + sorting (client tables; a ::PAGED table's happen in SQL) ──
   let filtered = rows;
@@ -17579,7 +17590,7 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
           renderBar();
         })
       );
-    if (toolbarOn("columns") && cols.length > 4) barRight.appendChild(columnsMenu());
+    if (toolbarOn("columns") && (cols.length > 4 || presetHidden.size)) barRight.appendChild(columnsMenu());
     // Pages|Scroll is view density, not a filter/export control, so it rides
     // on the same `density` part as Compact|Comfortable rather than adding
     // an eighth part name (#354 review).
@@ -17690,7 +17701,7 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
       false,
       () => {
         const data = server ? (view === "scroll" ? loadedRows() : rows) : sortedRows();
-        download(new Blob([csvOfRows(data, visCols())], { type: "text/csv" }), "data.csv");
+        download(new Blob([csvOfRows(data, exportCols())], { type: "text/csv" }), "data.csv");
       }
     );
   }
@@ -17728,7 +17739,7 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
       `download the ${server ? "loaded" : "matching"} rows as an Excel workbook, formatted like the table`,
       false,
       () => {
-        const vc = visCols().filter((c) => !["SPARKLINE", "SPARKBAR"].includes(info[c].f));
+        const vc = exportCols().filter((c) => !["SPARKLINE", "SPARKBAR"].includes(info[c].f));
         const data = server ? (view === "scroll" ? loadedRows() : rows) : sortedRows();
         const fmts = Object.fromEntries(vc.map((c) => [c, xlFmt(c)]));
         const present = (c) => data.map((r) => r[c]).filter((v) => v != null && unquote(v) !== "");
@@ -17836,6 +17847,41 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
   scroller.appendChild(t);
   wrap.appendChild(scroller);
   watchMoreRight(scroller);
+  // ::STICKY_COLUMNS '1' | 'unit, name' (#1431): the first visible columns
+  // stay in view on a sideways scroll (header, body and totals cells), their
+  // offsets measured from the header; a rule marks the edge once scrolled
+  const stickySpec = String(opts.sticky_columns ?? "").trim();
+  if (stickySpec && stickySpec !== "0") {
+    const stickyCount = () => {
+      const vc = visCols();
+      if (/^\d+$/.test(stickySpec)) return Math.min(+stickySpec, vc.length);
+      const named = stickySpec.split(/[,;]/).map(colNamed).filter(Boolean);
+      return named.reduce((n, c) => Math.max(n, vc.indexOf(c) + 1), 0);
+    };
+    let queued = false;
+    const apply = () => {
+      queued = false;
+      const n = stickyCount();
+      const lefts = [];
+      const ref = [...(t.tHead?.rows || [])].find((r) => r.cells.length >= n && [...r.cells].every((c) => c.colSpan === 1));
+      if (ref) for (let i = 0, x = 0; i < n; i++) (lefts[i] = x), (x += ref.cells[i].getBoundingClientRect().width);
+      for (const row of t.rows) {
+        let at = 0;
+        for (const cell of row.cells) {
+          const on = n > 0 && lefts.length === n && at + cell.colSpan <= n;
+          cell.classList.toggle("dp-sticky", on);
+          cell.classList.toggle("dp-sticky-last", on && at + cell.colSpan === n);
+          cell.style.left = on ? `${lefts[at]}px` : "";
+          at += cell.colSpan;
+        }
+      }
+    };
+    const later = () => queued || ((queued = true), requestAnimationFrame(apply));
+    if (typeof MutationObserver === "function") new MutationObserver(later).observe(t, { childList: true, subtree: true });
+    if (typeof ResizeObserver === "function") new ResizeObserver(later).observe(t);
+    scroller.addEventListener("scroll", () => scroller.classList.toggle("dp-scrolled-x", scroller.scrollLeft > 0), { passive: true });
+    later();
+  }
   const legend = document.createElement("div"); // what the totals are, under the table
   legend.className = "tot-legend";
   legend.hidden = true;
@@ -18660,7 +18706,7 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
   // — never just the one rendered page. Getters, so a later search, sort or
   // column change (which doesn't rebuild `t`) is exported as shown.
   Object.defineProperty(t, "_rows", { get: sortedRows });
-  Object.defineProperty(t, "_cols", { get: visCols });
+  Object.defineProperty(t, "_cols", { get: exportCols });
   const foot = document.createElement("div");
   foot.className = "table-foot";
   wrap.appendChild(foot);
