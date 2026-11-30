@@ -622,6 +622,161 @@ pub(super) fn acf(
     grid(plots, grid_cols(n, 3), labels.title.as_deref(), w, h, place)
 }
 
+/// The `q`-quantile of a Binomial(n, p) count — exact by its CDF up to
+/// n = 2000, a continuity-corrected normal above.
+fn binom_quantile(n: usize, p: f64, q: f64) -> f64 {
+    if n == 0 {
+        return 0.0;
+    }
+    if n > 2000 {
+        let (m, sd) = (n as f64 * p, (n as f64 * p * (1.0 - p)).sqrt());
+        // Φ⁻¹(0.05) = −1.6449, Φ⁻¹(0.95) = 1.6449
+        let z = if q < 0.5 { -1.6449 } else { 1.6449 };
+        return (m + z * sd).max(0.0);
+    }
+    let (mut cdf, mut pmf) = (0.0, (1.0 - p).powi(n as i32));
+    for k in 0..=n {
+        cdf += pmf;
+        if cdf >= q {
+            return k as f64;
+        }
+        pmf *= (n - k) as f64 / (k + 1) as f64 * p / (1.0 - p);
+    }
+    n as f64
+}
+
+#[cfg(test)]
+pub(super) fn binom_quantile_for_test(n: usize, p: f64, q: f64) -> f64 {
+    binom_quantile(n, p, q)
+}
+
+/// `curve_type = 'pit'` (#1443): the probability integral transform of a
+/// probabilistic forecast — one row per observation, its PIT value in `pit`
+/// (or `x`). A histogram on [0, 1] (`bins :=`, default 10) on the density
+/// scale, the uniform line at 1 and the band a uniform PIT's bin counts fall
+/// in (binomial 5–95 %); n and a shape hint in the caption (U-shape: too
+/// narrow, hump: too wide, skewed: biased). One panel per series.
+pub(super) fn pit(
+    t: &Table,
+    options: &Row,
+    w: u32,
+    h: u32,
+    o: &RenderOptions,
+    place: Place,
+) -> Out {
+    let labels = Labels::from(options);
+    let col = if t.has("pit") { "pit" } else { "x" };
+    let v = t.num(col)?;
+    let k = num_opt(options, "bins").map_or(10, |b| b.round().clamp(2.0, 50.0) as usize);
+    let width = 1.0 / k as f64;
+    let key = curve_series(t);
+    let kv = key.map(|c| t.text(c));
+    let mut groups: Groups = Vec::new();
+    for i in 0..t.rows.len() {
+        if !fin(&v[i]).is_some_and(|x| (0.0..=1.0).contains(&x)) {
+            continue;
+        }
+        let g = kv.as_ref().and_then(|c| text_of(&c[i])).unwrap_or_default();
+        match groups.iter_mut().find(|(n, _)| *n == g) {
+            Some((_, ix)) => ix.push(i),
+            None => groups.push((g, vec![i])),
+        }
+    }
+    let small = groups.len() > 1;
+    let mut plots = Vec::new();
+    for (name, idx) in &groups {
+        let n = idx.len();
+        let mut counts = vec![0usize; k];
+        for &i in idx {
+            let x = fin(&v[i]).unwrap_or(0.0);
+            counts[((x / width) as usize).min(k - 1)] += 1;
+        }
+        let dens = |c: f64| c / (n as f64 * width);
+        let (mut x0, mut x1, mut y0, mut y1) = (vec![], vec![], vec![], vec![]);
+        for (b, &c) in counts.iter().enumerate() {
+            x0.push(Value::Float(b as f64 * width));
+            x1.push(Value::Float((b + 1) as f64 * width));
+            y0.push(Value::Float(0.0));
+            y1.push(Value::Float(dens(c as f64)));
+        }
+        let (lo, hi) = (
+            dens(binom_quantile(n, width, 0.05)),
+            dens(binom_quantile(n, width, 0.95)),
+        );
+        let mut plot = GGPlot::new(vec![
+            ("xmin".into(), x0),
+            ("xmax".into(), x1),
+            ("ymin".into(), y0),
+            ("ymax".into(), y1),
+        ])
+        .aes(
+            Aes::new()
+                .x("xmin")
+                .xmin("xmin")
+                .xmax("xmax")
+                .ymin("ymin")
+                .ymax("ymax"),
+        )
+        .geom_rect_with(GeomRect {
+            fill: o.brand(),
+            color: o.theme.colors.card,
+            alpha: 0.85,
+            line_width: 0.6,
+            ..Default::default()
+        })
+        .geom_ribbon_with(GeomRibbon {
+            fill: look::REF,
+            alpha: 0.18,
+            ..Default::default()
+        })
+        .layer_data(vec![
+            ("x".into(), vec![Value::Float(0.0), Value::Float(1.0)]),
+            ("lo".into(), vec![Value::Float(lo); 2]),
+            ("hi".into(), vec![Value::Float(hi); 2]),
+        ])
+        .layer_aes(Aes::new().x("x").ymin("lo").ymax("hi"));
+        plot = look::hline(plot, 1.0);
+        // the shape: edges vs middle, and the mass below / above 0.5
+        let d: Vec<f64> = counts.iter().map(|&c| dens(c as f64)).collect();
+        let edge = (d[0] + d[k - 1]) / 2.0;
+        let mid = d[k / 4..k - k / 4].iter().sum::<f64>() / (k - 2 * (k / 4)) as f64;
+        let mean = idx.iter().filter_map(|&i| fin(&v[i])).sum::<f64>() / n.max(1) as f64;
+        let hint = if n < 20 {
+            None
+        } else if edge > hi && mid < 1.0 {
+            Some("U-shape: intervals too narrow")
+        } else if mid > 1.0 && edge < lo {
+            Some("hump: intervals too wide")
+        } else if mean < 0.4 {
+            Some("skewed low: forecasts too high")
+        } else if mean > 0.6 {
+            Some("skewed high: forecasts too low")
+        } else {
+            None
+        };
+        let mut cap = vec![format!("n {n}"), "band: uniform 5–95 %".to_string()];
+        cap.extend(hint.map(str::to_string));
+        plot = plot.caption(&cap.join(" · "));
+        let mut plot = look::styled(plot, o, small)
+            .xlab(&labels.x_or("PIT"))
+            .ylab(&labels.y_or("density"));
+        if small && !name.is_empty() {
+            plot = plot.title(name);
+        } else if let (false, Some(t)) = (small, &labels.title) {
+            plot = plot.title(t);
+        }
+        plots.push(plot);
+    }
+    if plots.is_empty() {
+        return crate::note_svg(None, "No PIT values in [0, 1]", w, h).finish(place);
+    }
+    if plots.len() == 1 {
+        return finish(plots.pop().expect("one"), w, h, place);
+    }
+    let n = plots.len();
+    grid(plots, grid_cols(n, 3), labels.title.as_deref(), w, h, place)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
