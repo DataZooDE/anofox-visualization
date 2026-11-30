@@ -2229,6 +2229,15 @@ fn table_svg(
     ropts: &RenderOptions,
 ) -> String {
     let totals_spec = directives.totals;
+    // ::MONEY_SCALE per column ('Amount: K', #1430); a single scale rides
+    // with the panel's locale (RenderOptions::for_panel)
+    let money_scales = roles
+        .iter()
+        .find(|(_, r)| *r == Role::MoneyScale)
+        .and_then(|(i, _)| rows.get(*i))
+        .and_then(|(_, v)| v.first())
+        .map(|v| crate::table::MoneyScales::parse(&value_str(v)))
+        .unwrap_or_default();
     let bands = directives
         .trend_neutral
         .map(crate::table::parse_trend_neutral)
@@ -2300,6 +2309,7 @@ fn table_svg(
                 first: k == 0,
                 range: None,
                 many: nrow > 1,
+                scale: money_scales.of(name),
             };
             let p = profile_column(&spec, &cells, l);
             let band = bands.of(name);

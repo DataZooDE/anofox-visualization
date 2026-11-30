@@ -11468,6 +11468,8 @@ async function runOnce(fresh = true, pv = preview) {
         const clsIdx = clsRole ? clsRole[0] : -1;
         const curRole = proles.find((r) => r[1] === "CURRENCY_CODE"); // #1064
         const curIdx = curRole ? curRole[0] : -1;
+        const msRole = proles.find((r) => r[1] === "MONEY_SCALE"); // #1430
+        const msIdx = msRole ? msRole[0] : -1;
         const base = s.sql;
         const idx = i;
         const rowSelect = nextRowSelect;
@@ -11631,7 +11633,7 @@ async function runOnce(fresh = true, pv = preview) {
             profile: (col) => ((stats._prof ||= {})[col] ||= pageReq({ profile: [col] })),
             fetchRows: (offset, limit) => pageReq({ limit, offset, ...sortPart() }, true, "rows"),
           };
-          holder.appendChild(renderTable(rows, [sk, subIdx, clsIdx, curIdx].filter((x) => x >= 0), fmtByIdx, server, null, { select: rowSelect, caption, locale: panelLocale(proles, rows[0]), ...tableOpts }));
+          holder.appendChild(renderTable(rows, [sk, subIdx, clsIdx, curIdx, msIdx].filter((x) => x >= 0), fmtByIdx, server, null, { select: rowSelect, caption, locale: panelLocale(proles, rows[0]), money_scale: moneyScaleOf(proles, rows[0]), ...tableOpts }));
           const lost = !document.activeElement || document.activeElement === document.body;
           if (Date.now() - lastTyped < 4000 && lost) {
             filterInput.focus();
@@ -11970,9 +11972,9 @@ async function runOnce(fresh = true, pv = preview) {
           if (!rows.length && nextEmpty) fig.appendChild(mkNoData(nextEmpty));
           else {
             // #774 / #773: the line under the title and the panel's class, not cells
-            const chromeIdx = troles.filter((r) => ["SUBTITLE", "CLASS", "CURRENCY_CODE"].includes(r[1])).map((r) => r[0]);
+            const chromeIdx = troles.filter((r) => ["SUBTITLE", "CLASS", "CURRENCY_CODE", "MONEY_SCALE"].includes(r[1])).map((r) => r[0]);
             const locale = panelLocale(troles, rows[0]);
-            fig.appendChild(renderTable(rows, [skip, ...chromeIdx], fmtByIdx, null, i, { select: nextRowSelect, caption, locale, ...nextTableOpts }));
+            fig.appendChild(renderTable(rows, [skip, ...chromeIdx], fmtByIdx, null, i, { select: nextRowSelect, caption, locale, money_scale: moneyScaleOf(troles, rows[0]), ...nextTableOpts }));
           }
           container.appendChild(fig);
           panels++;
@@ -16555,7 +16557,7 @@ function addInfo(fig, text) {
 // ::TITLE / ::SUBTITLE / ::INFO columns aren't data; a nested value shows as
 // JSON, NULL as empty. src/dashboard.rs record_pairs is the same rule (SVG).
 function recordPairs(rows, roles) {
-  const chrome = new Set(roles.filter((r) => ["TITLE", "SUBTITLE", "CLASS", "INFO", "CURRENCY_CODE"].includes(r[1])).map((r) => r[0]));
+  const chrome = new Set(roles.filter((r) => ["TITLE", "SUBTITLE", "CLASS", "INFO", "CURRENCY_CODE", "MONEY_SCALE"].includes(r[1])).map((r) => r[0]));
   const r0 = rows[0] || {};
   const data = Object.keys(r0).filter((_, i) => !chrome.has(i));
   const text = (v) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
@@ -17217,6 +17219,17 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
     if (k < 0 || !label) continue;
     for (const name of part.slice(k + 1).split(",")) if (colNamed(name)) groupOf[colNamed(name)] = label;
   }
+  // ::MONEY_SCALE per column ('Amount: K; Delta: auto', #1430): each entry
+  // names a column (src/table.rs MoneyScales); a single scale is in `loc`
+  const scaleCols = {};
+  let scaleAll = "";
+  for (const part of String(opts.money_scale || "").split(/[;,]/)) {
+    const k = part.lastIndexOf(":");
+    if (!part.trim()) continue;
+    if (k < 0) scaleAll = part.trim();
+    else if (colNamed(part.slice(0, k))) scaleCols[colNamed(part.slice(0, k))] = part.slice(k + 1).trim();
+  }
+  const scaleOfCol = (c) => scaleCols[c] || scaleAll || "";
   // ::TREND_NEUTRAL '1' / 'delta_pct: -2..1' (#1432): a ::TREND value inside
   // its column's band reads neutral (src/table.rs parse_trend_neutral)
   const bands = {};
@@ -17298,7 +17311,7 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
         many: rows.length > 1 || !!server,
         cols: cols.map((c, k) => {
           const st = sstat(c);
-          return { name: c, fmt: colFmt[c] || "", first: k === 0, lo: st?.lo ?? null, hi: st?.hi ?? null, values: rows.map((r) => r[c] ?? null) };
+          return { name: c, fmt: colFmt[c] || "", first: k === 0, lo: st?.lo ?? null, hi: st?.hi ?? null, scale: scaleOfCol(c), values: rows.map((r) => r[c] ?? null) };
         }),
       })
     )
@@ -19112,10 +19125,24 @@ function fmtNum(v, fmt, loc = dashLocale()) {
 // Rust Locale::from_tag reads it). The dashboard's locale without one.
 function panelLocale(roles, row) {
   const base = dashLocale() || "";
-  const r = roles.find((x) => x[1] === "CURRENCY_CODE");
-  const code = r && row ? String(row["c" + r[0]] ?? Object.values(row)[r[0]] ?? "").replace(/^"|"$/g, "").trim() : "";
-  if (!/^[A-Za-z]{3}$/.test(code)) return base;
-  return `${base.replace(/-u-.*$/, "") || "en-US"}-u-cu-${code.toLowerCase()}`;
+  const cell = (role) => {
+    const r = roles.find((x) => x[1] === role);
+    return r && row ? String(row["c" + r[0]] ?? Object.values(row)[r[0]] ?? "").replace(/^"|"$/g, "").trim() : "";
+  };
+  const code = cell("CURRENCY_CODE");
+  // #1430: one ::MONEY_SCALE ('auto', 'K', …) as a private-use extension
+  // (de-DE-x-sc-k; Rust Locale::from_tag reads it); a per-column one
+  // ('Amount: K') is the table's (moneyScaleOf)
+  const sc = cell("MONEY_SCALE").toLowerCase();
+  const scale = /^(auto|k|t|tsd|m|mio|mn|b|bn|mrd|full|none)$/.test(sc.replace(/\.$/, "")) ? `-x-sc-${sc.replace(/\.$/, "")}` : "";
+  if (!/^[A-Za-z]{3}$/.test(code)) return base || scale ? `${base || (scale ? "en-US" : "")}${scale}` : base;
+  return `${base.replace(/-u-.*$/, "") || "en-US"}-u-cu-${code.toLowerCase()}${scale}`;
+}
+// #1430: a table's per-column ::MONEY_SCALE ('Amount: K; Delta: auto'), else ""
+function moneyScaleOf(roles, row) {
+  const r = roles.find((x) => x[1] === "MONEY_SCALE");
+  const v = r && row ? String(row["c" + r[0]] ?? Object.values(row)[r[0]] ?? "").replace(/^"|"$/g, "").trim() : "";
+  return v.includes(":") ? v : "";
 }
 
 // A plain table cell in the dashboard locale: numbers grouped with its marks,

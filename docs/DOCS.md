@@ -152,6 +152,7 @@ terminal.
 | `::LABEL_TOP` | `::LABELTOP`, `::TOPLABELS` | annotation | label the top-k points (k = value) with the ::LABEL text, ranked by ::RANK or \|y\| |
 | `::FLIP` | `::COORD_FLIP`, `::HORIZONTAL` | modifier | swap the axes (horizontal bars; the first row on top) |
 | `::YFORMAT` | `::YAXISFORMAT`, `::YUNIT`, `::YCURRENCY` | modifier | value format — y ticks, tooltips, data labels, heatmap legend: '€', '$', 'percent' (values 0–100), 'comma', ' kg'… |
+| `::MONEY_SCALE` | `::MONEYSCALE`, `::AMOUNT_SCALE` | modifier | ::MONEY amounts in thousands / millions: 'auto' (K from 10 000, M from 10⁶), 'K', 'M', 'B' or 'full'; a table per column 'Amount: K; Delta: auto' — the locale's unit (268 T€, Mio. €, €268K); KPI, table column (unit once in the header) and a currency y axis alike |
 | `::CURRENCY_CODE` | `::CURRENCYCODE`, `::ISO_CURRENCY` | modifier | the panel's currency as an ISO 4217 code beside the value: 'EUR', 'USD', 'GBP', 'CHF'… — ::MONEY KPIs and table columns, and a chart's y axis without its own ::YFORMAT; symbol and placement follow ::LOCALE (€1,234 / 1.234 €) |
 | `::Y2` | `::SECONDARY_AXIS`, `::RIGHT_AXIS` | modifier | the measure column (its header) drawn on a right-hand axis of its own: 'margin_pct' — revenue bars with a margin line; in the chart's own SELECT |
 | `::Y2FORMAT` | `::Y2AXISFORMAT` | modifier | the ::Y2 axis' value format, like ::YFORMAT: 'percent', '€', ' kg'… |
@@ -3226,6 +3227,33 @@ CLI:
 `15/10/2026`, the choice for English labels with euro amounts.
 
 `?locale=de-DE` overrides it for one viewer (not in served/locked mode).
+
+**Amounts in thousands or millions** (`::MONEY_SCALE`, #1430): beside the
+amounts, in the same SELECT, it shows a panel's `::MONEY` values in one unit
+of the locale's — the value stays numeric (sorting, totals, export and the
+full value in a tooltip unchanged):
+
+```sql
+SELECT -268365::MONEY, 'Change'::LABEL, 'auto'::MONEY_SCALE;           -- −268 T€ (de-DE) · −€268K (en)
+SELECT unit::TABLE, amount::MONEY, delta::MONEY,
+       'Amount: K; Delta: auto'::MONEY_SCALE FROM units;                -- header "Amount (T€)", cells 612 · 84 · 231
+SELECT m::XAXIS, v::LINECHART, '€'::YFORMAT, 'auto'::MONEY_SCALE FROM t; -- ticks 400 T€ … 900 T€
+```
+
+| value | unit |
+|---|---|
+| `'auto'` | thousands from 10 000, millions from 10⁶, billions from 10⁹ (a KPI per value, a table column and an axis per largest value) |
+| `'K'` / `'M'` / `'B'` | always thousands / millions / billions |
+| `'full'` | full amounts (a scaled table's column back to full) |
+| `'Amount: K; Delta: auto'` | a table, per column (raw name or header); a column not named keeps today's units |
+
+The unit is the locale's: German writes thousands as `T€` (`TCHF`), French
+`k€`, English `€268K` / `$61.6M`; millions and billions take the compact
+words (`61,6 Mio. €`, `2,5 Mrd. €`). A scaled amount has a true minus sign
+(`−268 T€`). Without `::MONEY_SCALE` amounts read as always (full below a
+million). `dashboard --check` reports `money_scale/bad-value` and
+`money_scale/alone` (a statement of its own scales nothing). `'compact'` is
+also a `::YFORMAT` keyword (compact ticks, `400K`, `1,2 Mio.`).
 
 **Everywhere else:** `dashboard file.sql out.html --theme dark` /
 `dashboard --svg file.sql out.svg [--theme T] [--dark]`,

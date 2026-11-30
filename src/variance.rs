@@ -12,8 +12,8 @@
 //! `::SELECT_AS` work as on a bar chart.
 
 use crate::{
-    axis_formatter, card_col, chart_theme, format, note_svg, role_fmt, value_fmt, value_str,
-    Column, Kind, Panel, RenderOptions, Role,
+    axis_formatter, card_col, chart_theme, format, note_svg, role_fmt, scaled_currency_axis,
+    value_fmt, value_str, Column, Kind, Panel, RenderOptions, Role,
 };
 use ggplot_rs::prelude::*;
 use ggplot_rs::scale::continuous::ScaleContinuous;
@@ -52,7 +52,9 @@ fn value_scale(
     o: &RenderOptions,
 ) -> ScaleContinuous {
     let mut s = ScaleContinuous::new();
-    if let Some(f) = role_fmt(cols, Role::YFormat).and_then(|s| axis_formatter(&s, &o.locale)) {
+    if let Some(f) = role_fmt(cols, Role::YFormat).and_then(|s| {
+        scaled_currency_axis(&s, &o.locale, values).or_else(|| axis_formatter(&s, &o.locale))
+    }) {
         s = s.with_label_formatter(f);
     }
     let vfmt = value_fmt(cols, kind, values);

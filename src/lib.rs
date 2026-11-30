@@ -591,6 +591,10 @@ pub enum Role {
     /// — `::MONEY` KPIs and table columns, and a chart's value format when it
     /// has no `::YFORMAT`; placed per the locale.
     CurrencyCode,
+    /// #1430: `::MONEY` amounts in thousands / millions (`'auto'`, `'K'`,
+    /// `'M'`; per table column `'Amount: K; Delta: auto'`) — KPI, table
+    /// columns and a currency y axis (`268 T€`, `€268K`).
+    MoneyScale,
     /// Format the x-axis tick labels (`::XFORMAT`), like [`Role::YFormat`].
     XFormat,
     /// #919: the measure column (by its header) drawn on a right-hand y
@@ -1328,7 +1332,17 @@ impl RenderOptions {
     /// replaces the locale's currency (an unknown code keeps it — lint says
     /// so). Borrowed unchanged without one.
     pub fn for_panel(&self, cols: &[Column]) -> std::borrow::Cow<'_, RenderOptions> {
-        match role_str(cols, Role::CurrencyCode).and_then(|c| self.locale.with_currency_code(&c)) {
+        let cur =
+            role_str(cols, Role::CurrencyCode).and_then(|c| self.locale.with_currency_code(&c));
+        // #1430: a single ::MONEY_SCALE ('auto', 'K', …) rides with the locale;
+        // a per-column one ('Amount: K') is the table's own
+        let scale = role_str(cols, Role::MoneyScale)
+            .and_then(|s| format::ScaleSpec::parse(&s))
+            .map(|sc| format::Locale {
+                amount_scale: Some(sc),
+                ..cur.unwrap_or(self.locale)
+            });
+        match scale.or(cur) {
             Some(l) if l != self.locale => std::borrow::Cow::Owned(RenderOptions {
                 locale: l,
                 ..self.clone()
@@ -5427,7 +5441,9 @@ fn cartesian(
     // percent kinds), transform (`::YSCALE`) and — for a dodged discrete x —
     // the level breaks/labels.
     use ggplot_rs::scale::continuous::ScaleContinuous;
-    let y_fmt = role_fmt(cols, Role::YFormat).and_then(|s| axis_formatter(&s, &o.locale));
+    let y_fmt = role_fmt(cols, Role::YFormat).and_then(|s| {
+        scaled_currency_axis(&s, &o.locale, &value.values).or_else(|| axis_formatter(&s, &o.locale))
+    });
     let y_fmt = if percent {
         let f: Box<dyn Fn(f64) -> String + Send + Sync> = if kind == Kind::LinePercent {
             percent_axis(&value.values)
@@ -6397,6 +6413,29 @@ fn render_density(
 ///
 /// With a dashboard locale (`::LOCALE 'de-DE'`) the numbers take its marks
 /// and a currency keyword its placement (`1.200 €`); en-US is unchanged.
+/// #1430: a currency y axis in the panel's `::MONEY_SCALE` — one unit for
+/// every tick, picked from the largest value (`400 T€ … 900 T€`); `None`
+/// without a scale or a currency format.
+pub(crate) fn scaled_currency_axis(
+    spec: &str,
+    locale: &format::Locale,
+    values: &[Value],
+) -> Option<Box<dyn Fn(f64) -> String + Send + Sync>> {
+    let sc = locale.amount_scale?;
+    let sym = format::yformat_currency(spec)?;
+    let max = values
+        .iter()
+        .filter_map(|v| v.as_f64())
+        .filter(|f| f.is_finite())
+        .map(f64::abs)
+        .fold(0.0, f64::max);
+    let scale = sc.pick(max);
+    let l = *locale;
+    Some(Box::new(move |v: f64| {
+        format::format_amount_tick(v, scale, &l, &sym)
+    }))
+}
+
 fn axis_formatter(
     spec: &str,
     locale: &format::Locale,
@@ -6435,6 +6474,8 @@ fn axis_formatter(
             })
         }
         "," | "comma" | "thousands" | "number" => Box::new(label_comma),
+        // #1430: compact ticks (`400K`), as ::COMPACT
+        "compact" => Box::new(|v: f64| format::format_number(v, MetricFmt::Compact)),
         _ => {
             // Literal prefix, or suffix if it starts with a space.
             if let Some(suffix) = s.strip_prefix(' ') {
@@ -6507,6 +6548,11 @@ fn axis_formatter_locale(
             Box::new(move |v: f64| format!("{}{suffix}", comma(v)))
         }
         "," | "comma" | "thousands" | "number" => Box::new(comma),
+        // #1430: compact ticks in the locale (`400 Tsd.` → de-DE groups, `1,2 Mio.`)
+        "compact" => {
+            let l = *locale;
+            Box::new(move |v: f64| format::format_number_l(v, MetricFmt::Compact, &l))
+        }
         _ => {
             if let Some(suffix) = s.strip_prefix(' ') {
                 let suffix = suffix.to_string();

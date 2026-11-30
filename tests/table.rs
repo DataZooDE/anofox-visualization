@@ -29,6 +29,7 @@ fn table_vectors() {
                 first: k == 0,
                 range: None,
                 many: true,
+                scale: None,
             };
             let p = profile_column(&spec, &cells, &l);
             if let Some(t) = c["total"].as_str() {

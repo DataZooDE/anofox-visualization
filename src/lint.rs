@@ -6497,6 +6497,36 @@ fn motion_diags(
                 ));
             }
         }
+        // #1430: 'auto' / 'K' / 'M' / 'B' / 'full', or per table column 'Amount: K'
+        if *r == Role::MoneyScale {
+            let ok = |t: &str| crate::format::ScaleSpec::parse(t).is_some();
+            let parts: Vec<&str> = v
+                .split([';', ','])
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect();
+            let bad: Vec<&str> = parts
+                .iter()
+                .copied()
+                .filter(|p| !ok(p.rsplit_once(':').map_or(*p, |(_, s)| s)))
+                .collect();
+            if parts.is_empty() || !bad.is_empty() {
+                out.push((
+                    "money_scale/bad-value",
+                    format!(
+                        "::MONEY_SCALE `{v}`: use 'auto', 'K', 'M', 'B' or 'full' (per table column \
+                         'Amount: K; Delta: auto') — amounts stay as they are"
+                    ),
+                ));
+            } else if roles.iter().all(|(_, r)| *r == Role::MoneyScale) {
+                out.push((
+                    "money_scale/alone",
+                    "::MONEY_SCALE belongs beside the amounts it scales, in the same SELECT: \
+                     SELECT sum(amount)::MONEY, 'auto'::MONEY_SCALE FROM t — alone it scales nothing"
+                        .into(),
+                ));
+            }
+        }
         if *r == Role::Legend {
             if !crate::LEGEND_POSITIONS.contains(&v.as_str()) {
                 out.push((
@@ -8207,6 +8237,7 @@ fn summed_rate_diag(
             first: false,
             range: None,
             many: rows.len() > 1,
+            scale: None,
         };
         if matches!(fmt, Some("SPARKLINE" | "SPARKBAR" | "BADGE")) {
             continue;

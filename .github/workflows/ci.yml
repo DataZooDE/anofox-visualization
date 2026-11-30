@@ -768,8 +768,8 @@ jobs:
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/table-fit-e2e.mjs --url http://127.0.0.1:8947/
 
       # scripts/table-options-e2e.mjs: table options — ::TREND_NEUTRAL (#1432),
-      # ::STICKY_COLUMNS and ::HIDDEN_COLUMNS (#1431).
-      - name: Table options e2e (#1431, #1432)
+      # ::STICKY_COLUMNS and ::HIDDEN_COLUMNS (#1431), ::MONEY_SCALE (#1430).
+      - name: Table options e2e (#1430, #1431, #1432)
         timeout-minutes: 5
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/table-options-e2e.mjs --url http://127.0.0.1:8947/
 

@@ -319,6 +319,9 @@ pub struct ColumnSpec<'a> {
     pub range: Option<(f64, f64)>,
     /// More than one row, or a `::PAGED` table.
     pub many: bool,
+    /// This column's `::MONEY_SCALE` entry (`'Amount: K'`, #1430); without
+    /// one the panel's (its locale's) applies.
+    pub scale: Option<crate::format::ScaleSpec>,
 }
 
 const METRICS: &[&str] = &["METRIC", "MONEY", "PERCENT", "COMPACT"];
@@ -484,8 +487,24 @@ pub fn profile_column(spec: &ColumnSpec, values: &[Cell], locale: &Locale) -> Co
         _ => 1.0,
     };
     let name = human_header(spec.name);
+    // #1430: a ::MONEY column in the scale its ::MONEY_SCALE asks for (the
+    // locale only carries it; the column scales itself)
+    let scale = spec
+        .scale
+        .or(locale.amount_scale)
+        .filter(|_| f == "MONEY")
+        .map(|sc| sc.pick(max_abs));
+    let locale = &locale.unscaled();
     let unit = (f == "MONEY" || f == "COMPACT").then(|| {
-        let (div, word) = if max_abs >= 1e9 {
+        use crate::format::AmountScale;
+        let (div, word) = if let Some(sc) = scale {
+            match sc {
+                AmountScale::Full => (1.0, ""),
+                AmountScale::K => (1e3, "K"),
+                AmountScale::M => (1e6, "M"),
+                AmountScale::B => (1e9, "B"),
+            }
+        } else if max_abs >= 1e9 {
             (1e9, "B")
         } else if max_abs >= 1e6 {
             (1e6, "M")
@@ -518,9 +537,14 @@ pub fn profile_column(spec: &ColumnSpec, values: &[Cell], locale: &Locale) -> Co
         let last = sample
             .rfind(|c: char| c.is_ascii_digit())
             .map_or(sample.len(), |i| i + 1);
-        let pre = sample[..first].to_string();
-        let post = sample[last..].to_string();
-        let word = scale_word(word, locale);
+        let mut pre = sample[..first].to_string();
+        let mut post = sample[last..].to_string();
+        let mut word = scale_word(word, locale);
+        if let Some(sc) = scale.filter(|s| *s != AmountScale::Full) {
+            // the amount's own unit: `T€`, `Mio. €`, `€K`
+            let (a, b) = crate::format::amount_affixes(sc, locale, locale.currency);
+            (pre, post, word) = (a, b, String::new());
+        }
         let label = format!("{pre}{word}{post}")
             .replace('\u{a0}', " ")
             .split_whitespace()
@@ -881,6 +905,46 @@ pub fn parse_totals(spec: &str) -> TotalsSpec {
 /// Whether a next-table option entry (`::TOTALS 'Revenue: sum'`) names the
 /// column `col`: its raw name or its header ([`human_header`]),
 /// case-insensitive — the browser's `colNamed` (web/app.js `renderTable`).
+/// `::MONEY_SCALE` in a table (#1430): one scale for every `::MONEY`
+/// column (`'auto'`) and / or one per column (`'Amount: K; Delta: auto'`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MoneyScales {
+    pub all: Option<crate::format::ScaleSpec>,
+    pub col: Vec<(String, crate::format::ScaleSpec)>,
+}
+
+impl MoneyScales {
+    pub fn parse(spec: &str) -> MoneyScales {
+        use crate::format::ScaleSpec;
+        let mut out = MoneyScales::default();
+        for part in spec
+            .split([';', ','])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            match part.rsplit_once(':') {
+                Some((n, v)) => {
+                    if let Some(sc) = ScaleSpec::parse(v) {
+                        out.col.push((n.trim().to_string(), sc));
+                    }
+                }
+                None => out.all = ScaleSpec::parse(part).or(out.all),
+            }
+        }
+        out
+    }
+
+    /// Column `name`'s scale (raw name or header): its own, else `all`.
+    pub fn of(&self, name: &str) -> Option<crate::format::ScaleSpec> {
+        self.col
+            .iter()
+            .rev()
+            .find(|(n, _)| names_column(name, n))
+            .map(|(_, s)| *s)
+            .or(self.all)
+    }
+}
+
 /// `::TREND_NEUTRAL` (#1432): the band around zero in which a `::TREND`
 /// value reads neutral, for every `::TREND` column (`all`) or per column.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1016,6 +1080,47 @@ pub fn count_text(n: usize, l: &Locale) -> String {
 mod tests {
     use super::*;
 
+    /// #1430: a ::MONEY column in thousands — the unit once in the header.
+    #[test]
+    fn money_columns_in_thousands() {
+        let de = Locale::DE_DE;
+        let cells = [
+            Cell::Num(612_345.0),
+            Cell::Num(84_000.0),
+            Cell::Num(230_500.0),
+        ];
+        let spec = |scale| ColumnSpec {
+            name: "amount",
+            fmt: Some("MONEY"),
+            first: false,
+            range: None,
+            many: true,
+            scale,
+        };
+        let k = Some(crate::format::ScaleSpec::Fixed(
+            crate::format::AmountScale::K,
+        ));
+        let p = profile_column(&spec(k), &cells, &de);
+        assert_eq!(p.head, "Amount (T€)");
+        let t = |n: f64| number_text(n, &p, Some("MONEY"), &de, Negatives::Minus);
+        assert_eq!(
+            (t(612_345.0), t(84_000.0), t(230_500.0), t(-4_100.0)),
+            ("612".into(), "84".into(), "231".into(), "\u{2212}4".into())
+        );
+        // the panel's scale (in the locale) works the same; auto picks K here
+        let l = Locale::from_tag("de-DE-x-sc-auto").unwrap();
+        assert_eq!(profile_column(&spec(None), &cells, &l).head, "Amount (T€)");
+        // English: €K
+        let en = Locale::from_tag("en-US-u-cu-eur").unwrap();
+        assert_eq!(profile_column(&spec(k), &cells, &en).head, "Amount (€K)");
+        // without one: as before (full euros below 10⁶)
+        assert_eq!(profile_column(&spec(None), &cells, &de).head, "Amount (€)");
+        let ms = MoneyScales::parse("Amount: K; Delta: auto");
+        assert_eq!(ms.of("amount"), k);
+        assert_eq!(ms.of("delta"), Some(crate::format::ScaleSpec::Auto));
+        assert_eq!(ms.of("other"), None);
+    }
+
     /// #1432: `::TREND_NEUTRAL` bands and how a trend value reads.
     #[test]
     fn trend_neutral_bands() {
@@ -1046,6 +1151,7 @@ mod tests {
             first: false,
             range: None,
             many: true,
+            scale: None,
         };
         let p = profile_column(&spec, &cells, &de);
         let t = |n: f64| {
