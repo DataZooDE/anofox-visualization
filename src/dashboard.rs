@@ -592,6 +592,7 @@ fn execute(
                     | Role::Height
                     | Role::Section
                     | Role::TableOpt(TableOpt::Totals)
+                    | Role::TableOpt(TableOpt::TrendNeutral)
                     | Role::Empty
                     | Role::View
                     | Role::GroupStart
@@ -742,7 +743,8 @@ fn render_inner(
     // A ::TOTALS value for the next panel — a table reads it (#226); like the
     // browser's nextTableOpts, any next panel consumes it.
     let mut next_totals: Option<String> = None;
-    // An ::EMPTY message for the next panel (#818), consumed the same way.
+    let mut next_trend_neutral: Option<String> = None; // ::TREND_NEUTRAL (#1432)
+                                                       // An ::EMPTY message for the next panel (#818), consumed the same way.
     let mut next_empty: Option<String> = None;
     // A ::VIEW group's width (#214): a ::COL pending when the group's
     // (surviving) marker is reached sets it; absent one, the group spans
@@ -885,6 +887,15 @@ fn render_inner(
             }
             continue;
         }
+        if has(&|r| matches!(r, Role::TableOpt(TableOpt::TrendNeutral))) {
+            next_trend_neutral = step
+                .rows
+                .as_ref()
+                .ok()
+                .and_then(|r| first_text(r))
+                .filter(|s| !s.trim().is_empty());
+            continue;
+        }
         if has(&|r| matches!(r, Role::TableOpt(TableOpt::Totals))) {
             // the first cell, one surrounding '"' stripped (as the browser)
             next_totals = step
@@ -911,6 +922,7 @@ fn render_inner(
         }
         // every later panel (also a failed one) consumes the value
         let totals_spec = next_totals.take();
+        let trend_neutral_spec = next_trend_neutral.take();
         let empty_spec = next_empty.take();
         let rows = match &step.rows {
             Ok(r) => r,
@@ -1327,7 +1339,10 @@ fn render_inner(
                 &ropts,
                 strip.is_some(),
                 &tracks,
-                totals_spec.as_deref(),
+                TableDirectives {
+                    totals: totals_spec.as_deref(),
+                    trend_neutral: trend_neutral_spec.as_deref(),
+                },
                 compact[si],
             ),
         };
@@ -1559,7 +1574,7 @@ pub fn render_panel_doc_svg(
     ropts: &RenderOptions,
     kpi_top: bool,
     tracks: &[(Vec<Column>, u32)],
-    totals: Option<&str>,
+    totals: TableDirectives,
     compact: bool,
 ) -> String {
     render_panel_svg(
@@ -1597,16 +1612,24 @@ pub(crate) fn panel_svg_at_origin(
         ropts,
         false,
         &[],
-        None,
+        TableDirectives::default(),
         false,
     )
+}
+
+/// The options a table takes from the statements before it (#226, #1432):
+/// `::TOTALS` and `::TREND_NEUTRAL`, as written.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TableDirectives<'a> {
+    pub totals: Option<&'a str>,
+    pub trend_neutral: Option<&'a str>,
 }
 
 /// One panel body → an inner `<svg>` sized (w, h). Charts go through the normal
 /// renderer (with the `::TRACK`s under a chart); KPIs / text / tables get a
 /// lightweight SVG.
 ///
-/// `totals`: the `::TOTALS` value before this panel (a table's totals row).
+/// `totals`: the table options before this panel (`::TOTALS`, `::TREND_NEUTRAL`).
 #[allow(clippy::too_many_arguments)]
 fn render_panel_svg(
     rows: &[(String, Vec<Value>)],
@@ -1618,7 +1641,7 @@ fn render_panel_svg(
     ropts: &RenderOptions,
     kpi_top: bool,
     tracks: &[(Vec<Column>, u32)],
-    totals: Option<&str>,
+    totals: TableDirectives,
     compact: bool,
 ) -> String {
     let cols = columns_named(rows, roles, names);
@@ -2187,9 +2210,14 @@ fn table_svg(
     w: f64,
     h: f64,
     title: Option<&str>,
-    totals_spec: Option<&str>,
+    directives: TableDirectives,
     ropts: &RenderOptions,
 ) -> String {
+    let totals_spec = directives.totals;
+    let bands = directives
+        .trend_neutral
+        .map(crate::table::parse_trend_neutral)
+        .unwrap_or_default();
     use crate::table::{
         aggregate, count_text, default_total, display_text, names_column, number_text,
         parse_totals, profile_column, short_number, Cell, ColumnSpec, Negatives,
@@ -2225,6 +2253,7 @@ fn table_svg(
         fmt: Option<&'static str>,
         cells: Vec<Cell>,
         p: crate::table::ColumnProfile,
+        band: Option<(f64, f64)>,
     }
     let nrow = rows.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
     let vis: Vec<(usize, &(String, Vec<Value>))> = rows
@@ -2246,7 +2275,13 @@ fn table_svg(
                 many: nrow > 1,
             };
             let p = profile_column(&spec, &cells, l);
-            Col { fmt, cells, p }
+            let band = bands.of(name);
+            Col {
+                fmt,
+                cells,
+                p,
+                band,
+            }
         })
         .collect();
     // `{value}`: the row's first column, as the browser's table reads it
@@ -2256,7 +2291,7 @@ fn table_svg(
     let text = |c: &Col, r: usize| {
         c.cells
             .get(r)
-            .map(|v| display_text(v, &c.p, c.fmt, l, neg))
+            .map(|v| display_text(v, &c.p, c.fmt, l, neg, c.band))
             .unwrap_or_default()
     };
     // ::TOTALS (#226), read as the browser does (web/app.js renderTable):
@@ -2612,9 +2647,16 @@ fn table_svg(
             let t = text(c, r);
             let neg_num = right(k) && c.cells.get(r).and_then(Cell::num).is_some_and(|n| n < 0.0);
             let trend = c.fmt == Some("TREND");
-            let fill = match c.cells.get(r).and_then(Cell::num) {
-                Some(n) if trend && n >= 0.05 => hex(th.colors.positive),
-                Some(n) if trend && n <= -0.05 => hex(th.colors.negative),
+            let state = c
+                .cells
+                .get(r)
+                .and_then(Cell::num)
+                .filter(|_| trend)
+                .map(|n| crate::table::trend_state(n, c.band));
+            let fill = match state {
+                Some(crate::table::TrendState::Up) => hex(th.colors.positive),
+                Some(crate::table::TrendState::Down) => hex(th.colors.negative),
+                Some(crate::table::TrendState::Neutral) => muted.clone(),
                 _ if neg_num && neg == Negatives::Red => hex(th.colors.negative),
                 _ => ink.clone(),
             };
@@ -4358,7 +4400,7 @@ mod doc_table_tests {
             &ropts,
             false,
             &[],
-            None,
+            TableDirectives::default(),
             false,
         );
         assert!(
@@ -4403,7 +4445,7 @@ mod doc_table_tests {
             &RenderOptions::default(),
             false,
             &[],
-            None,
+            TableDirectives::default(),
             false,
         );
         assert!(svg.contains(">SKU-040<"), "the short id stays whole: {svg}");
@@ -4455,7 +4497,7 @@ mod doc_table_tests {
             &ropts,
             false,
             &[],
-            None,
+            TableDirectives::default(),
             false,
         );
         assert!(
@@ -4497,7 +4539,7 @@ mod doc_table_tests {
             &ropts,
             false,
             &[],
-            None,
+            TableDirectives::default(),
             false,
         );
         let line_at = svg
@@ -4562,7 +4604,7 @@ mod doc_table_tests {
             &ropts,
             false,
             &[],
-            None,
+            TableDirectives::default(),
             false,
         );
         let geom_at = svg.find("data-geom=\"col\"").expect("a drawn sparkbar bar");

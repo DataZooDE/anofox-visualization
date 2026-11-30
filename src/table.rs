@@ -781,23 +781,26 @@ pub fn cell_text(
 /// `::TREND` (an arrow and a signed change with one decimal: `▲ +2.7`,
 /// `▼ −3.1`, `– 0.0`) and a `::COLORSCALE…` value (≤ 2 decimals; a diverging
 /// scale signs positives: `+0.4`).
+/// A value inside its `::TREND_NEUTRAL` band (`neutral`) keeps its sign
+/// after the dash: `– +0.4`, `– −0.6`.
 pub fn display_text(
     c: &Cell,
     p: &ColumnProfile,
     fmt: Option<&str>,
     l: &Locale,
     neg: Negatives,
+    neutral: Option<(f64, f64)>,
 ) -> String {
     let f = fmt.unwrap_or("");
     match c.num() {
         Some(n) if f == "TREND" => {
             let t = fixed(n.abs(), 1, true, l);
-            if n.abs() < 0.05 {
-                format!("– {t}")
-            } else if n > 0.0 {
-                format!("▲ +{t}")
-            } else {
-                format!("▼ \u{2212}{t}")
+            match trend_state(n, neutral) {
+                TrendState::Flat => format!("– {t}"),
+                TrendState::Neutral if n > 0.0 => format!("– +{t}"),
+                TrendState::Neutral => format!("– \u{2212}{t}"),
+                TrendState::Up => format!("▲ +{t}"),
+                TrendState::Down => format!("▼ \u{2212}{t}"),
             }
         }
         Some(n) if f.starts_with("COLORSCALE") => {
@@ -878,6 +881,97 @@ pub fn parse_totals(spec: &str) -> TotalsSpec {
 /// Whether a next-table option entry (`::TOTALS 'Revenue: sum'`) names the
 /// column `col`: its raw name or its header ([`human_header`]),
 /// case-insensitive — the browser's `colNamed` (web/app.js `renderTable`).
+/// `::TREND_NEUTRAL` (#1432): the band around zero in which a `::TREND`
+/// value reads neutral, for every `::TREND` column (`all`) or per column.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrendBands {
+    pub all: Option<(f64, f64)>,
+    pub col: Vec<(String, (f64, f64))>,
+}
+
+impl TrendBands {
+    /// The band of column `name` (raw name or header): its own, else `all`.
+    pub fn of(&self, name: &str) -> Option<(f64, f64)> {
+        self.col
+            .iter()
+            .rev()
+            .find(|(n, _)| names_column(name, n))
+            .map(|(_, b)| *b)
+            .or(self.all)
+    }
+}
+
+/// Parse `'1'` (|x| ≤ 1), `'-2..1'`, or per column `'delta_pct: 1; vs_py:
+/// -2..1'` (`;` or `,` between entries; a `,` between digits is a decimal
+/// comma). An entry that doesn't parse is skipped.
+pub fn parse_trend_neutral(spec: &str) -> TrendBands {
+    let num = |t: &str| {
+        t.trim()
+            .replace(',', ".")
+            .replace('\u{2212}', "-")
+            .parse::<f64>()
+            .ok()
+    };
+    let band = |t: &str| -> Option<(f64, f64)> {
+        let (lo, hi) = match t.split_once("..") {
+            Some((a, b)) => (num(a)?, num(b)?),
+            None => {
+                let x = num(t)?.abs();
+                (-x, x)
+            }
+        };
+        (lo.is_finite() && hi.is_finite()).then(|| (lo.min(hi), lo.max(hi)))
+    };
+    let b = spec.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, &c) in b.iter().enumerate() {
+        let decimal = c == b','
+            && i > 0
+            && b[i - 1].is_ascii_digit()
+            && b.get(i + 1).is_some_and(u8::is_ascii_digit);
+        if (c == b';' || c == b',') && !decimal {
+            parts.push(&spec[start..i]);
+            start = i + 1;
+        }
+    }
+    parts.push(&spec[start..]);
+    let mut out = TrendBands::default();
+    for part in parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        match part.rsplit_once(':') {
+            Some((n, v)) => {
+                if let Some(bd) = band(v) {
+                    out.col.push((n.trim().to_string(), bd));
+                }
+            }
+            None => out.all = band(part).or(out.all),
+        }
+    }
+    out
+}
+
+/// How a `::TREND` value reads: up, down, flat (rounds to 0.0) or neutral
+/// (inside the column's `::TREND_NEUTRAL` band, #1432).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrendState {
+    Up,
+    Down,
+    Flat,
+    Neutral,
+}
+
+pub fn trend_state(n: f64, band: Option<(f64, f64)>) -> TrendState {
+    if n.abs() < 0.05 {
+        TrendState::Flat
+    } else if band.is_some_and(|(lo, hi)| n >= lo && n <= hi) {
+        TrendState::Neutral
+    } else if n > 0.0 {
+        TrendState::Up
+    } else {
+        TrendState::Down
+    }
+}
+
 pub fn names_column(col: &str, wanted: &str) -> bool {
     let w = wanted.trim().to_lowercase();
     col.to_lowercase() == w || human_header(col).to_lowercase() == w
@@ -921,6 +1015,54 @@ pub fn count_text(n: usize, l: &Locale) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1432: `::TREND_NEUTRAL` bands and how a trend value reads.
+    #[test]
+    fn trend_neutral_bands() {
+        let b = parse_trend_neutral("1");
+        assert_eq!(b.all, Some((-1.0, 1.0)));
+        let b = parse_trend_neutral("delta_pct: -2..1; vs_py: 0,5");
+        assert_eq!(b.of("delta_pct"), Some((-2.0, 1.0)));
+        assert_eq!(b.of("vs_py"), Some((-0.5, 0.5)));
+        assert_eq!(b.of("other"), None);
+        let b = parse_trend_neutral("2, delta: 1");
+        assert_eq!(
+            (b.all, b.of("delta"), b.of("x")),
+            (Some((-2.0, 2.0)), Some((-1.0, 1.0)), Some((-2.0, 2.0)))
+        );
+        assert_eq!(parse_trend_neutral("junk"), TrendBands::default());
+        let band = Some((-1.0, 1.0));
+        assert_eq!(trend_state(12.4, band), TrendState::Up);
+        assert_eq!(trend_state(0.4, band), TrendState::Neutral);
+        assert_eq!(trend_state(-0.6, band), TrendState::Neutral);
+        assert_eq!(trend_state(-7.9, band), TrendState::Down);
+        assert_eq!(trend_state(0.02, band), TrendState::Flat);
+        assert_eq!(trend_state(0.4, None), TrendState::Up);
+        let de = Locale::from_tag("de-DE").unwrap();
+        let cells = [Cell::Num(12.4), Cell::Num(-7.9)];
+        let spec = ColumnSpec {
+            name: "delta_pct",
+            fmt: Some("TREND"),
+            first: false,
+            range: None,
+            many: true,
+        };
+        let p = profile_column(&spec, &cells, &de);
+        let t = |n: f64| {
+            display_text(
+                &Cell::Num(n),
+                &p,
+                Some("TREND"),
+                &de,
+                Negatives::Minus,
+                band,
+            )
+        };
+        assert_eq!(t(12.4), "▲ +12,4");
+        assert_eq!(t(0.4), "– +0,4");
+        assert_eq!(t(-0.6), "– \u{2212}0,6");
+        assert_eq!(t(-7.9), "▼ \u{2212}7,9");
+    }
 
     /// #1428: a table header's scale word is the locale's own, as its KPIs.
     #[test]

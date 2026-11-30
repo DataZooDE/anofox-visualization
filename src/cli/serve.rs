@@ -3621,7 +3621,7 @@ fn render_dashboard_page(
                     &opts,
                     false,
                     &tracks,
-                    None,
+                    Default::default(),
                     compact,
                 ))
             } else {

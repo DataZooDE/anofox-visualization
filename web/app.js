@@ -12329,7 +12329,7 @@ async function runOnce(fresh = true, pv = preview) {
         nextEmpty = String((await firstValue(s)) ?? "").replace(/^"|"$/g, "");
       } else if (d === "SELECT_AS" || d === "DRILL") {
         Object.assign(nextIa, dpIa[i] || {});
-      } else if (["TOTALS", "COLGROUP", "FLAG", "HIGHLIGHT", "SUBTOTAL", "THRESHOLDS", "TOOLBAR"].includes(d)) {
+      } else if (["TOTALS", "COLGROUP", "FLAG", "HIGHLIGHT", "SUBTOTAL", "THRESHOLDS", "TOOLBAR", "TREND_NEUTRAL"].includes(d)) {
         nextTableOpts[d.toLowerCase()] = String((await firstValue(s)) ?? "").replace(/^"|"$/g, "");
       } else if (d === "TAB") {
         const name = String((await firstValue(s)) ?? "Tab");
@@ -17208,6 +17208,31 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
     if (k < 0 || !label) continue;
     for (const name of part.slice(k + 1).split(",")) if (colNamed(name)) groupOf[colNamed(name)] = label;
   }
+  // ::TREND_NEUTRAL '1' / 'delta_pct: -2..1' (#1432): a ::TREND value inside
+  // its column's band reads neutral (src/table.rs parse_trend_neutral)
+  const bands = {};
+  let bandAll = null;
+  {
+    const num = (t) => Number(String(t).trim().replace(",", ".").replace("\u2212", "-"));
+    const band = (t) => {
+      const [a, b] = String(t).split("..");
+      const lo = b === undefined ? -Math.abs(num(a)) : num(a);
+      const hi = b === undefined ? Math.abs(num(a)) : num(b);
+      return isFinite(lo) && isFinite(hi) && String(a).trim() !== "" ? [Math.min(lo, hi), Math.max(lo, hi)] : null;
+    };
+    // `;` or `,` between entries; a `,` between digits is a decimal comma
+    for (const part of String(opts.trend_neutral || "").split(/;|,(?!\d)|(?<!\d),/)) {
+      if (!part.trim()) continue;
+      const k = part.lastIndexOf(":");
+      if (k < 0) bandAll = band(part) || bandAll;
+      else {
+        const c = colNamed(part.slice(0, k));
+        const b = band(part.slice(k + 1));
+        if (c && b) bands[c] = b;
+      }
+    }
+  }
+  const bandOf = (c) => bands[c] || bandAll;
   // ::FLAG 'mape > 0.2, status = breach': cells meeting a condition get a ⚠
   const flags = {};
   for (const part of String(opts.flag || "").split(",")) {
@@ -18226,10 +18251,14 @@ function renderTable(rows, skip = -1, fmtByIdx = {}, server = null, key = null, 
     if (f === "TREND") {
       const flat = Math.abs(n) < 0.05; // rounds to 0.0: neither up nor down
       const up = n > 0;
+      const b = bandOf(c);
+      const neutral = !flat && b && n >= b[0] && n <= b[1]; // inside the ::TREND_NEUTRAL band: sign kept
       const txt = new Intl.NumberFormat(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(Math.abs(n));
       td.innerHTML = flat
         ? `<span class="trend flat">– ${escapeHtml(txt)}</span>`
-        : `<span class="trend ${up ? "up" : "down"}">${up ? "▲ +" : "▼ \u2212"}${escapeHtml(txt)}</span>`;
+        : neutral
+          ? `<span class="trend flat neutral">– ${up ? "+" : "\u2212"}${escapeHtml(txt)}</span>`
+          : `<span class="trend ${up ? "up" : "down"}">${up ? "▲ +" : "▼ \u2212"}${escapeHtml(txt)}</span>`;
       return;
     }
     if (String(f).startsWith("COLORSCALE")) {
