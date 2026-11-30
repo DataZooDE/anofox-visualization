@@ -195,7 +195,8 @@ missing y), or by model_id/model_name when there are several models. x := / y :=
 x := 'x1' for a *_fit_predict_by output); several `id` series become panels (facet := overrides). \
 events := (SELECT list(e) FROM alarms e) draws an `events` table (ds | period, kind, label, severity) as \
 vertical lines coloured by severity. statsforecast's wide <model>-lo-<L> / -hi-<L> columns are read as one \
-row per model and level.",
+row per model and level; interval columns per level (lo_80 / hi_80, lower_95 / upper_95) and quantile columns \
+(q0.05 … q0.95, paired symmetrically: q0.05 with q0.95 → 90 %; q0.5 is the line without a yhat) as nested bands.",
         example: "SELECT anofox_plot_prediction(p) FROM (VALUES (1, 1.0, 1.1, 0.9, 1.3), (2, 2.0, 1.9, 1.6, 2.2), \
 (3, NULL, 3.1, 2.6, 3.6)) p(x, y, yhat, yhat_lower, yhat_upper)",
         tags: &[("anofox.consumes", "prediction"), CONTRACT_TAG],

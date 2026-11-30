@@ -225,6 +225,7 @@ In a table with `yhat`, the interval columns (`lower` / `upper`, `mean_ci_*`, `c
 - `level` / `conf_level` 95 = 0.95;
 - **statsforecast's wide forecast** (`unique_id, ds, AutoARIMA, AutoARIMA-lo-95, AutoARIMA-hi-95, …`, also mlforecast / neuralforecast): one row per model and level, so `anofox_plot_prediction(f)` draws a line per model and a nested fan. Without `level=` there are no `-lo-` columns: `UNPIVOT f ON COLUMNS(* EXCLUDE (unique_id, ds)) INTO NAME model_id VALUE yhat` first;
 - `unique_id` = `id` (panels).
+- **Intervals per level or as quantiles** (`lo_80, hi_80, lo_95, hi_95`, or `q0.05, q0.1, q0.5, q0.9, q0.95`): `anofox_plot_prediction` reads them as a nested fan directly (q0.05 with q0.95 → 90 %; `q0.5` is the line without `yhat`), no UNPIVOT.
 
 `anofox_plot_summary` marks the best model for metrics with a known direction: R², explained variance, AUC, average precision, accuracy, F1, precision, recall, MCC, Cohen's κ, Jaccard (higher); RMSE, MSE, MAE, MAPE, sMAPE, MASE, CRPS, Brier score, log loss, the hinge / pinball / Poisson / gamma / Tweedie losses, max error, AIC, BIC (lower). scikit-learn's long names (`mean_absolute_error`, `roc_auc_score`) work, and a scorer's `neg_` prefix flips the direction. In `anofox_plot_tests` a text column whose values are all numbers (pingouin's `BF10`) is a value, not a panel key. A statsmodels coefficient frame still needs its index as `term`:
 

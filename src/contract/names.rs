@@ -347,6 +347,113 @@ fn melt_wide(rows: &[Row], renamed: &mut Vec<(String, String)>) -> Option<Vec<Ro
     Some(out)
 }
 
+/// The level of a `lo_<L>` / `hi_<L>` column (`lo_80`, `lower-95`, `hi_99_5`):
+/// `(true for low, L)`.
+fn level_side(k: &str) -> Option<(bool, f64)> {
+    let n = norm(k);
+    let (lo, rest) = [
+        ("lo_", true),
+        ("lower_", true),
+        ("hi_", false),
+        ("upper_", false),
+    ]
+    .iter()
+    .find_map(|(p, lo)| n.strip_prefix(p).map(|r| (*lo, r)))?;
+    let l = rest.replace('_', ".").parse::<f64>().ok()?;
+    (l > 0.0 && l < 100.0).then_some((lo, l))
+}
+
+/// The probability of a quantile column (`q0.05`, `q_0.95`, `q5`, `q95`).
+fn quantile_of(k: &str) -> Option<f64> {
+    let n = norm(k);
+    let d = n.strip_prefix('q')?.trim_start_matches('_');
+    let p = d.replace('_', ".").parse::<f64>().ok()?;
+    let p = if d.contains('_') || p < 1.0 {
+        p
+    } else {
+        p / 100.0
+    };
+    (p > 0.0 && p < 1.0).then_some(p)
+}
+
+/// #1444: a forecast's intervals as one column pair per level (`lo_80, hi_80,
+/// lo_95, hi_95`) or as quantile columns (`q0.05 … q0.95`, paired
+/// symmetrically: q0.05 with q0.95 → 90 %) as the long `prediction` schema:
+/// one row per level with `yhat_lower`, `yhat_upper` and `level`; `q0.5` is
+/// the line when there is no `yhat`. Tables that already have
+/// `yhat_lower` / `level` are left alone. Only for `anofox_plot_prediction`
+/// (a distribution's `q25` / `q75` are no forecast).
+pub(super) fn melt_levels(rows: &[Row], renamed: &mut Vec<(String, String)>) -> Option<Vec<Row>> {
+    let keys = all_keys(rows);
+    if keys
+        .iter()
+        .any(|k| matches!(norm(k).as_str(), "yhat_lower" | "yhat_upper" | "level"))
+    {
+        return None;
+    }
+    // (level %, lo key, hi key)
+    let mut bands: Vec<(f64, String, String)> = Vec::new();
+    for k in &keys {
+        if let Some((true, l)) = level_side(k) {
+            if let Some(hi) = keys.iter().find(|h| level_side(h) == Some((false, l))) {
+                bands.push((l, k.to_string(), hi.to_string()));
+            }
+        }
+    }
+    let qs: Vec<(f64, &String)> = keys
+        .iter()
+        .filter_map(|k| quantile_of(k).map(|p| (p, *k)))
+        .collect();
+    let mut median = None;
+    if bands.is_empty() {
+        for &(p, k) in &qs {
+            if (p - 0.5).abs() < 1e-9 {
+                median = Some(k.to_string());
+            } else if p < 0.5 {
+                if let Some((_, hi)) = qs.iter().find(|(q, _)| (p + q - 1.0).abs() < 1e-9) {
+                    let l = ((1.0 - 2.0 * p) * 1000.0).round() / 10.0;
+                    bands.push((l, k.to_string(), hi.to_string()));
+                }
+            }
+        }
+    }
+    if bands.is_empty() {
+        return None;
+    }
+    // the widest band first: a nested fan is drawn from the outside in
+    bands.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let add_line = median.is_some() && !keys.iter().any(|k| norm(k) == "yhat");
+    let wide = |k: &str| bands.iter().any(|(_, lo, hi)| lo == k || hi == k);
+    let mut out = Vec::new();
+    for r in rows {
+        let base: Row = r
+            .iter()
+            .filter(|(k, _)| !wide(k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (l, lo, hi) in &bands {
+            let mut row = base.clone();
+            if add_line {
+                let m = median.as_deref().unwrap_or_default();
+                row.insert("yhat".into(), r.get(m).cloned().unwrap_or(J::Null));
+            }
+            row.insert("yhat_lower".into(), r.get(lo).cloned().unwrap_or(J::Null));
+            row.insert("yhat_upper".into(), r.get(hi).cloned().unwrap_or(J::Null));
+            row.insert(
+                "level".into(),
+                serde_json::Number::from_f64(*l).map_or(J::Null, J::Number),
+            );
+            out.push(row);
+        }
+    }
+    if let (true, Some(m)) = (add_line, &median) {
+        renamed.push((m.clone(), "yhat".into()));
+    }
+    renamed.push((bands[0].1.clone(), "yhat_lower".into()));
+    renamed.push((bands[0].2.clone(), "yhat_upper".into()));
+    Some(out)
+}
+
 /// The level a single-column interval's name carries: `ci95` (pingouin's
 /// `CI95%`) → `Some(Some(95))`, `conf_int` → `Some(None)`, other names
 /// `None`.
@@ -765,6 +872,46 @@ mod tests {
         assert_eq!(out[0]["level"], 0.95);
         assert_eq!(out[1]["level"], 0.8);
         assert_eq!(out[2]["conf_level"], 0.9);
+    }
+
+    /// #1444: interval columns per level, and quantile columns.
+    #[test]
+    fn interval_columns_by_level_are_melted() {
+        let rows: Vec<Row> = serde_json::from_str(
+            r#"[{"ds":1,"y":10,"yhat":10,"lo_80":8,"hi_80":12,"lo_95":7,"hi_95":13}]"#,
+        )
+        .unwrap();
+        let mut renamed = Vec::new();
+        let out = melt_levels(&rows, &mut renamed).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0]["level"], 95.0);
+        assert_eq!(
+            (out[0]["yhat_lower"].as_f64(), out[0]["yhat_upper"].as_f64()),
+            (Some(7.0), Some(13.0))
+        );
+        assert_eq!(out[1]["level"], 80.0);
+        assert!(out[0].get("lo_80").is_none() && out[0]["yhat"] == 10);
+        // quantiles: symmetric pairs, the median as the line
+        let rows: Vec<Row> =
+            serde_json::from_str(r#"[{"ds":1,"q0.05":5,"q0.1":6,"q0.5":9,"q0.9":12,"q0.95":13}]"#)
+                .unwrap();
+        let out = melt_levels(&rows, &mut Vec::new()).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            (out[0]["level"].as_f64(), out[0]["yhat"].as_f64()),
+            (Some(90.0), Some(9.0))
+        );
+        assert_eq!(
+            (out[1]["level"].as_f64(), out[1]["yhat_lower"].as_f64()),
+            (Some(80.0), Some(6.0))
+        );
+        // percent-style names, and a table already in the long form is left alone
+        assert!(quantile_of("q95") == Some(0.95) && quantile_of("q_0_05") == Some(0.05));
+        let long: Vec<Row> = serde_json::from_str(
+            r#"[{"yhat":1,"yhat_lower":0,"yhat_upper":2,"level":95,"lo_80":0}]"#,
+        )
+        .unwrap();
+        assert!(melt_levels(&long, &mut Vec::new()).is_none());
     }
 
     #[test]
