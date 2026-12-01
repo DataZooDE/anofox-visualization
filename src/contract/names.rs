@@ -383,7 +383,11 @@ fn quantile_of(k: &str) -> Option<f64> {
 /// the line when there is no `yhat`. Tables that already have
 /// `yhat_lower` / `level` are left alone. Only for `anofox_plot_prediction`
 /// (a distribution's `q25` / `q75` are no forecast).
-pub(super) fn melt_levels(rows: &[Row], renamed: &mut Vec<(String, String)>) -> Option<Vec<Row>> {
+pub(super) fn melt_levels(
+    rows: &[Row],
+    options: &Row,
+    renamed: &mut Vec<(String, String)>,
+) -> Option<Vec<Row>> {
     let keys = all_keys(rows);
     if keys
         .iter()
@@ -393,7 +397,39 @@ pub(super) fn melt_levels(rows: &[Row], renamed: &mut Vec<(String, String)>) -> 
     }
     // (level %, lo key, hi key)
     let mut bands: Vec<(f64, String, String)> = Vec::new();
-    for k in &keys {
+    // #1450: `bands := [['p10', 'p90', 80], ['lo_a', 'hi_a']]` names the pairs;
+    // a pair without a level takes the number its low column ends in (else 90)
+    if let Some(J::Array(list)) = options.get("bands") {
+        for b in list {
+            let J::Array(p) = b else { continue };
+            let (Some(lo), Some(hi)) =
+                (p.first().and_then(J::as_str), p.get(1).and_then(J::as_str))
+            else {
+                continue;
+            };
+            if !keys.iter().any(|k| *k == lo) || !keys.iter().any(|k| *k == hi) {
+                continue;
+            }
+            let trailing = lo
+                .rsplit(|c: char| !c.is_ascii_digit() && c != '.')
+                .next()
+                .and_then(|d| d.parse::<f64>().ok())
+                .filter(|l| *l > 0.0 && *l < 100.0);
+            let level = p
+                .get(2)
+                .and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .or(trailing)
+                .unwrap_or(90.0);
+            bands.push((level, lo.to_string(), hi.to_string()));
+        }
+        if bands.is_empty() {
+            return None;
+        }
+    }
+    for k in keys.iter().filter(|_| !options.contains_key("bands")) {
         if let Some((true, l)) = level_side(k) {
             if let Some(hi) = keys.iter().find(|h| level_side(h) == Some((false, l))) {
                 bands.push((l, k.to_string(), hi.to_string()));
@@ -405,7 +441,7 @@ pub(super) fn melt_levels(rows: &[Row], renamed: &mut Vec<(String, String)>) -> 
         .filter_map(|k| quantile_of(k).map(|p| (p, *k)))
         .collect();
     let mut median = None;
-    if bands.is_empty() {
+    if bands.is_empty() && !options.contains_key("bands") {
         for &(p, k) in &qs {
             if (p - 0.5).abs() < 1e-9 {
                 median = Some(k.to_string());
@@ -882,7 +918,7 @@ mod tests {
         )
         .unwrap();
         let mut renamed = Vec::new();
-        let out = melt_levels(&rows, &mut renamed).unwrap();
+        let out = melt_levels(&rows, &Row::new(), &mut renamed).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0]["level"], 95.0);
         assert_eq!(
@@ -895,7 +931,7 @@ mod tests {
         let rows: Vec<Row> =
             serde_json::from_str(r#"[{"ds":1,"q0.05":5,"q0.1":6,"q0.5":9,"q0.9":12,"q0.95":13}]"#)
                 .unwrap();
-        let out = melt_levels(&rows, &mut Vec::new()).unwrap();
+        let out = melt_levels(&rows, &Row::new(), &mut Vec::new()).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(
             (out[0]["level"].as_f64(), out[0]["yhat"].as_f64()),
@@ -911,7 +947,25 @@ mod tests {
             r#"[{"yhat":1,"yhat_lower":0,"yhat_upper":2,"level":95,"lo_80":0}]"#,
         )
         .unwrap();
-        assert!(melt_levels(&long, &mut Vec::new()).is_none());
+        assert!(melt_levels(&long, &Row::new(), &mut Vec::new()).is_none());
+        // #1450: explicit pairs, a level given or read from the name
+        let rows: Vec<Row> =
+            serde_json::from_str(r#"[{"ds":1,"yhat":9,"p10":6,"p90":12,"low_95":5,"high_95":13}]"#)
+                .unwrap();
+        let o: Row =
+            serde_json::from_str(r#"{"bands":[["p10","p90",80],["low_95","high_95"]]}"#).unwrap();
+        let out = melt_levels(&rows, &o, &mut Vec::new()).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            (out[0]["level"].as_f64(), out[0]["yhat_lower"].as_f64()),
+            (Some(95.0), Some(5.0))
+        );
+        assert_eq!(
+            (out[1]["level"].as_f64(), out[1]["yhat_upper"].as_f64()),
+            (Some(80.0), Some(12.0))
+        );
+        let bad: Row = serde_json::from_str(r#"{"bands":[["nope","p90"]]}"#).unwrap();
+        assert!(melt_levels(&rows, &bad, &mut Vec::new()).is_none());
     }
 
     #[test]
