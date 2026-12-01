@@ -48,7 +48,7 @@ WHERE function_name LIKE 'anofox_plot%'
 query I
 SELECT parameters FROM duckdb_functions() WHERE function_name = 'anofox_plot_prediction';
 ----
-[tbl, x, y, facet, band, kind, events, title, x_label, y_label, theme, locale, width, height]
+[tbl, x, y, facet, band, bands, kind, events, title, x_label, y_label, theme, locale, width, height]
 
 # ============================================================================
 # The macros are documented, which is the part that needed the rewrite

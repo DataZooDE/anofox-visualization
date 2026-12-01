@@ -118,7 +118,7 @@ fn render_plot(
         "compare" | "diagram" => None,
         // #1444: interval columns per level (lo_80 / hi_80, q0.05 … q0.95)
         "prediction" => {
-            let melted = names::melt_levels(rows, &mut renamed);
+            let melted = names::melt_levels(rows, options, &mut renamed);
             let next = names::normalize(melted.as_deref().unwrap_or(rows), options, &mut renamed);
             next.or(melted)
         }

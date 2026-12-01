@@ -186,8 +186,8 @@ c(term, estimate, conf_low, conf_high)",
     MacroSpec {
         name: "anofox_plot_prediction",
         params: &["tbl"],
-        named: &[("x", "NULL"), ("y", "NULL"), ("facet", "NULL"), ("band", "NULL"), ("kind", "NULL"), ("events", "NULL"), ("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
-        body: contract_body!("prediction", "'x', x, 'y', y, 'facet', facet, 'band', band, 'kind', kind, 'events', events, 'title', title, 'x_label', x_label, 'y_label', y_label"),
+        named: &[("x", "NULL"), ("y", "NULL"), ("facet", "NULL"), ("band", "NULL"), ("bands", "NULL"), ("kind", "NULL"), ("events", "NULL"), ("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        body: contract_body!("prediction", "'x', x, 'y', y, 'facet', facet, 'band', band, 'bands', bands, 'kind', kind, 'events', events, 'title', title, 'x_label', x_label, 'y_label', y_label"),
         description: "Fit / forecast plot of a `prediction` table: observed y as points, the yhat line and the \
 yhat_lower..yhat_upper band over x (or ds, or an integer period), a nested fan when there are several `level`s, \
 split boundaries as labelled vertical lines (train/test/future; derived from is_training or a \
@@ -196,7 +196,8 @@ x := 'x1' for a *_fit_predict_by output); several `id` series become panels (fac
 events := (SELECT list(e) FROM alarms e) draws an `events` table (ds | period, kind, label, severity) as \
 vertical lines coloured by severity. statsforecast's wide <model>-lo-<L> / -hi-<L> columns are read as one \
 row per model and level; interval columns per level (lo_80 / hi_80, lower_95 / upper_95) and quantile columns \
-(q0.05 … q0.95, paired symmetrically: q0.05 with q0.95 → 90 %; q0.5 is the line without a yhat) as nested bands.",
+(q0.05 … q0.95, paired symmetrically: q0.05 with q0.95 → 90 %; q0.5 is the line without a yhat) as nested bands; \
+other names: bands := [['p10', 'p90', 80], ['lo_a', 'hi_a']] (the level, else the number the low column ends in).",
         example: "SELECT anofox_plot_prediction(p) FROM (VALUES (1, 1.0, 1.1, 0.9, 1.3), (2, 2.0, 1.9, 1.6, 2.2), \
 (3, NULL, 3.1, 2.6, 3.6)) p(x, y, yhat, yhat_lower, yhat_upper)",
         tags: &[("anofox.consumes", "prediction"), CONTRACT_TAG],
