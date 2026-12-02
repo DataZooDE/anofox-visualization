@@ -34,6 +34,8 @@ import init, {
   format_number_locale,
   format_date_locale,
   resolve_dashboard_theme,
+  theme_custom_sql,
+  theme_stack_files,
   page_sql,
   table_profile,
   human_header,
@@ -7760,6 +7762,31 @@ function viewerPrefersDark() {
 }
 // Resolve the dashboard theme (cached by spec+chrome) and apply its tokens to
 // the page. Returns an error message, or "".
+// #1421: a ::THEME stack with custom parts ('acme+dark'): each part's
+// themes/<name>.json is read through DuckDB, like read_text in the script,
+// and the stack becomes one JSON definition. A file that can't be read keeps
+// the spec (an unknown theme); one that doesn't check is the theme's error.
+async function loadCustomThemes(spec, i) {
+  dpTheme.fileErr = "";
+  const parts = JSON.parse(theme_custom_sql(spec));
+  if (!parts.length) return spec;
+  const files = {};
+  for (const [name, sql] of parts) {
+    try {
+      const rows = JSON.parse(await runSql(sql, undefined, undefined, undefined, i));
+      const text = rows[0] ? Object.values(rows[0])[0] : null;
+      if (typeof text !== "string") return spec;
+      files[name] = text;
+    } catch (_) {
+      return spec;
+    }
+  }
+  const out = JSON.parse(theme_stack_files(spec, JSON.stringify(files)));
+  if (out.ok) return out.def;
+  dpTheme.fileErr = out.error;
+  return spec;
+}
+
 function applyDashboardTheme() {
   const key = dpTheme.spec + "\u0000" + JSON.stringify(dpTheme.chrome);
   let err = "";
@@ -7771,7 +7798,7 @@ function applyDashboardTheme() {
       set = { ok: false, error: String(e) };
     }
     if (!set.ok) {
-      err = `::THEME / chrome directive: ${set.error}`;
+      err = `::THEME / chrome directive: ${dpTheme.fileErr || set.error}`;
       set = JSON.parse(resolve_dashboard_theme("", "{}"));
     }
     dpTheme.set = set;
@@ -10917,6 +10944,7 @@ async function runOnce(fresh = true, pv = preview) {
   // Default theme: the server's (`serve --theme`, anofox_serve_dashboards
   // options.theme), else the built-in light look; a ::THEME overrides it.
   dpTheme.spec = defaultThemeSpec();
+  dpTheme.fileErr = "";
   dpTheme.chrome = {};
   dpAsof = null;
   const CHROME_KEY = { LOCALE: "locale", DASHBOARD_TITLE: "title", BRAND: "brand", LOGO: "logo", FAVICON: "favicon" };
@@ -10932,7 +10960,7 @@ async function runOnce(fresh = true, pv = preview) {
     let v = rows[0] ? rows[0]["c" + idx] ?? Object.values(rows[0])[0] : null;
     if (v != null && typeof v === "object") v = JSON.stringify(v);
     v = v == null ? "" : String(v);
-    if (cr === "THEME") dpTheme.spec = v;
+    if (cr === "THEME") dpTheme.spec = await loadCustomThemes(v, i);
     else if (cr === "ASOF") {
       // ::ASOF: the data's timestamp (+ an optional 'stale=24h' cell)
       const opt = Object.values(rows[0] || {}).find((c) => typeof c === "string" && /^\s*stale/.test(c));

@@ -2437,6 +2437,9 @@ struct Dash {
     /// Per statement: a `::PAGED` table with an `::INFO` column (the only
     /// column a page request may leave out).
     info: Vec<bool>,
+    /// Per statement: a `::THEME` directive (#1421: its custom theme files
+    /// are read here, the page can't run that SQL).
+    theme: Vec<bool>,
     /// The header comments: title, `-- @vars` (the variables a viewer may
     /// set; others are dropped), group, tags, description, owner, certified.
     meta: sv::DashboardMeta,
@@ -7559,6 +7562,14 @@ fn plan_dash(id: String, sql: String, meta: sv::DashboardMeta, updated: Option<S
             has(Role::PagedTable) && has(Role::Info)
         })
         .collect();
+    let theme = planned
+        .iter()
+        .map(|p| {
+            p.roles
+                .iter()
+                .any(|(_, r)| *r == anofox_visualization::Role::Theme)
+        })
+        .collect();
     // A statement in a ::TAB / ::SUBTAB section runs under the tab's
     // `-- @requires` too (setup only under its own): a hidden tab's panels
     // never run, also when a viewer asks for them directly.
@@ -7671,6 +7682,7 @@ fn plan_dash(id: String, sql: String, meta: sv::DashboardMeta, updated: Option<S
         stmts,
         server_drawn,
         info,
+        theme,
         meta,
         updated,
         requires,
@@ -14239,6 +14251,7 @@ fn run_panel(
     mats: &[(usize, String)],
 ) -> Result<String, (u16, String)> {
     let dash_id = dash.id.as_str();
+    let is_theme = dash.theme.get(r.panel).copied().unwrap_or(false);
     let cancelled = || (SUPERSEDED.0, SUPERSEDED.1.to_string());
     // `timeout_ms`, or an Ask question's nearer deadline (D2, #746).
     let timeout = charge.timeout(st.opts.timeout);
@@ -14307,7 +14320,7 @@ fn run_panel(
             if abort.abandoned() {
                 return Err(SUPERSEDED.1.to_string());
             }
-            return run_panel_query(c, st, panel_sql, r, &mut grow);
+            return run_panel_query(c, st, panel_sql, r, is_theme, &mut grow);
         }
         let until = Instant::now() + timeout;
         c.exec(&gen.snap.enter)?;
@@ -14391,7 +14404,7 @@ fn run_panel(
         if !met(c, r.panel) {
             return Err(REQUIRES_MISSING.to_string());
         }
-        run_panel_query(c, st, panel_sql, r, &mut grow)
+        run_panel_query(c, st, panel_sql, r, is_theme, &mut grow)
     });
     // No interrupt can reach the connection after this.
     drop(registered);
@@ -14437,6 +14450,7 @@ fn run_panel_query(
     st: &Locked,
     panel_sql: &str,
     r: &sv::PanelRequest,
+    is_theme: bool,
     grow: &mut dyn FnMut(usize, usize) -> Result<usize, String>,
 ) -> Result<String, String> {
     match &r.page {
@@ -14445,7 +14459,51 @@ fn run_panel_query(
             let params: Vec<&str> = params.iter().map(String::as_str).collect();
             json_rows(c, &q, &params, st.opts.max_rows, grow)
         }
-        None => json_rows(c, panel_sql, &[], st.opts.max_rows, grow),
+        None => {
+            let out = json_rows(c, panel_sql, &[], st.opts.max_rows, grow)?;
+            if !is_theme {
+                return Ok(out);
+            }
+            Ok(stack_custom_theme(&out, |q| {
+                let rows = json_rows(c, q, &[], 1, grow).ok()?;
+                let v: serde_json::Value = serde_json::from_str(&rows).ok()?;
+                let first = v.get(0)?.as_object()?.values().next()?;
+                first.as_str().map(str::to_string)
+            }))
+        }
+    }
+}
+
+/// #1421: a `::THEME` answer whose value stacks custom themes
+/// (`'acme+dark'`): each `themes/<name>.json` is read with `read`, and the
+/// value becomes the stacked JSON definition, so the locked page (which
+/// can't run that SQL) gets an ordinary JSON theme. Anything else, a file
+/// that can't be read included, is answered as it was.
+fn stack_custom_theme(rows: &str, read: impl FnMut(&str) -> Option<String>) -> String {
+    let Ok(serde_json::Value::Array(mut v)) = serde_json::from_str::<serde_json::Value>(rows)
+    else {
+        return rows.to_string();
+    };
+    let Some(serde_json::Value::Object(row)) = v.get_mut(0) else {
+        return rows.to_string();
+    };
+    let Some((_, cell)) = row.iter_mut().next() else {
+        return rows.to_string();
+    };
+    let Some(spec) = cell.as_str().map(str::to_string) else {
+        return rows.to_string();
+    };
+    let mut chrome = anofox_visualization::theme::DashboardChrome {
+        theme: Some(spec.clone()),
+        ..Default::default()
+    };
+    chrome.load_custom_themes(read);
+    match chrome.theme {
+        Some(def) if chrome.theme_error.is_none() && def != spec => {
+            *cell = serde_json::Value::String(def);
+            serde_json::Value::Array(v).to_string()
+        }
+        _ => rows.to_string(),
     }
 }
 
@@ -15077,6 +15135,7 @@ mod tests {
             stmts: vec![],
             server_drawn: vec![],
             info: vec![],
+            theme: vec![],
             requires: vec![],
             materialize: vec![],
             tabs: vec![],
@@ -15087,6 +15146,32 @@ mod tests {
             saves: HashMap::new(),
             scenario_var: None,
         }
+    }
+
+    /// #1421: a locked ::THEME answer stacks its custom theme files.
+    #[test]
+    fn theme_answer_stacks_custom_files() {
+        let acme = r##"{"name":"acme","palette":["#4338ca"],"dark":{"palette":["#6366f1"]}}"##;
+        let read = |q: &str| q.contains("themes/acme.json").then(|| acme.to_string());
+        let out = stack_custom_theme(r#"[{"c0":"acme+dark"}]"#, read);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let def = v[0]["c0"].as_str().unwrap();
+        let set = anofox_visualization::theme::resolve(def).unwrap();
+        assert_eq!(set.name, "acme+dark");
+        assert_eq!(
+            anofox_visualization::theme::hex(set.light.color(0)),
+            "#4338ca"
+        );
+        // built-ins, JSON and a file that can't be read: answered as they are
+        for rows in [
+            r#"[{"c0":"colorblind+dark"}]"#,
+            r#"[{"c0":"{\"name\":\"x\"}"}]"#,
+            "[]",
+        ] {
+            assert_eq!(stack_custom_theme(rows, read), rows);
+        }
+        let none = stack_custom_theme(r#"[{"c0":"nope+dark"}]"#, read);
+        assert_eq!(none, r#"[{"c0":"nope+dark"}]"#);
     }
 
     #[test]

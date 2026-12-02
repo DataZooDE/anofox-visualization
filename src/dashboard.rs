@@ -632,6 +632,11 @@ fn execute(
         }
         steps.push(Step { idx, panel, rows });
     }
+    // #1421: 'acme+dark'::THEME reads themes/acme.json
+    chrome.load_custom_themes(|q| {
+        let cols = provider.query(q).ok()?;
+        cols.first().and_then(|(_, v)| v.first()).map(value_str)
+    });
     (steps, chrome, filters)
 }
 

@@ -754,8 +754,8 @@ pub enum Role {
     /// reference vs. a current period) are still comparable (#423). Without
     /// it, bars are raw counts.
     HistNorm,
-    /// Dashboard theme (`::THEME`): a built-in name, a stack of built-ins `'colorblind+dark'` or
-    /// a JSON definition (see [`theme`]).
+    /// Dashboard theme (`::THEME`): a built-in name, a stack `'colorblind+dark'` /
+    /// `'acme+dark'` (`themes/acme.json`) or a JSON definition (see [`theme`]).
     Theme,
     /// Dashboard locale for numbers and dates (`::LOCALE 'de-DE'`).
     Locale,
