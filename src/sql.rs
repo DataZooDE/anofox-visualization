@@ -249,6 +249,7 @@ fn section_requires(panels: &mut [Panel]) {
 /// Parse a whole script into ordered [`Panel`]s.
 pub fn plan(script: &str) -> Vec<Panel> {
     let mut panels = plan_statements(script);
+    money_scale_statements(&mut panels);
     views::assign_views(&mut panels);
     steps::assign_steps(&mut panels);
     section_requires(&mut panels);
@@ -259,6 +260,54 @@ pub fn plan(script: &str) -> Vec<Panel> {
         }
     }
     panels
+}
+
+/// #1446: a statement of its own, `SELECT 'auto'::MONEY_SCALE;`, scales the
+/// next panel: its value becomes a `::MONEY_SCALE` column of that panel
+/// (`SELECT *, (…) AS cN FROM (…)`), unless the panel has one itself, and
+/// the statement runs as setup (nothing drawn). A contract plot keeps its
+/// own options.
+fn money_scale_statements(panels: &mut [Panel]) {
+    use crate::Role;
+    for i in 0..panels.len() {
+        let p = &panels[i];
+        if p.setup || p.roles.is_empty() || p.roles.iter().any(|(_, r)| *r != Role::MoneyScale) {
+            continue;
+        }
+        let Some(&(idx, _)) = p.roles.first() else {
+            continue;
+        };
+        let value = format!(
+            "(SELECT c{idx} FROM ({}) __ms_src LIMIT 1)",
+            p.sql.trim().trim_end_matches(';')
+        );
+        panels[i].setup = true;
+        let Some(j) = (i + 1..panels.len()).find(|&j| !panels[j].setup) else {
+            continue;
+        };
+        let next = &mut panels[j];
+        if next.contract.is_some() || next.roles.iter().any(|(_, r)| *r == Role::MoneyScale) {
+            continue;
+        }
+        // the new column goes last: after every item of the outer select list
+        // (a `*` item hides the count: then the next panel is left as it is)
+        let Some(items) = select_list_spans(&next.sql)
+            .into_iter()
+            .next()
+            .map(|(a, b)| lex::split_top_commas(&next.sql[a..b]))
+        else {
+            continue;
+        };
+        if items.is_empty() || items.iter().any(|it| it.trim().ends_with('*')) {
+            continue;
+        }
+        let n = items.len();
+        next.sql = format!(
+            "SELECT *, {value} AS c{n} FROM ({}) __ms",
+            next.sql.trim().trim_end_matches(';')
+        );
+        next.roles.push((n, Role::MoneyScale));
+    }
 }
 
 /// Each planned statement's own text (comments stripped), in [`plan`]'s
@@ -500,6 +549,33 @@ fn is_discrete_sql_type(t: &str) -> bool {
         head.as_str(),
         "VARCHAR" | "CHAR" | "BPCHAR" | "TEXT" | "STRING" | "ENUM" | "UUID" | "BLOB" | "BIT"
     )
+}
+
+#[cfg(test)]
+mod money_scale_statement_tests {
+    use crate::Role;
+
+    #[test]
+    fn a_money_scale_statement_scales_the_next_panel() {
+        let p = super::plan(
+            "SELECT 'auto'::MONEY_SCALE;\nSELECT unit::TABLE, amount::MONEY, delta FROM t;\nSELECT 1::MONEY;",
+        );
+        assert!(p[0].setup, "the statement draws nothing");
+        assert!(
+            p[1].roles.contains(&(3, Role::MoneyScale)),
+            "{:?}",
+            p[1].roles
+        );
+        assert!(
+            p[1].sql.contains(" AS c3 FROM (") && p[1].sql.contains("LIMIT 1"),
+            "{}",
+            p[1].sql
+        );
+        assert!(
+            !p[2].roles.iter().any(|(_, r)| *r == Role::MoneyScale),
+            "the next panel only"
+        );
+    }
 }
 
 #[cfg(test)]

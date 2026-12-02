@@ -6518,13 +6518,6 @@ fn motion_diags(
                          'Amount: K; Delta: auto') — amounts stay as they are"
                     ),
                 ));
-            } else if roles.iter().all(|(_, r)| *r == Role::MoneyScale) {
-                out.push((
-                    "money_scale/alone",
-                    "::MONEY_SCALE belongs beside the amounts it scales, in the same SELECT: \
-                     SELECT sum(amount)::MONEY, 'auto'::MONEY_SCALE FROM t — alone it scales nothing"
-                        .into(),
-                ));
             }
         }
         if *r == Role::Legend {

@@ -119,6 +119,9 @@ SELECT 'de-DE'::LOCALE;
 SELECT -268365::MONEY, 'Change'::LABEL, 'EUR'::CURRENCY_CODE, 'auto'::MONEY_SCALE;
 SELECT 61612345::MONEY, 'Year-end'::LABEL, 'auto'::MONEY_SCALE;
 SELECT 8400::MONEY, 'Small'::LABEL, 'auto'::MONEY_SCALE;
+SELECT 'K'::MONEY_SCALE;
+SELECT -84000::MONEY, 'Statement'::LABEL;
+SELECT -84000::MONEY, 'After'::LABEL;
 SELECT unit::TABLE, amount::MONEY, delta::MONEY, 'Amount: K; Delta: auto'::MONEY_SCALE
 FROM (VALUES ('A', 612345, -268365), ('B', 84000, 12500), ('C', 230500, -4100)) t(unit, amount, delta);
 SELECT m::XAXIS, v::LINECHART, '€'::YFORMAT, 'auto'::MONEY_SCALE, 'Monthly'::TITLE FROM (VALUES (1, 412000), (2, 655000), (3, 890000)) t(m, v);
@@ -129,7 +132,7 @@ SELECT m::XAXIS, v::LINECHART, '€'::YFORMAT, 'auto'::MONEY_SCALE, 'Monthly'::T
     cells: [...document.querySelectorAll(".dash table.dp-table tbody tr")].map((tr) => [...tr.cells].map((c) => c.textContent.trim()).join("|")),
     ticks: [...document.querySelectorAll(".dash svg text")].map((t) => t.textContent).filter((t) => /T€/.test(t)),
   }));
-  check(JSON.stringify(r.kpis) === JSON.stringify(["\u2212268 T€", "61,6 Mio. €", "8.400 €"]), `(c) KPIs in T€ / Mio. €, full below 10 000 (${JSON.stringify(r.kpis)})`);
+  check(JSON.stringify(r.kpis) === JSON.stringify(["\u2212268 T€", "61,6 Mio. €", "8.400 €", "\u221284 T€", "\u221284.000 €"]), `(c) KPIs in T€ / Mio. €, full below 10 000; a statement scales the next panel only; a true minus (${JSON.stringify(r.kpis)})`);
   check(r.heads.includes("Amount (T€)") && r.heads.includes("Delta (T€)"), `(c) the unit once in the header (${r.heads})`);
   check(r.cells[0] === "A|612|\u2212268" && r.cells[2] === "C|231|\u22124", `(c) cells in thousands (${r.cells})`);
   check(r.ticks.includes("400 T€") && r.ticks.includes("900 T€"), `(c) the y axis in T€ (${r.ticks})`);
