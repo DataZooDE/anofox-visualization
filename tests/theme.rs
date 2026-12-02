@@ -256,6 +256,76 @@ fn json_theme_file_recolours_the_palette() {
     );
 }
 
+/// #1421: `'acme+dark'` stacks a custom theme read from `themes/acme.json`.
+#[test]
+fn custom_theme_file_stacks() {
+    assert_eq!(theme::custom_parts("acme+dark"), ["acme"]);
+    assert!(theme::custom_parts("colorblind+dark").is_empty());
+    assert!(theme::custom_parts(r#"{"name":"x"}"#).is_empty());
+    assert!(
+        theme::custom_parts("../x+dark").is_empty(),
+        "plain names only"
+    );
+    assert_eq!(
+        theme::custom_theme_sql("acme"),
+        "SELECT content FROM read_text('themes/acme.json')"
+    );
+
+    let acme = read("examples/theming/acme.json");
+    let files = [("acme".to_string(), acme.clone())];
+    let def = theme::stack_with_files("acme+dark", &files).unwrap();
+    let set = theme::resolve(&def).unwrap();
+    assert_eq!(set.name, "acme+dark");
+    assert_eq!(theme::hex(set.light.color(0)), "#4338ca");
+    assert_eq!(theme::hex(set.dark.color(0)), "#6366f1");
+    // a built-in over the custom theme: colorblind's palette wins
+    let def = theme::stack_with_files("acme+colorblind", &files).unwrap();
+    let set = theme::resolve(&def).unwrap();
+    assert_eq!(
+        theme::hex(set.light.color(0)),
+        theme::hex(theme::OKABE_ITO[0])
+    );
+
+    // a file that isn't JSON, or an unknown key: the error names the file
+    let bad = [("acme".to_string(), "{nope".to_string())];
+    let e = theme::stack_with_files("acme+dark", &bad).unwrap_err();
+    assert!(e.contains("themes/acme.json"), "{e}");
+    let bad = [("acme".to_string(), r#"{"colours":{}}"#.to_string())];
+    assert!(theme::stack_with_files("acme+dark", &bad).is_err());
+    // no file: an unknown theme that says where a custom one comes from
+    let e = theme::resolve("acme+dark").unwrap_err();
+    assert!(e.contains("themes/acme.json"), "{e}");
+
+    // the headless render reads the file through its provider
+    let script = "SELECT 'acme+dark'::THEME;\nSELECT w::XAXIS, n::BARCHART FROM t;";
+    let svg = render_dashboard_svg(script, &mut Canned, &DashboardOptions::default())
+        .unwrap()
+        .to_ascii_lowercase();
+    assert!(svg.contains("#4338ca"), "acme palette[0]");
+    let o = DashboardOptions {
+        variant: Variant::Dark,
+        ..DashboardOptions::default()
+    };
+    let svg = render_dashboard_svg(script, &mut Canned, &o)
+        .unwrap()
+        .to_ascii_lowercase();
+    assert!(svg.contains("#6366f1"), "acme dark palette[0]");
+
+    // the linter can't read the file: the custom part passes, the rest checks
+    let lint = |spec: &str| {
+        anofox_visualization::lint::check(&format!("SELECT '{spec}'::THEME;"), |_| {
+            let mut m = serde_json::Map::new();
+            m.insert("c0".into(), serde_json::Value::String(spec.into()));
+            Ok(vec![m])
+        })
+        .into_iter()
+        .filter(|d| d.code == "theme/unknown")
+        .count()
+    };
+    assert_eq!(lint("acme+dark"), 0);
+    assert_eq!(lint("acme++dark"), 1);
+}
+
 #[test]
 fn de_de_axis_labels() {
     let o = RenderOptions {
@@ -320,6 +390,12 @@ impl DataProvider for Canned {
     }
     fn query(&mut self, sql: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
         let one = |s: &str| Ok(vec![("c0".to_string(), vec![Value::Str(s.into())])]);
+        if sql.contains("read_text('themes/acme.json')") {
+            return one(&read("examples/theming/acme.json"));
+        }
+        if sql.contains("'acme+dark'") {
+            return one("acme+dark");
+        }
         if sql.contains("'de-DE'") {
             return one("de-DE");
         }

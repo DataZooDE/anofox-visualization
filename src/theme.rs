@@ -4,7 +4,8 @@
 //! HTML export (plan T1/T8).
 //!
 //! A theme is selected or defined in SQL with `::THEME` (a built-in name, a
-//! stack of built-ins `'colorblind+dark'`, or a JSON object, e.g. `SELECT content::THEME FROM
+//! stack `'colorblind+dark'` / `'acme+dark'` (`themes/acme.json`, read by the
+//! host), or a JSON object, e.g. `SELECT content::THEME FROM
 //! read_text('acme.json')`), with `dashboard --theme` / `serve --theme`, or for
 //! the SQL macros with `SET VARIABLE anofox_theme = …`. It resolves to a
 //! [`ThemeSet`]: a light and a dark [`ResolvedTheme`] plus a [`Mode`] that says
@@ -489,8 +490,8 @@ fn did_you_mean(name: &str) -> String {
 }
 
 /// Resolve a theme spec: a built-in name, a stack of built-ins `a+b` (`'colorblind+dark'` =
-/// colorblind with a dark variant, following the viewer), or a
-/// JSON object (leading `{`). An empty spec is the default (`light`).
+/// colorblind with a dark variant, following the viewer; a stack with a
+/// custom theme goes through [`stack_with_files`]), or a JSON object (leading `{`). An empty spec is the default (`light`).
 pub fn resolve(spec: &str) -> Result<ThemeSet, String> {
     let spec = spec.trim();
     if spec.is_empty() {
@@ -510,13 +511,26 @@ pub fn resolve(spec: &str) -> Result<ThemeSet, String> {
 
 /// `a+b+…` → one theme definition.
 fn stack_json(spec: &str) -> Result<J, String> {
+    stack_json_with(spec, &|_| None)
+}
+
+/// [`stack_json`] where a part that is not a built-in comes from `custom`
+/// (#1421: `'acme+dark'` with `themes/acme.json`, read by the host).
+fn stack_json_with(spec: &str, custom: &dyn Fn(&str) -> Option<J>) -> Result<J, String> {
     let parts: Vec<&str> = spec.split('+').map(str::trim).collect();
     if parts.iter().any(|p| p.is_empty()) {
         return Err(format!("bad theme stack `{spec}`"));
     }
+    let part = |p: &str| {
+        builtin_json(p).or_else(|| custom(p)).ok_or_else(|| {
+            format!(
+                "unknown theme `{p}`{}; a custom theme is read from themes/{p}.json",
+                did_you_mean(p)
+            )
+        })
+    };
     let first = parts[0];
-    let mut def = builtin_json(first)
-        .ok_or_else(|| format!("unknown theme `{first}`{}", did_you_mean(first)))?;
+    let mut def = part(first)?;
     // A lone built-in name pins its mode: `'light'` stays light, `'dark'` dark.
     if parts.len() == 1 && first.eq_ignore_ascii_case("light") {
         def["mode"] = J::String("light".into());
@@ -527,8 +541,7 @@ fn stack_json(spec: &str) -> Result<J, String> {
             "dark" => def["mode"] = J::String("auto".into()),
             "light" => {}
             _ => {
-                let mut o = builtin_json(p)
-                    .ok_or_else(|| format!("unknown theme `{p}`{}", did_you_mean(p)))?;
+                let mut o = part(p)?;
                 if let J::Object(m) = &mut o {
                     m.remove("extends");
                     m.remove("name");
@@ -545,6 +558,56 @@ fn stack_json(spec: &str) -> Result<J, String> {
     }
     def["name"] = J::String(parts.join("+").to_ascii_lowercase());
     Ok(def)
+}
+
+/// The parts of a theme stack that are no built-in (#1421): custom themes,
+/// each read from `themes/<name>.json` ([`custom_theme_sql`]). Only plain
+/// names (letters, digits, `-`, `_`); a JSON spec has none.
+pub fn custom_parts(spec: &str) -> Vec<String> {
+    let spec = spec.trim();
+    if spec.is_empty() || spec.starts_with('{') {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for p in spec.split('+').map(str::trim) {
+        let plain = !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        let variant = p.eq_ignore_ascii_case("dark") || p.eq_ignore_ascii_case("light");
+        if plain && !variant && !is_builtin(p) && !out.iter().any(|o| o == p) {
+            out.push(p.to_string());
+        }
+    }
+    out
+}
+
+/// The SQL a host runs for custom theme `name`: its file's text, resolved
+/// like the dashboard's own `read_text('themes/acme.json')`.
+pub fn custom_theme_sql(name: &str) -> String {
+    format!("SELECT content FROM read_text('themes/{name}.json')")
+}
+
+/// Stack `spec` with its custom parts' file texts (`(name, JSON text)`, from
+/// [`custom_theme_sql`]) into one theme definition, as a JSON string the
+/// hosts pass on like an inline JSON theme.
+pub fn stack_with_files(spec: &str, files: &[(String, String)]) -> Result<String, String> {
+    let mut parsed = Vec::new();
+    for (name, text) in files {
+        let v: J = serde_json::from_str(text)
+            .map_err(|e| format!("theme `{name}` (themes/{name}.json): {e}"))?;
+        if !v.is_object() {
+            return Err(format!(
+                "theme `{name}` (themes/{name}.json) must be a JSON object"
+            ));
+        }
+        parsed.push((name.as_str(), v));
+    }
+    let def = stack_json_with(spec.trim(), &|p| {
+        parsed.iter().find(|(n, _)| *n == p).map(|(_, v)| v.clone())
+    })?;
+    // the stack checks like a theme file (unknown keys, colours)
+    resolve_json(&def)?;
+    Ok(def.to_string())
 }
 
 /// Resolve a theme definition object.
@@ -1965,6 +2028,8 @@ pub struct DashboardChrome {
     /// `::ASOF` value (a timestamp) and its optional `stale=…` option.
     pub asof: Option<String>,
     pub stale: Option<String>,
+    /// A custom theme file that doesn't parse or check (#1421).
+    pub theme_error: Option<String>,
 }
 
 impl DashboardChrome {
@@ -1991,7 +2056,10 @@ impl DashboardChrome {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         match role {
-            R::Theme => self.theme = v,
+            R::Theme => {
+                self.theme = v;
+                self.theme_error = None;
+            }
             R::Locale => self.locale = v,
             R::DashboardTitle => self.title = v,
             R::Brand => self.brand = v,
@@ -2001,6 +2069,31 @@ impl DashboardChrome {
             _ => return false,
         }
         true
+    }
+
+    /// #1421: a `::THEME` stack with custom parts (`'acme+dark'`) becomes
+    /// one JSON definition, each part's file read with `read` (the host runs
+    /// [`custom_theme_sql`] and returns the first cell). A file that can't
+    /// be read keeps the spec, which then fails as an unknown theme.
+    pub fn load_custom_themes(&mut self, mut read: impl FnMut(&str) -> Option<String>) {
+        let Some(spec) = self.theme.clone() else {
+            return;
+        };
+        let names = custom_parts(&spec);
+        if names.is_empty() {
+            return;
+        }
+        let mut files = Vec::new();
+        for n in names {
+            match read(&custom_theme_sql(&n)) {
+                Some(text) => files.push((n, text)),
+                None => return,
+            }
+        }
+        match stack_with_files(&spec, &files) {
+            Ok(def) => self.theme = Some(def),
+            Err(e) => self.theme_error = Some(e),
+        }
     }
 
     /// Resolve the theme (`::THEME`, else `fallback` — e.g. `--theme`), then
@@ -2016,6 +2109,9 @@ impl DashboardChrome {
         resolved: Option<&ThemeSet>,
         fallback: Option<&str>,
     ) -> Result<ThemeSet, String> {
+        if let Some(e) = &self.theme_error {
+            return Err(e.clone());
+        }
         let mut set = match (&self.theme, resolved) {
             (None, Some(set)) => set.clone(),
             _ => resolve(self.theme.as_deref().or(fallback).unwrap_or(""))?,

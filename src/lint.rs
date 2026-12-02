@@ -1516,7 +1516,17 @@ where
                             Severity::Warning,
                         );
                     }
-                    if let Err(e) = crate::theme::resolve(&v) {
+                    // #1421: a custom part ('acme+dark') is a file the
+                    // host reads; the rest of the stack still checks here
+                    let custom = crate::theme::custom_parts(&v);
+                    let res = if custom.is_empty() {
+                        crate::theme::resolve(&v).map(|_| ())
+                    } else {
+                        let stand_in: Vec<_> =
+                            custom.into_iter().map(|n| (n, "{}".to_string())).collect();
+                        crate::theme::stack_with_files(&v, &stand_in).map(|_| ())
+                    };
+                    if let Err(e) = res {
                         bad("theme/unknown", e, Severity::Error);
                     }
                 }

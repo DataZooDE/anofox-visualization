@@ -1020,6 +1020,14 @@ fn render_dashboard_html(
         queried.push((p, rows, compact, None, std::mem::take(&mut slot)));
     }
 
+    // #1421: 'acme+dark'::THEME reads themes/acme.json
+    chrome.load_custom_themes(|q| {
+        let rows = exec(&format!("{q};")).ok()?;
+        match rows.first()?.values().next()? {
+            serde_json::Value::String(t) => Some(t.clone()),
+            _ => None,
+        }
+    });
     let set = chrome.resolve(theme_arg).unwrap_or_else(|e| {
         eprintln!("theme: {e}");
         std::process::exit(2);

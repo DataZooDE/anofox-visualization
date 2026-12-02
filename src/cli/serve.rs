@@ -3368,6 +3368,11 @@ fn render_dashboard_page(
     if let Some(&at) = queried_at.last().filter(|at| !slots.contains_key(at)) {
         slots.insert(at, slot);
     }
+    // #1421: 'acme+dark'::THEME reads themes/acme.json
+    chrome.load_custom_themes(|q| match page_rows(st, q).ok()?.first()?.values().next()? {
+        serde_json::Value::String(t) => Some(t.clone()),
+        _ => None,
+    });
     let set = chrome.resolve(theme_default()).map_err(PageError::Server)?;
     let t = set.default_variant().clone();
     let opts = RenderOptions {

@@ -932,6 +932,37 @@ pub fn resolve_dashboard_theme(spec: &str, chrome_json: &str) -> String {
     theme_json(spec, chrome_json)
 }
 
+/// #1421: a `::THEME` stack's custom parts as `[[name, sql], …]`: the page
+/// runs each SQL (the part's `themes/<name>.json`) and passes the texts to
+/// [`theme_stack_files`]. `[]` for built-ins and JSON.
+#[wasm_bindgen]
+pub fn theme_custom_sql(spec: &str) -> String {
+    let parts: Vec<_> = crate::theme::custom_parts(spec)
+        .into_iter()
+        .map(|n| {
+            let q = crate::theme::custom_theme_sql(&n);
+            serde_json::json!([n, q])
+        })
+        .collect();
+    serde_json::Value::Array(parts).to_string()
+}
+
+/// #1421: stack `spec` with its custom parts' texts (`{"acme": "{…}"}`) into
+/// one theme definition: `{"ok":true,"def":"{…}"}` or `{"ok":false,"error"}`.
+#[wasm_bindgen]
+pub fn theme_stack_files(spec: &str, files_json: &str) -> String {
+    let files: Vec<(String, String)> =
+        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(files_json)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| v.as_str().map(|t| (k, t.to_string())))
+            .collect();
+    match crate::theme::stack_with_files(spec, &files) {
+        Ok(def) => serde_json::json!({"ok": true, "def": def}).to_string(),
+        Err(e) => serde_json::json!({"ok": false, "error": e}).to_string(),
+    }
+}
+
 fn theme_json(spec: &str, chrome_json: &str) -> String {
     let out = guard(|| {
         let c: serde_json::Value = serde_json::from_str(chrome_json).unwrap_or_default();

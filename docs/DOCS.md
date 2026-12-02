@@ -303,7 +303,7 @@ terminal.
 | `::HEADER_IMAGE` | `::HEADERIMAGE` | chrome | banner image URL |
 | `::FOOTER_LINK` | `::FOOTERLINK` | chrome | link at the bottom |
 | `::SECTION` | `::SECTION_HEADING` | layout | a section heading that always starts a new row |
-| `::THEME` |  | chrome | dashboard theme: 'light'/'dark'/'print'/'colorblind'/'high-contrast', a stack of built-ins 'colorblind+dark', or JSON |
+| `::THEME` |  | chrome | dashboard theme: 'light'/'dark'/'print'/'colorblind'/'high-contrast', a stack 'colorblind+dark' or 'acme+dark' (acme = themes/acme.json), or JSON |
 | `::LOCALE` |  | chrome | number/date locale for KPIs, tables and axes: 'en-US', 'en-GB', 'en-IE' (English with €), 'de-DE', 'fr-FR', and CLDR's de-AT, de-CH, fr-BE, fr-CH, fr-CA, it-IT, it-CH, es-ES, es-MX, nl-NL, nl-BE, pt-PT, pt-BR, pl-PL, sv-SE, da-DK, nb-NO, fi-FI, cs-CZ; another region falls back to its language's main locale ('de-LU' → de-DE, 'pt' → pt-BR), an unknown language to en-US (`--check` warns) |
 | `::DASHBOARD_TITLE` | `::DASHBOARDTITLE`, `::PAGE_TITLE` | chrome | dashboard title: page header, browser tab and export title |
 | `::BRAND` | `::BRAND_NAME` | chrome | brand / organisation name shown above the dashboard title |
@@ -3114,6 +3114,7 @@ All of it follows the light/dark variant and a custom theme's `colors`.
 ```sql
 SELECT 'dark'::THEME;                                    -- a built-in
 SELECT 'colorblind+dark'::THEME;                         -- stacked built-ins: colorblind, with a dark variant
+SELECT 'acme+dark'::THEME;                               -- your theme (themes/acme.json), with a dark variant
 SELECT content::THEME FROM read_text('themes/acme.json');-- a corporate theme from a file (with a dark variant unless its "mode" pins one)
 SELECT to_json(t)::THEME FROM themes t WHERE name = 'acme'; -- …or from a table
 SELECT 'de-DE'::LOCALE;                                  -- numbers and dates
