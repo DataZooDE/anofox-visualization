@@ -139,12 +139,13 @@ const tabText = async (tab) => {
 };
 // seeing or doing: the operator's seen and done effects, then the material's
 let t = await tabText("Seeing or doing");
-check(t.includes("-3.9") && t.includes("-0.9"), "seeing or doing: the operator seen -3.9, done -0.9");
+// KPIs write a negative with the true minus U+2212 (#1446)
+check(/\u22123\.9/.test(t) && /\u22120\.9/.test(t), "seeing or doing: the operator seen \u22123.9, done \u22120.9");
 check(await page.evaluate(() => !!document.querySelector("svg[data-diagram] .dp-bn-legend, svg[data-diagram]")), "seeing or doing: the causal drawing");
 await page.locator(".dash button", { hasText: /^Material$/ }).click();
 await page.waitForTimeout(3000);
 t = await page.evaluate(() => document.querySelector(".dash")?.innerText || "");
-check(/-3\.3[\s\S]*-3\.3/.test(t), "seeing or doing: the material, seen = done", t.slice(0, 200));
+check(/\u22123\.3[\s\S]*\u22123\.3/.test(t), "seeing or doing: the material, seen = done", t.slice(0, 200));
 // best plan: the cheapest plan under 10 %, then with a dearer slow line
 t = await tabText("Best plan");
 check(/normal line speed\s*THE PLAN/i.test(t), "best plan: a normal line speed", t.slice(0, 400));
