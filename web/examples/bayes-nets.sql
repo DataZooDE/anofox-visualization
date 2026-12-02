@@ -1,7 +1,7 @@
 -- @title What does the evidence say about the cause?
 -- @group How it works
 -- @tags  diagram, bayesian network, bayesian, evidence, intervention
--- @description Two Bayesian networks you query by clicking: why the grass is wet, and what a breathless patient with an abnormal X-ray has.
+-- @description Three Bayesian networks you query: why the grass is wet, what a breathless patient with an abnormal X-ray has, and how busy a hotline was given the wait (numbers, not states).
 --
 -- What does the evidence say about the cause? Two classic Bayesian networks,
 -- as an inference engine writes them (nodes, arcs, beliefs, evidence, the
@@ -308,3 +308,56 @@ SELECT anofox_plot_bayes_net(n,
        AS "Short of breath, abnormal X-ray: what does the patient have?"
 FROM bn_nodes n
 WHERE n.net = 'asia';
+
+-- #1445: a network with continuous nodes. The season is a state, the calls
+-- per hour and the wait are numbers: calls ~ Normal per season, the wait a
+-- straight line in the calls plus noise (a conditional linear Gaussian
+-- network). Observing the wait updates both, exactly: the season by Bayes'
+-- rule on the wait's density, the calls by conditioning each season's
+-- Normal on the wait — a mixture of two Normals, weighted by the season.
+CREATE OR REPLACE TEMP VIEW hl_model AS
+SELECT * FROM (VALUES ('summer', 0.6, 120.0, 15.0), ('winter', 0.4, 180.0, 20.0)) m(season, p, mu, sd);
+-- wait = 2 + 0.15 · calls + Normal(0, 3)
+CREATE OR REPLACE TEMP VIEW hl_given AS
+SELECT season, p, mu, sd,
+       2 + 0.15 * mu AS wmu,
+       sqrt(0.0225 * sd * sd + 9) AS wsd,
+       coalesce(try_cast(getvariable('hl_obs')->>'wait' AS DOUBLE), 35) AS w
+FROM hl_model;
+CREATE OR REPLACE TEMP VIEW hl_post AS
+WITH l AS (SELECT *, p * exp(-0.5 * ((w - wmu) / wsd) ^ 2) / wsd AS joint FROM hl_given)
+SELECT season, p, mu, sd, wmu, wsd, w,
+       joint / sum(joint) OVER () AS post,
+       mu + 0.15 * sd * sd / (wsd * wsd) * (w - wmu) AS cmu,
+       sd * sqrt(1 - 0.0225 * sd * sd / (wsd * wsd)) AS csd
+FROM l;
+
+SELECT 'How busy was the hotline, given the wait?'::SECTION;
+
+SELECT 4::SPAN;
+SELECT '**The question.** Callers waited a while this afternoon. How many calls came in, and is it the winter rush?
+
+**The network.** *Season* is a state, *Calls per hour* and *Wait* are numbers. Each box shows its belief as a density, the prior dashed behind it, the 90 % interval darker, and the mean with that interval under it.
+
+**Try it.** Move the observed wait. At 35 minutes the calls sit around 200 an hour and winter is almost certain; at 20 minutes summer is back at 94 %, about 122 calls. At 25 minutes the two seasons are about even, and *Calls per hour* has two peaks, near 132 and 167, one per season: a mixture.'::MARKDOWN;
+
+SELECT field AS hl_obs ::FORM, type, value, min, max, step, label
+FROM (VALUES ('wait', 'slider', '35', 5.0, 60.0, 1.0, 'Observed wait (minutes)')) t(field, type, value, min, max, step, label);
+
+SELECT 8::SPAN;
+SELECT 400::HEIGHT;
+SELECT anofox_plot_bayes_net(n,
+         arcs := [{'from': 'season', 'to': 'calls'}, {'from': 'calls', 'to': 'wait'}],
+         beliefs := (SELECT list(b) FROM (
+           SELECT 'season' AS node, season AS state, post AS probability, p AS prior,
+                  NULL::DOUBLE AS mean, NULL::DOUBLE AS sd, NULL::DOUBLE AS weight,
+                  NULL::DOUBLE AS prior_mean, NULL::DOUBLE AS prior_sd, NULL::DOUBLE AS prior_weight FROM hl_post
+           UNION ALL
+           SELECT 'calls', NULL, NULL, NULL, cmu, csd, post, mu, sd, p FROM hl_post
+           UNION ALL
+           SELECT 'wait', NULL, NULL, NULL, NULL, NULL, NULL, wmu, wsd, p FROM hl_post) b),
+         evidence := (SELECT [{'node': 'wait', 'value': any_value(w), 'mode': 'observe'}] FROM hl_post))
+       AS "How busy was the hotline?"
+FROM (VALUES ('season', 'Season', 'chance', ['summer', 'winter']),
+             ('calls', 'Calls per hour', 'continuous', []::VARCHAR[]),
+             ('wait', 'Wait (minutes)', 'continuous', []::VARCHAR[])) n(id, label, kind, states);

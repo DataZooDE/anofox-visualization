@@ -58,7 +58,7 @@ impl Plugin for BayesNet {
             ContractOption { key: "direction", param: "direction", fallback_var: None },
         ],
         description: "A Bayesian network (directed, layered top to bottom) from a `bayes_net` table, one row per node \
-(id, name, label, kind: chance | observed | latent | decision | utility | deterministic, states: a LIST of state \
+(id, name, label, kind: chance | observed | latent | decision | utility | deterministic | continuous, states: a LIST of state \
 names, layer, group), with arcs := a LIST of (from, to, strength, direction, status: learned | required | \
 forbidden), and optionally beliefs := a LIST of (node, state, probability, prior, lo, hi, previous), evidence := a \
 LIST of (node, state, likelihood, mode: observe | do) or its JSON text, tables := a LIST of (node, parent_states, \
@@ -92,7 +92,11 @@ graph: an arc's status undirected (the data can't orient it) is drawn without ar
 share of bootstrap resamples pointing from → to: accent when at least 70 % one way, amber otherwise); status expert \
 (set by an answer) carries a ✓ badge with who, and who, when and rationale on hover; answers := a LIST of (a, b, \
 answer: a_to_b | b_to_a | no_arc | unsure, who, when, rationale) is linted for unknown nodes, unknown answers and \
-answers that would close a cycle with the directed arcs (the cycle named).",
+answers that would close a cycle with the directed arcs (the cycle named). Continuous nodes: kind continuous (or no \
+states and beliefs with a mean) is a Gaussian or mixture node; its beliefs rows carry mean, sd, weight (several rows a \
+mixture) or a mixture cell [[weight, mean, sd], …], its prior prior_mean, prior_sd, prior_weight or prior_mixture, \
+evidence on it a value; its box draws the density under the label (the prior dashed, the 90 % interval darker, the \
+value marked) and the mean with the interval, or the value, as text.",
         example: "SELECT anofox_plot_bayes_net(n, arcs := [{'from': 'rain', 'to': 'grass'}], beliefs := \
 [{'node': 'rain', 'state': 'yes', 'probability': 0.2}, {'node': 'rain', 'state': 'no', 'probability': 0.8}]) FROM \
 (VALUES ('rain', 'Rain', 'chance', ['yes', 'no']), ('grass', 'Wet grass', 'chance', ['yes', 'no'])) \

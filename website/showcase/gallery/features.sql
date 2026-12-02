@@ -299,3 +299,27 @@ SELECT anofox_plot_bayes_net(n,
          beliefs := (SELECT list(b) FROM cg_beliefs b))
        AS "Smoking and bronchitis: which way? The data can't tell"
 FROM cg_nodes n;
+
+-- @tile Continuous nodes | A node of kind `continuous` is a number, not a state: its beliefs carry `mean, sd` (several rows a mixture), its prior `prior_mean, prior_sd`, evidence on it a `value`. Its box shows the density over the prior, the 90 % interval darker, the observed value marked, and the mean with its interval. Observed at 25 minutes, the wait fits both seasons, so the calls are a mixture of two.
+SELECT 'bayes-net'::REQUIRES;
+SELECT 12::COL;
+-- calls ~ Normal per season; wait = 2 + 0.15 · calls + Normal(0, 3), observed at 25
+CREATE TABLE cn_post AS
+WITH m AS (SELECT *, 2 + 0.15 * mu AS wmu, sqrt(0.0225 * sd * sd + 9) AS wsd, 25.0 AS w
+           FROM (VALUES ('summer', 0.6, 120.0, 15.0), ('winter', 0.4, 180.0, 20.0)) t(season, p, mu, sd)),
+l AS (SELECT *, p * exp(-0.5 * ((w - wmu) / wsd) ^ 2) / wsd AS joint FROM m)
+SELECT *, joint / sum(joint) OVER () AS post,
+       mu + 0.15 * sd * sd / (wsd * wsd) * (w - wmu) AS cmu, sd * sqrt(1 - 0.0225 * sd * sd / (wsd * wsd)) AS csd
+FROM l;
+SELECT anofox_plot_bayes_net(n,
+         arcs := [{'from': 'season', 'to': 'calls'}, {'from': 'calls', 'to': 'wait'}],
+         beliefs := (SELECT list(b) FROM (
+           SELECT 'season' AS node, season AS state, post AS probability, p AS prior, NULL::DOUBLE AS mean, NULL::DOUBLE AS sd,
+                  NULL::DOUBLE AS weight, NULL::DOUBLE AS prior_mean, NULL::DOUBLE AS prior_sd, NULL::DOUBLE AS prior_weight FROM cn_post
+           UNION ALL SELECT 'calls', NULL, NULL, NULL, cmu, csd, post, mu, sd, p FROM cn_post
+           UNION ALL SELECT 'wait', NULL, NULL, NULL, NULL, NULL, NULL, wmu, wsd, p FROM cn_post) b),
+         evidence := [{'node': 'wait', 'value': 25.0, 'mode': 'observe'}])
+       AS "A 25-minute wait: summer or winter, how many calls?"
+FROM (VALUES ('season', 'Season', 'chance', ['summer', 'winter']),
+             ('calls', 'Calls per hour', 'continuous', []::VARCHAR[]),
+             ('wait', 'Wait (minutes)', 'continuous', []::VARCHAR[])) n(id, label, kind, states);
