@@ -337,7 +337,15 @@ impl Kpi {
             .zip(cur)
             .and_then(|(rules, n)| rules.status(n));
         Some(Kpi {
-            value: cur.map_or_else(|| "–".into(), |n| format_number_l(n, fmt, l)),
+            // #1446: a true minus sign on every KPI (`−268.365 €`), as table cells
+            value: cur.map_or_else(
+                || "–".into(),
+                |n| {
+                    let t = format_number_l(n, fmt, l);
+                    t.strip_prefix('-')
+                        .map_or(t.clone(), |r| format!("\u{2212}{r}"))
+                },
+            ),
             caption,
             delta,
             label,

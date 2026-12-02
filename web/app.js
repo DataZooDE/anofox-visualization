@@ -12038,7 +12038,7 @@ async function runOnce(fresh = true, pv = preview) {
           const st = thr && thresholdRule((parseThresholds(r0["c" + thr[0]])[0] || {}).rules, r0["c" + mr[0]]);
           const stAttr = st ? ` th-${st.status}" title="${escapeHtml(`${st.status}: ${st.text}`)}` : "";
           fig.innerHTML =
-            `<div class="metric-value${stAttr}">${escapeHtml(fmtNum(r0["c" + mr[0]], mr[1], ploc))}</div>` +
+            `<div class="metric-value${stAttr}">${escapeHtml(fmtNum(r0["c" + mr[0]], mr[1], ploc).replace(/^-/, "\u2212"))}</div>` +
             deltaHtml +
             `<div class="metric-cap">${escapeHtml(lr ? r0["c" + lr[0]] : "")}</div>` +
             kpiSpark(cell("SPARKLINE")) +

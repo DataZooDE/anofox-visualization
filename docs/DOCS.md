@@ -3249,10 +3249,13 @@ SELECT m::XAXIS, v::LINECHART, '€'::YFORMAT, 'auto'::MONEY_SCALE FROM t; -- ti
 
 The unit is the locale's: German writes thousands as `T€` (`TCHF`), French
 `k€`, English `€268K` / `$61.6M`; millions and billions take the compact
-words (`61,6 Mio. €`, `2,5 Mrd. €`). A scaled amount has a true minus sign
-(`−268 T€`). Without `::MONEY_SCALE` amounts read as always (full below a
-million). `dashboard --check` reports `money_scale/bad-value` and
-`money_scale/alone` (a statement of its own scales nothing). `'compact'` is
+words (`61,6 Mio. €`, `2,5 Mrd. €`). Every KPI tile writes a negative value
+with a true minus sign (`−268 T€`, `−268.365 €`, `−12,5 %`), as table cells
+do. Without `::MONEY_SCALE` amounts read as always (full below a million).
+A statement of its own, `SELECT 'auto'::MONEY_SCALE;`, scales the **next**
+panel (#1446) — unless that panel has a `::MONEY_SCALE` of its own; a
+contract plot (`anofox_plot_*`) or a panel whose select list has a `*` is
+left as it is. `dashboard --check` reports `money_scale/bad-value`. `'compact'` is
 also a `::YFORMAT` keyword (compact ticks, `400K`, `1,2 Mio.`).
 
 **Everywhere else:** `dashboard file.sql out.html --theme dark` /
