@@ -350,6 +350,9 @@ await page.mouse.move(5, 5);
 await clickAt(await rowAt(0, "discount", "yes"));
 let seen = await state(0);
 await clickAt(await rowAt(0, "discount", "yes"), { alt: true });
+// any summary change ends clickAt's wait, a render still on the seen evidence
+// too (flaked on #1448 and #1455): wait for the hand itself
+await page.waitForFunction(() => !!document.querySelectorAll("svg[data-diagram]")[0].querySelector(".dp-node-icon"), null, { timeout: 30000 }).catch(() => {});
 let done = await state(0);
 check(seen.vals["stay.yes"] && done.vals["stay.yes"] && seen.vals["stay.yes"] !== done.vals["stay.yes"] && done.hand, "seeing then doing: renewal differs, a hand on the discount", [seen.vals, done.vals]);
 await page.getByText("What if", { exact: true }).first().click();
