@@ -1435,6 +1435,12 @@ K_OTHER=$(mkkey '["ingest:other"]')
 K_NONE=$(mkkey '[]')
 K_READ=$(mkkey '[]' '["inbox"]')
 K_MET=$(mkkey '["ingest:metrics"]')
+# #1391 (2): an embed key can't write; an expired or revoked ingest key neither
+K_EMB=$(mkkey '["embed"]')
+K_EXP=$(mkkey '["ingest:events"]')
+sed -i "\$s/}\$/, \"expires\": 1}/" "$T/keys.entries"
+K_REV=$(mkkey '["ingest:events"]')
+sed -i "\$s/}\$/, \"revoked\": true}/" "$T/keys.entries"
 printf '{"keys": [%s]}\n' "$(paste -sd, "$T/keys.entries")" > "$T/keys.json"
 chmod 600 "$T/keys.json"
 iauth="\"auth\": {\"mode\": \"api_keys\", \"file\": \"$T/keys.json\"}, \"policy\": \"none\""
@@ -1447,6 +1453,9 @@ start "$T/main.duckdb" "" "$(iserve '{"run": true, "database": "inbox", "refresh
 [ "$(ipost "" events '{"kind": "a"}')" = 401 ] || fail "ingest without a key: $(cat "$T/ibody")"
 [ "$(ipost "$K_NONE" events '{"kind": "a"}')" = 403 ] || fail "ingest with a key without the scope: $(cat "$T/ibody")"
 [ "$(ipost "$K_OTHER" events '{"kind": "a"}')" = 403 ] || fail "ingest with another table's scope: $(cat "$T/ibody")"
+[ "$(ipost "$K_EMB" events '{"kind": "a"}')" = 403 ] || fail "ingest with an embed key: $(cat "$T/ibody")"
+[ "$(ipost "$K_EXP" events '{"kind": "a"}')" = 401 ] || fail "ingest with an expired key: $(cat "$T/ibody")"
+[ "$(ipost "$K_REV" events '{"kind": "a"}')" = 401 ] || fail "ingest with a revoked key: $(cat "$T/ibody")"
 [ "$(ipost "$K_EV" events '{"kind": "click", "n": 1}')" = 200 ] || fail "ingest one row: $(cat "$T/ibody")"
 grep -q '"rows":1' "$T/ibody" && grep -q '"created":false' "$T/ibody" || fail "ingest one row: $(cat "$T/ibody")"
 [ "$(ipost "$K_EV" events '[{"kind": "view", "n": 2, "city": "Bonn"}, {"kind": "view", "n": 3}]')" = 200 ] || fail "ingest a new column: $(cat "$T/ibody")"
