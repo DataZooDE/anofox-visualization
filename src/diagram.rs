@@ -24,7 +24,9 @@ use crate::{key_text, svg_open, with_root_attr, Column, MetricFmt, Place, Render
 use ggplot_rs::prelude::Value;
 use serde_json::Value as J;
 
+mod density;
 mod policy;
+pub use density::Density;
 
 /// At most this many nodes are drawn (the first ones in row order).
 pub const MAX_NODES: usize = 150;
@@ -122,6 +124,9 @@ pub struct Node {
     /// A discrete node's states (`::BELIEF` with `states`, #1275): a
     /// Bayesian network's node, its belief per state as bars in the box.
     pub states: Option<States>,
+    /// A continuous node's belief (`::BELIEF` with `density`, #1445): a
+    /// Bayesian network's Gaussian or mixture node, a density in its box.
+    pub density: Option<Density>,
 }
 
 #[derive(Clone, Debug)]
@@ -499,7 +504,11 @@ impl Diagram {
     /// A Bayesian network (#1275): some node has states (`::BELIEF` with
     /// `states`), and it is not a factor graph.
     pub fn bayes_net(&self) -> bool {
-        !self.factor_graph() && self.nodes.iter().any(|n| n.states.is_some())
+        !self.factor_graph()
+            && self
+                .nodes
+                .iter()
+                .any(|n| n.states.is_some() || n.density.is_some())
     }
 }
 
@@ -721,6 +730,13 @@ impl Diagram {
                             p.localize(locale);
                         }
                         st
+                    }),
+                density: cell(belief_col)
+                    .and_then(text)
+                    .and_then(|b| Density::parse(&b))
+                    .map(|mut d| {
+                        d.localize(locale);
+                        d
                     }),
                 shape: cell(shape_col).and_then(text).and_then(|s| {
                     let shape = shape_of(&s);
@@ -1237,6 +1253,13 @@ fn layout(d: &Diagram) -> Placed {
                 n.fvalue.as_deref(),
                 n.badge.as_deref(),
                 &pol.table(),
+            ),
+            // #1445: a continuous node's density
+            (_, None) if n.density.is_some() => ggplot_rs::graph::density_box(
+                &n.label,
+                n.fvalue.as_deref(),
+                n.badge.as_deref(),
+                n.density.as_ref().map(Density::text).unwrap_or_default(),
             ),
             // #1275: a discrete node's states, a row each
             (_, Some(st)) => states_box_with_deltas(
@@ -2135,6 +2158,10 @@ fn draw(d: &Diagram, p: &Placed, pw: u32, ph: u32, o: &RenderOptions) -> String 
                     tooltip.push_str(&format!(": {}", rows.join(", ")));
                 }
             }
+            // #1445: a continuous node's mean and interval, or its value
+            if let Some(dn) = nd.density.as_ref().filter(|d| !d.text().is_empty()) {
+                tooltip.push_str(&format!(": {}", dn.text()));
+            }
             // #1279: what a decision's policy chooses
             if let Some(p) = nd.states.as_ref().and_then(|st| st.policy.as_ref()) {
                 tooltip.push_str(&format!(": {}", p.summary()));
@@ -2197,11 +2224,14 @@ fn draw(d: &Diagram, p: &Placed, pw: u32, ph: u32, o: &RenderOptions) -> String 
                         .collect();
                     (rows, t.color(0))
                 }),
-                fill: nd
+                // #1445: a continuous node's density, its interval, its value
+                density: nd.density.as_ref().map(|dn| (dn.draw(), t.color(0))),
+                fill: (nd
                     .states
                     .as_ref()
-                    .filter(|st| st.evidence.is_some() || st.kind.as_deref() == Some("observed"))
-                    .map(|_| mix(t.colors.card, t.color(0), 0.16)),
+                    .is_some_and(|st| st.evidence.is_some() || st.kind.as_deref() == Some("observed"))
+                    || nd.density.as_ref().is_some_and(|dn| dn.evidence.is_some()))
+                .then(|| mix(t.colors.card, t.color(0), 0.16)),
                 // #1279: a decision's policy as a table, the chosen
                 // options tinted
                 table: nd
@@ -2211,17 +2241,27 @@ fn draw(d: &Diagram, p: &Placed, pw: u32, ph: u32, o: &RenderOptions) -> String 
                     .map(|p| (p.table(), t.color(0))),
                 // #1276: a hand on a node set by an intervention; #1278: X,
                 // Y, M on a causal diagram's treatment, outcome, mediator
-                icon: nd.states.as_ref().and_then(|st| {
-                    if st.intervened() {
-                        return Some(graph::NodeIcon::Hand);
-                    }
-                    match st.causal.as_deref()? {
-                        "treatment" => Some(graph::NodeIcon::Letter('X')),
-                        "outcome" => Some(graph::NodeIcon::Letter('Y')),
-                        "mediator" => Some(graph::NodeIcon::Letter('M')),
-                        _ => None,
-                    }
-                }),
+                icon: nd
+                    .states
+                    .as_ref()
+                    .and_then(|st| {
+                        if st.intervened() {
+                            return Some(graph::NodeIcon::Hand);
+                        }
+                        match st.causal.as_deref()? {
+                            "treatment" => Some(graph::NodeIcon::Letter('X')),
+                            "outcome" => Some(graph::NodeIcon::Letter('Y')),
+                            "mediator" => Some(graph::NodeIcon::Letter('M')),
+                            _ => None,
+                        }
+                    })
+                    // #1445: a continuous node set by an intervention
+                    .or_else(|| {
+                        nd.density
+                            .as_ref()
+                            .filter(|dn| dn.intervened())
+                            .map(|_| graph::NodeIcon::Hand)
+                    }),
                 // #1278: a ring around a node in the adjustment set
                 ring: nd
                     .states
@@ -2251,7 +2291,13 @@ fn draw(d: &Diagram, p: &Placed, pw: u32, ph: u32, o: &RenderOptions) -> String 
                     attr("badge", nd.badge.clone()),
                     // #1275: what the browser's card shows (states, evidence,
                     // the CPT)
-                    attr("bn", nd.states.as_ref().map(|st| st.card.clone())),
+                    attr(
+                        "bn",
+                        nd.states
+                            .as_ref()
+                            .map(|st| st.card.clone())
+                            .or_else(|| nd.density.as_ref().map(|dn| dn.card.clone())),
+                    ),
                     // #1276: how far its belief moved since the evidence
                     // last changed (Jensen–Shannon distance)
                     attr(

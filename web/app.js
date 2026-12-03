@@ -23344,6 +23344,7 @@ function bnCard(el) {
   try {
     bn = JSON.parse(el.getAttribute("data-bn") || "null");
   } catch (_) {}
+  if (bn && bn.density && typeof bn.density === "object") return bnDensityCard(el, bn);
   if (!bn || !Array.isArray(bn.states)) return null;
   const id = el.getAttribute("data-node") || "";
   const svg = rootSvg(el);
@@ -23438,6 +23439,36 @@ function bnCard(el) {
       (policy || beliefs) +
       table +
       (decides ? `<p class="tip-note tip-bn-hint">${escapeHtml(decides)}</p>` : hint ? `<p class="tip-note tip-bn-hint">${escapeHtml(hint)}</p>` : ""),
+  };
+}
+// #1445: a continuous node's card: its value if observed or set, the mean
+// and the 90 % interval against the prior's, a mixture's components.
+function bnDensityCard(el, bn) {
+  const d = bn.density;
+  const id = el.getAttribute("data-node") || "";
+  const mix = Array.isArray(d.mix) ? d.mix : [];
+  const prior = Array.isArray(d.prior) ? d.prior : [];
+  const ev = bn.evidence && Number.isFinite(bn.evidence.value) ? bn.evidence : null;
+  const f = (v) => (Number.isFinite(v) ? fmtNum(Math.round(v * 1000) / 1000) : "–");
+  const mean = (cs) => cs.reduce((a, c) => a + c[0] * c[1], 0) / (cs.reduce((a, c) => a + c[0], 0) || 1);
+  let evText = "";
+  if (ev && ev.mode === "do") evText = `Set to ${f(ev.value)} (an intervention): its causes no longer explain it.`;
+  else if (ev) evText = `Observed: ${f(ev.value)}.`;
+  const rows = [];
+  if (mix.length) rows.push(["mean", f(d.mean ?? mean(mix)), prior.length ? f(mean(prior)) : ""]);
+  if (Array.isArray(d.q) && d.q.length === 2) rows.push(["90 % interval", `${f(d.q[0])} – ${f(d.q[1])}`, ""]);
+  if (mix.length > 1) rows.push(["components", String(mix.length), prior.length > 1 ? String(prior.length) : ""]);
+  const hasPrior = rows.some((r) => r[2]);
+  const table = rows.length
+    ? `<table class="tip-bn-states"><thead><tr><th></th><th class="tip-bn-num">belief</th>${hasPrior ? '<th class="tip-bn-num">prior</th>' : ""}</tr></thead><tbody>` +
+      rows.map((r) => `<tr><th>${escapeHtml(r[0])}</th><td class="tip-bn-num">${escapeHtml(r[1])}</td>${hasPrior ? `<td class="tip-bn-num tip-bn-was">${escapeHtml(r[2])}</td>` : ""}</tr>`).join("") +
+      "</tbody></table>"
+    : "";
+  return {
+    card: true,
+    bn: true,
+    head: `<div class="tip-kicker">Continuous node</div><div class="tip-card-title">${escapeHtml(el.getAttribute("data-xtext") || id)}</div>`,
+    body: (evText ? `<p class="tip-note tip-bn-ev">${escapeHtml(evText)}</p>` : "") + table,
   };
 }
 // #1279: a policy as the card's table (parents' states × options, expected

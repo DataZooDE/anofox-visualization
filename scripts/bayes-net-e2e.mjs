@@ -308,6 +308,46 @@ if (shot) {
   }
 }
 
+// ---- #1445: continuous nodes ("How busy was the hotline, given the wait?")
+// The calls per hour and the wait drawn as densities (the prior dashed, the
+// 90 % interval darker, the observed wait marked), the mean and interval in
+// the box, the card; the slider re-runs the exact update: at 25 minutes the
+// seasons are about even and the calls a two-peaked mixture.
+await page.emulateMedia({ colorScheme: "light" });
+const hotline = () =>
+  page.evaluate(() => {
+    const svg = [...document.querySelectorAll("svg[data-diagram]")].find((s) => s.querySelector('[data-node="calls"]'));
+    if (!svg) return null;
+    const text = (id) => svg.querySelector(`[data-of="${id}"].dp-node-density-text, [data-of="${id}"] .dp-node-density-text`)?.textContent || "";
+    return {
+      calls: text("calls"),
+      wait: text("wait"),
+      bands: svg.querySelectorAll(".dp-node-density-band").length,
+      marks: svg.querySelectorAll(".dp-node-density-mark").length,
+      priors: svg.querySelectorAll(".dp-node-prior").length,
+      summer: svg.querySelector('[data-of="season"] text.dp-node-state-value[data-state="summer"]')?.textContent || "",
+    };
+  });
+await page.waitForFunction(() => !!document.querySelector('svg[data-diagram] [data-node="calls"]'), null, { timeout: 60000 }).catch(() => {});
+let hl = await hotline();
+check(hl && hl.calls === "200 (177–223)" && hl.wait === "= 35", "continuous: the calls' mean and 90 % interval, the observed wait", hl);
+check(hl && hl.bands >= 1 && hl.marks === 1 && hl.priors >= 2, "continuous: the interval, the marked value, the priors", hl);
+await page.locator('svg[data-diagram] rect[data-node="calls"]').first().hover();
+await page.waitForTimeout(200);
+const hlCard = await page.evaluate(() => [document.querySelector(".dp-tip.show .tip-kicker")?.textContent || "", document.querySelector(".dp-tip.show")?.textContent || ""]);
+check(hlCard[0] === "Continuous node" && /90 % interval/.test(hlCard[1]) && /prior/.test(hlCard[1]), "continuous: the card", hlCard);
+await page.mouse.move(5, 5);
+const waitSlider = page.locator("#dp-form-hl_obs-wait");
+if (await waitSlider.count()) {
+  await waitSlider.scrollIntoViewIfNeeded();
+  await waitSlider.focus();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => /= 25/.test(document.querySelector('svg[data-diagram] [data-of="wait"] .dp-node-density-text, svg[data-diagram] [data-of="wait"].dp-node-density-text')?.textContent || ""), null, { timeout: 30000 }).catch(() => {});
+  hl = await hotline();
+  check(hl && hl.wait === "= 25" && hl.calls === "149 (116–184)" && hl.summer === "52%", "continuous: at 25 minutes the seasons even, the calls a mixture", hl);
+}
+
 // ---- #1278: causal views ("Does the discount keep customers?") ------------
 // The adjustment set on the DAG (X, Y, the ring, blocked back-door paths,
 // the legend), no set (the paths open, red), seeing or doing by clicking,

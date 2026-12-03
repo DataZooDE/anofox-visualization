@@ -36,6 +36,7 @@ use crate::Row;
 use anofox_viz_plugin::OutColumn;
 use serde_json::{json, Map, Value as J};
 
+mod continuous;
 mod decisions;
 
 /// The node kinds the contract knows.
@@ -46,6 +47,7 @@ pub(crate) const KINDS: &[&str] = &[
     "decision",
     "utility",
     "deterministic",
+    "continuous",
 ];
 
 /// How far a node's beliefs may sum from 1.
@@ -465,6 +467,43 @@ fn problems(rows: &[Row], options: &Row) -> Result<Vec<String>, String> {
             broken.join(", ")
         ));
     }
+    // #1445: continuous nodes, their components and evidence
+    let (mut dens, mut no_value): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for (id, _) in &net.nodes {
+        let mine: Vec<Row> = beliefs
+            .iter()
+            .filter(|b| get(b, &["node"]).as_deref() == Some(id.as_str()))
+            .cloned()
+            .collect();
+        if !(net.kind(id) == "continuous" || continuous::has_density(&mine))
+            || !net.states(id).is_empty()
+        {
+            continue;
+        }
+        if continuous::bad_components(&mine) {
+            dens.push(id.clone());
+        }
+        let ev: Vec<Row> = evidence
+            .iter()
+            .filter(|e| get(e, &["node"]).as_deref() == Some(id.as_str()))
+            .cloned()
+            .collect();
+        if !ev.is_empty() && continuous::evidence(&ev).is_none() {
+            no_value.push(id.clone());
+        }
+    }
+    if !dens.is_empty() {
+        out.push(format!(
+            "bayes_net/bad-density: the belief of {} has a component without a positive sd and weight — left out",
+            dens.join(", ")
+        ));
+    }
+    if !no_value.is_empty() {
+        out.push(format!(
+            "bayes_net/continuous-evidence: the evidence on {} has no value (a continuous node is observed at a value, not a state)",
+            no_value.join(", ")
+        ));
+    }
     // #1279: the policy
     out.extend(decisions::problems(&net, options)?);
     // #1282: arc statuses, leans, the experts' answers
@@ -562,6 +601,14 @@ pub(crate) fn columns(rows: &[Row], options: &Row) -> Result<Vec<OutColumn>, Str
         );
         lanes.push(get(row, &["lane"]).map_or(J::Null, J::String));
         let states = net.states(id);
+        // #1445: a continuous node's density
+        if kind != "utility" && states.is_empty() {
+            let mine = of(&beliefs, id);
+            if kind == "continuous" || continuous::has_density(&mine) {
+                cards.push(continuous::card(&mine, &of(&evidence, id)).map_or(J::Null, J::Object));
+                continue;
+            }
+        }
         if kind == "utility" || states.is_empty() {
             cards.push(J::Null);
             continue;
@@ -931,7 +978,7 @@ mod tests {
         assert!(!arcs.contains(r#""to":"z""#), "forbidden: {arcs}");
         assert_eq!(
             lint(&nodes, &options),
-            ["bayes_net/bad-kind: kind spooky is not one of chance, observed, latent, decision, utility, deterministic — drawn as chance"]
+            ["bayes_net/bad-kind: kind spooky is not one of chance, observed, latent, decision, utility, deterministic, continuous — drawn as chance"]
         );
     }
 
