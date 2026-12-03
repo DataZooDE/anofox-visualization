@@ -1,7 +1,7 @@
 -- @title What does the evidence say about the cause?
 -- @group How it works
 -- @tags  diagram, bayesian network, bayesian, evidence, intervention
--- @description Three Bayesian networks you query: why the grass is wet, what a breathless patient with an abnormal X-ray has, and how busy a hotline was given the wait (numbers, not states).
+-- @description Three Bayesian networks you query: why the grass is wet, what a breathless patient has, how busy a hotline was given the wait.
 --
 -- What does the evidence say about the cause? Two classic Bayesian networks,
 -- as an inference engine writes them (nodes, arcs, beliefs, evidence, the
