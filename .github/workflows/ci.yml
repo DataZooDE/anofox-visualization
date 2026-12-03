@@ -1293,7 +1293,7 @@ jobs:
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/form-served-e2e.mjs --ext "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
       # scripts/upgrade-served-e2e.mjs (#1391 item 5): the latest release
-      # stores answers, a saved view and a note; this build starts on the same
+      # stores answers, a saved view, a note and a saved row; this build starts on the same
       # files and reads them back, appends, and still draws. Skipped (with a
       # notice) when the latest release has no extension for the pinned DuckDB.
       - name: Upgrade from the latest release on a locked server e2e (#1391)
