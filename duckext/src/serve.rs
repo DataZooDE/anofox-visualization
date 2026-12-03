@@ -9334,6 +9334,12 @@ fn route_locked(st: &Locked, mut req: Request, path: &str, info: &mut LogInfo) -
                 Ok(x) => x,
                 Err(e) => return reply(req, 400, &e),
             };
+            // #1321: whose drawing it is (one at a time per viewer)
+            let who = info
+                .user
+                .clone()
+                .or_else(|| req.remote_addr().map(|a| a.ip().to_string()))
+                .unwrap_or_default();
             // Held until the response is written.
             let mut charge = st.inflight.charge();
             match locked_panel(
@@ -9350,7 +9356,9 @@ fn route_locked(st: &Locked, mut req: Request, path: &str, info: &mut LogInfo) -
                 // only the server's own picture may carry the field (#1306)
                 let json = strip_drawn_field(json).map_err(|e| (500, e))?;
                 match &draw {
-                    Some(d) => drawn_panel(st, &body, json, etag, d).map(|(j, e)| (j, e, deps)),
+                    Some(d) => {
+                        drawn_panel(st, &body, json, etag, d, &who).map(|(j, e)| (j, e, deps))
+                    }
                     None => Ok((json, etag, deps)),
                 }
             }) {
@@ -11257,6 +11265,40 @@ const DRAWN_MAX_BYTES: usize = 64 << 20;
 /// has its own small limit — more at once answer 503 (security review).
 static DRAWING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const DRAWING_MAX: usize = 2;
+/// The viewers with a drawing in progress (#1321): one each, so a viewer who
+/// keeps resizing can't hold every slot while others retry.
+static DRAWING_BY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A drawing slot, taken for `who` (the user, else the client's address):
+/// released when dropped. `None`: the viewer already draws, or every slot is
+/// taken — the page retries on 503.
+struct DrawSlot(String);
+
+impl DrawSlot {
+    fn take(who: &str) -> Option<DrawSlot> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut by = DRAWING_BY.lock().unwrap_or_else(|e| e.into_inner());
+        if by.iter().any(|w| w == who) {
+            return None;
+        }
+        if DRAWING.fetch_add(1, SeqCst) >= DRAWING_MAX {
+            DRAWING.fetch_sub(1, SeqCst);
+            return None;
+        }
+        by.push(who.to_string());
+        Some(DrawSlot(who.to_string()))
+    }
+}
+
+impl Drop for DrawSlot {
+    fn drop(&mut self) {
+        let mut by = DRAWING_BY.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = by.iter().position(|w| *w == self.0) {
+            by.swap_remove(i);
+        }
+        DRAWING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 /// A panel's rows without `"__anofox_svg"` (#1306 security review): the page
 /// shows that field as markup, so no query result may carry it — only
@@ -11290,6 +11332,7 @@ fn drawn_panel(
     json: Arc<String>,
     etag: String,
     d: &Draw,
+    who: &str,
 ) -> Result<(Arc<String>, String), (u16, String)> {
     let r = sv::parse_panel_request(body).map_err(|e| (400, e))?;
     let gen = st.current.get();
@@ -11319,14 +11362,12 @@ fn drawn_panel(
     {
         return Ok((hit, tag));
     }
-    use std::sync::atomic::Ordering::SeqCst;
-    if DRAWING.fetch_add(1, SeqCst) >= DRAWING_MAX {
-        DRAWING.fetch_sub(1, SeqCst);
+    let Some(slot) = DrawSlot::take(who) else {
         return Err((503, "busy drawing panels: try again in a moment".into()));
-    }
+    };
     let svg =
         anofox_visualization::host::render_panel_rows(&json, &roles, d.width, d.height, &d.ctx);
-    DRAWING.fetch_sub(1, SeqCst);
+    drop(slot);
     let svg = svg.map_err(|e| (500, e))?;
     rows[0].insert("__anofox_svg".into(), serde_json::Value::String(svg));
     let out = Arc::new(serde_json::to_string(&rows).map_err(|e| (500, e.to_string()))?);
@@ -15146,6 +15187,24 @@ mod tests {
             saves: HashMap::new(),
             scenario_var: None,
         }
+    }
+
+    /// #1321: one drawing at a time per viewer, two in all; a slot comes back
+    /// when it is dropped. (The slots are process-wide: no other test may
+    /// draw a server-only panel, or these counts race.)
+    #[test]
+    fn draw_slots_one_per_viewer() {
+        let a = DrawSlot::take("viewer-a").expect("a first slot");
+        assert!(
+            DrawSlot::take("viewer-a").is_none(),
+            "a second for the same viewer"
+        );
+        let b = DrawSlot::take("viewer-b").expect("another viewer's");
+        assert!(DrawSlot::take("viewer-c").is_none(), "both slots taken");
+        drop(a);
+        let c = DrawSlot::take("viewer-c").expect("a's slot came back");
+        drop((b, c));
+        assert!(DrawSlot::take("viewer-a").is_some());
     }
 
     /// #1421: a locked ::THEME answer stacks its custom theme files.
