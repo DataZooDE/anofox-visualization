@@ -195,7 +195,7 @@ A parameter's default is a literal (`NULL`, a number, `'text'`, `true`/`false`) 
 - the picture is drawn at the dashboard's width and scaled to the card, so a `::HEIGHT` doesn't change its proportions;
 - it has no zoom or in-browser re-render (a chart-type switch, "charts as tables");
 - browser files (`assets`) are never loaded for it;
-- the server draws two such panels at a time, at most one per viewer (the user, else the client's address, #1321); a request beyond that answers 503 and the page retries.
+- the server draws two such panels at a time, at most one per viewer (the user, else the client's address, #1321); a request beyond that answers 503 and the page retries. Without logins behind a reverse proxy every viewer has the proxy's address, so they draw one at a time.
 
 Contract macros (`anofox_plot_*`) run in the server's SQL as before. Only the locked server takes this option; `serve --plugin` always hands its plugins to the page.
 

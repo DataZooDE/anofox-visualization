@@ -15190,7 +15190,8 @@ mod tests {
     }
 
     /// #1321: one drawing at a time per viewer, two in all; a slot comes back
-    /// when it is dropped.
+    /// when it is dropped. (The slots are process-wide: no other test may
+    /// draw a server-only panel, or these counts race.)
     #[test]
     fn draw_slots_one_per_viewer() {
         let a = DrawSlot::take("viewer-a").expect("a first slot");
