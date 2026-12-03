@@ -1,7 +1,7 @@
 // #1391 (5): an upgrade keeps what a locked server stored. The previous
-// release serves two dashboards with recorded answers (options.state,
-// ::SUBMIT), saved views (options.views) and notes (options.notes); a viewer
-// writes one of each. Then this build starts on the same files and the same
+// release serves three dashboards with recorded answers (options.state,
+// ::SUBMIT), saved views (options.views), notes (options.notes) and saved
+// rows (options.writeback, ::SAVE); a viewer writes one of each. Then this build starts on the same files and the same
 // dashboards: the views, notes and answers read back, new writes append to
 // the same files, and the dashboards still draw.
 //
@@ -53,15 +53,35 @@ SELECT 'Check my answer' AS quiz_1 ::SUBMIT, 'q1' AS r ::SUBMIT_VARS;
 SELECT count(*) AS n ::METRIC FROM viewer_state;
 `
 );
-const SETUP = `CREATE TABLE sales AS SELECT DATE '2026-02-01' + i::INTEGER AS d, (3 + i % 4)::DOUBLE AS units FROM range(7) t(i);`;
+writeFileSync(
+  path.join(dashDir, "plan.sql"),
+  `-- @title Plan
+SELECT field AS lt ::FORM, type, value FROM (VALUES ('lead_time', 'number', '5')) v(field, type, value);
+SELECT 'Save parameters' ::SAVE, 'lt' ::SAVE_FORM, 'plan_params' ::SAVE_TABLES;
+SELECT string_agg(id || '=' || lead_time, ',' ORDER BY id) AS p ::TEXT_SMALL FROM plan_params;
+`
+);
+const SETUP = `CREATE TABLE sales AS SELECT DATE '2026-02-01' + i::INTEGER AS d, (3 + i % 4)::DOUBLE AS units FROM range(7) t(i);
+CREATE TABLE plan_params AS SELECT * FROM (VALUES ('sup', 7.0), ('wh', 3.0)) v(id, lead_time);`;
 const sec = crypto.randomBytes(24).toString("hex");
-const files = { state: path.join(W, "state.jsonl"), views: path.join(W, "views.jsonl"), notes: path.join(W, "notes.jsonl") };
+const files = {
+  state: path.join(W, "state.jsonl"),
+  views: path.join(W, "views.jsonl"),
+  notes: path.join(W, "notes.jsonl"),
+  writeback: path.join(W, "changes.jsonl"),
+};
 const opts = {
   auth: { mode: "proxy", shared_secret: sec, trusted_proxies: ["127.0.0.1"] },
   policy: "none",
   state: { path: files.state, dashboards: ["quiz"] },
   views: { path: files.views },
   notes: { path: files.notes, dashboards: ["sales"], writers: { users: ["alice"] } },
+  writeback: {
+    path: files.writeback,
+    dashboards: ["plan"],
+    writers: { users: ["alice"] },
+    tables: { plan_params: { key: ["id"], columns: { id: "VARCHAR", lead_time: "DOUBLE" } } },
+  },
 };
 
 async function serve(ext) {
@@ -104,6 +124,9 @@ const submit = (user, q1, id) =>
   api(user, "POST", "/api/submit", { dashboard: "quiz", panel: 1, id, vars: { q1 } }, { "X-Anofox-Submit": "1" });
 const views = async (user) => (await api(user, "GET", "/api/views?dashboard=sales")).json?.views ?? null;
 const notes = async (user) => (await api(user, "GET", "/api/notes?dashboard=sales")).json?.notes ?? null;
+const save = (key, lead_time, id) =>
+  api("alice", "POST", "/api/save", { dashboard: "plan", panel: 1, vars: {}, form: { lead_time }, key, base: 0, id }, { "X-Anofox-Submit": "1" });
+const params = async () => (await api("alice", "POST", "/api/panel", { dashboard: "plan", panel: 2, vars: {} })).json?.[0]?.c0;
 const lines = (f) => (existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).length : 0);
 
 try {
@@ -116,6 +139,8 @@ try {
   r = await api("alice", "POST", "/api/notes", { dashboard: "sales", panel: 0, x: "2026-02-03", text: "Promo starts" }, { "X-Anofox-Notes": "1" });
   check(r.status === 201, `old: a note is written (${r.status} ${r.text.slice(0, 120)})`);
   check(Number(await answers("alice")) === 1, "old: the dashboard reads the answer back");
+  r = await save("sup", 4, "b1");
+  check(r.status === 201 && (await params()) === "sup=4.0,wh=3.0", `old: a saved row shows over the base (${r.status} ${await params()})`);
   await stop(s);
   const before = Object.fromEntries(Object.entries(files).map(([k, f]) => [k, lines(f)]));
 
@@ -127,6 +152,7 @@ try {
   const n = await notes("alice");
   check(n && n.length === 1 && n[0].text === "Promo starts" && n[0].x === "2026-02-03", `new: the old note reads back (${JSON.stringify(n)})`);
   check((await views("bob"))?.length === 0, "new: another viewer still sees none of alice's views");
+  check((await params()) === "sup=4.0,wh=3.0", `new: the old saved row still shows (${await params()})`);
   // new writes go on in the same files
   r = await submit("alice", "C", "a2");
   check(r.status >= 200 && r.status < 300 && Number(await answers("alice")) === 2, `new: a new answer appends (${r.status})`);
@@ -134,6 +160,8 @@ try {
   check(r.status === 201 && (await views("alice"))?.length === 2, `new: a new view is saved beside the old one (${r.status})`);
   r = await api("alice", "POST", "/api/notes", { dashboard: "sales", panel: 0, x: "2026-02-05", text: "Promo ends" }, { "X-Anofox-Notes": "1" });
   check(r.status === 201 && (await notes("alice"))?.length === 2, `new: a new note is written beside the old one (${r.status})`);
+  r = await save("wh", 9, "b2");
+  check(r.status === 201 && (await params()) === "sup=4.0,wh=9.0", `new: a new save merges beside the old one (${r.status} ${await params()})`);
   for (const [k, f] of Object.entries(files)) check(lines(f) > before[k], `new: ${k} appends to the old file (${before[k]} → ${lines(f)} lines)`);
   // the dashboards still draw
   for (const [d, p] of [["sales", 0], ["quiz", 0]]) {
