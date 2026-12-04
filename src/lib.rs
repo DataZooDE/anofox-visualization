@@ -56,6 +56,7 @@ pub mod page;
 pub mod period;
 #[cfg(any(feature = "plugins", feature = "wasm"))]
 pub mod plugin;
+pub mod report;
 pub mod roles;
 pub mod sql;
 #[doc(hidden)]

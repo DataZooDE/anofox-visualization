@@ -43,6 +43,7 @@ import init, {
   kpi_parts,
   threshold_rules,
   dashboard_meta,
+  report_to_dashboard,
   lint_step,
   version as wasmVersion,
   AskSession,
@@ -1111,6 +1112,7 @@ const FILE_SAMPLES = [
   "examples/statistics-ab-test.sql",
   "examples/statistics-churn-drivers.sql",
   "examples/statistics-churn-onboarding.sql",
+  "examples/report-sales-review.md",
   "examples/bayes-auto-eda.sql",
   "examples/bayes-causal.sql",
   "examples/bayes-production-scrap.sql",
@@ -1266,14 +1268,17 @@ async function loadFileSamples() {
     FILE_SAMPLES.map(async (url) => {
       try {
         const r = await fetch(url);
-        return r.ok ? await r.text() : null;
+        if (!r.ok) return null;
+        const text = await r.text();
+        // #1468: a report (.md / .qmd) is compiled to its story dashboard
+        return /\.q?md$/i.test(url) ? report_to_dashboard(text) : text;
       } catch (_) {
         return null; /* offline / file:// — skip the example */
       }
     })
   );
   FILE_SAMPLES.forEach((url, i) => {
-    if (texts[i] != null) addExample(texts[i], url.replace(/^.*\/|\.sql$/g, ""));
+    if (texts[i] != null) addExample(texts[i], url.replace(/^.*\/|\.(sql|q?md)$/g, ""));
   });
 }
 

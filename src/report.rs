@@ -1,0 +1,596 @@
+//! Reports like Quarto (#1468, R1): a `report.md` — YAML front matter,
+//! Markdown prose and ```` ```{sql} ```` chunks — compiled to the story
+//! dashboard every host already renders (`-- @layout story`). One pure
+//! function, so the browser (wasm), the CLI and the servers read a report
+//! the same way:
+//!
+//! ~~~text
+//! ---                                  -- @title Churn review
+//! title: Churn review                  -- @layout story
+//! author: Customer team                -- @param region [EU, US] = EU
+//! params: {region: [EU, US]}           # Results   → 'Results'::TAB
+//! ---                                  ## Detail   → 'Detail'::SUBTAB
+//! # Results                            prose       → SELECT '…'::MARKDOWN
+//! Churn fell (@fig-churn).             @fig-churn  → "Figure 1"
+//! ```{sql}                             #| label: fig-churn → -- @name fig-churn
+//! #| label: fig-churn                  #| fig-cap: …        → a numbered caption under it
+//! #| fig-cap: Churn by month           #| include: false    → setup only, no caption
+//! SELECT month::XAXIS, churn::LINECHART FROM t;
+//! ```
+//! ~~~
+//!
+//! Front matter is a small YAML subset: `key: value` (quoted or not),
+//! `key: [a, b]`, `key:` with `- item` lines or a `|` block, and one nested
+//! level of `key: value` lines (`params:`, `format:`). `format` is read by
+//! the renderers (R3+), not here.
+
+use std::collections::BTreeMap;
+
+use crate::sql::split_statements;
+
+/// A front matter value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Meta {
+    Text(String),
+    List(Vec<String>),
+    Map(BTreeMap<String, Meta>),
+}
+
+impl Meta {
+    fn text(&self) -> Option<String> {
+        match self {
+            Meta::Text(s) => Some(s.clone()),
+            Meta::List(l) => Some(l.join(", ")),
+            Meta::Map(_) => None,
+        }
+    }
+}
+
+/// A compiled report: the dashboard SQL, its front matter, and what didn't
+/// resolve (an unknown cross-reference, a malformed chunk option).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compiled {
+    pub sql: String,
+    pub meta: BTreeMap<String, Meta>,
+    pub warnings: Vec<String>,
+}
+
+/// Whether a file is a report by its name (`.md`, `.qmd`).
+pub fn is_report_path(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.ends_with(".md") || p.ends_with(".qmd")
+}
+
+/// The dashboard SQL of a file: a report compiled, anything else as it is.
+pub fn source_sql(path: &str, text: &str) -> String {
+    if is_report_path(path) {
+        md_to_dashboard(text).sql
+    } else {
+        text.to_string()
+    }
+}
+
+fn unquote(v: &str) -> String {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+            return v[1..v.len() - 1].to_string();
+        }
+    }
+    v.to_string()
+}
+
+fn inline_list(v: &str) -> Option<Vec<String>> {
+    let v = v.trim();
+    let inner = v.strip_prefix('[')?.strip_suffix(']')?;
+    Some(
+        inner
+            .split(',')
+            .map(unquote)
+            .filter(|s| !s.is_empty())
+            .collect(),
+    )
+}
+
+/// `{a: 1, b: [x, y]}` — one level, no nesting inside the values but lists.
+fn inline_map(v: &str) -> Option<BTreeMap<String, Meta>> {
+    let inner = v.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut out = BTreeMap::new();
+    let (mut depth, mut start) = (0, 0);
+    let mut parts = Vec::new();
+    for (i, c) in inner.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inner[start..]);
+    for p in parts {
+        if let Some((k, v)) = p.split_once(':') {
+            out.insert(unquote(k), scalar_or_list(v));
+        }
+    }
+    Some(out)
+}
+
+fn scalar_or_list(v: &str) -> Meta {
+    match inline_list(v) {
+        Some(l) => Meta::List(l),
+        None => Meta::Text(unquote(v)),
+    }
+}
+
+/// The front matter's keys, and the rest of the document.
+pub fn front_matter(md: &str) -> (BTreeMap<String, Meta>, &str) {
+    let mut meta = BTreeMap::new();
+    let Some(rest) = md
+        .strip_prefix("---\n")
+        .or_else(|| md.strip_prefix("---\r\n"))
+    else {
+        return (meta, md);
+    };
+    let Some(end) = rest.find("\n---").filter(|&e| {
+        let after = &rest[e + 4..];
+        after.is_empty() || after.starts_with('\n') || after.starts_with("\r\n")
+    }) else {
+        return (meta, md);
+    };
+    let head = &rest[..end];
+    let body = rest[end + 4..].trim_start_matches(['\r', '\n']);
+    let lines: Vec<&str> = head.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        if line.trim().is_empty() || line.trim_start().starts_with('#') || line.starts_with(' ') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let key = k.trim().to_string();
+        let v = v.trim();
+        if v == "|" || v == ">" {
+            let mut block = Vec::new();
+            while i < lines.len() && (lines[i].starts_with(' ') || lines[i].trim().is_empty()) {
+                block.push(lines[i].trim());
+                i += 1;
+            }
+            let sep = if v == "|" { "\n" } else { " " };
+            meta.insert(key, Meta::Text(block.join(sep).trim().to_string()));
+        } else if v.is_empty() {
+            // `- item` lines, or one nested level of `key: value`
+            let (mut list, mut map) = (Vec::new(), BTreeMap::new());
+            while i < lines.len() && (lines[i].starts_with(' ') || lines[i].trim().is_empty()) {
+                let t = lines[i].trim();
+                if let Some(item) = t.strip_prefix("- ") {
+                    list.push(unquote(item));
+                } else if let Some((nk, nv)) = t.split_once(':') {
+                    map.insert(unquote(nk), scalar_or_list(nv));
+                }
+                i += 1;
+            }
+            meta.insert(
+                key,
+                if map.is_empty() {
+                    Meta::List(list)
+                } else {
+                    Meta::Map(map)
+                },
+            );
+        } else if let Some(m) = inline_map(v) {
+            meta.insert(key, Meta::Map(m));
+        } else {
+            meta.insert(key, scalar_or_list(v));
+        }
+    }
+    (meta, body)
+}
+
+fn sql_text(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// A chunk's `#| key: value` options and its SQL.
+fn chunk_options(body: &str) -> (BTreeMap<String, String>, String) {
+    let mut opts = BTreeMap::new();
+    let mut sql = Vec::new();
+    let mut head = true;
+    for line in body.lines() {
+        if head {
+            if let Some(o) = line.trim_start().strip_prefix("#|") {
+                if let Some((k, v)) = o.split_once(':') {
+                    opts.insert(k.trim().to_string(), unquote(v));
+                }
+                continue;
+            }
+            head = false;
+        }
+        sql.push(line);
+    }
+    (opts, sql.join("\n"))
+}
+
+enum Block {
+    Prose(String),
+    Heading(usize, String),
+    Chunk(BTreeMap<String, String>, String),
+}
+
+fn blocks(body: &str) -> Vec<Block> {
+    let mut out = Vec::new();
+    let mut prose: Vec<&str> = Vec::new();
+    let flush = |prose: &mut Vec<&str>, out: &mut Vec<Block>| {
+        let t = prose.join("\n").trim().to_string();
+        if !t.is_empty() {
+            out.push(Block::Prose(t));
+        }
+        prose.clear();
+    };
+    let lines: Vec<&str> = body.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let t = line.trim_start();
+        // an executed chunk: ```{sql} (also ```{sql, …} / ```{sql label})
+        if t.starts_with("```{sql") {
+            flush(&mut prose, &mut out);
+            let mut j = i + 1;
+            let mut inner = Vec::new();
+            while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+                inner.push(lines[j]);
+                j += 1;
+            }
+            let (opts, sql) = chunk_options(&inner.join("\n"));
+            out.push(Block::Chunk(opts, sql));
+            i = j + 1;
+            continue;
+        }
+        // any other fence is prose, kept whole (a `#` inside is not a heading)
+        if t.starts_with("```") || t.starts_with("~~~") {
+            let fence = &t[..3];
+            prose.push(line);
+            i += 1;
+            while i < lines.len() {
+                prose.push(lines[i]);
+                let done = lines[i].trim_start().starts_with(fence);
+                i += 1;
+                if done {
+                    break;
+                }
+            }
+            continue;
+        }
+        let level = t.chars().take_while(|&c| c == '#').count();
+        if (level == 1 || level == 2) && t[level..].starts_with(' ') {
+            flush(&mut prose, &mut out);
+            out.push(Block::Heading(level, t[level..].trim().to_string()));
+        } else {
+            prose.push(line);
+        }
+        i += 1;
+    }
+    flush(&mut prose, &mut out);
+    out
+}
+
+/// `@fig-x` / `@tbl-x` → "Figure n" / "Table n" (unknown ones kept, warned).
+fn cross_refs(
+    text: &str,
+    numbers: &BTreeMap<String, String>,
+    warnings: &mut Vec<String>,
+) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('@') {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        let label: String = tail[1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let label = label.trim_end_matches(['-', '_']).to_string();
+        let is_ref = (label.starts_with("fig-") || label.starts_with("tbl-"))
+            && !before.ends_with(|c: char| c.is_ascii_alphanumeric());
+        if is_ref {
+            match numbers.get(&label) {
+                Some(n) => out.push_str(n),
+                None => {
+                    warnings.push(format!(
+                        "report/unknown-ref: @{label} names no labelled chunk"
+                    ));
+                    out.push('@');
+                    out.push_str(&label);
+                }
+            }
+            rest = &tail[1 + label.len()..];
+        } else {
+            out.push('@');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Compile a report to its story dashboard (see the module docs).
+pub fn md_to_dashboard(md: &str) -> Compiled {
+    let (meta, body) = front_matter(md);
+    let mut warnings = Vec::new();
+    let blocks = blocks(body);
+
+    // number the labelled chunks in reading order
+    let (mut figs, mut tbls) = (0, 0);
+    let mut numbers = BTreeMap::new();
+    for b in &blocks {
+        if let Block::Chunk(o, _) = b {
+            if let Some(l) = o.get("label") {
+                if l.starts_with("fig-") {
+                    figs += 1;
+                    numbers.insert(l.clone(), format!("Figure {figs}"));
+                } else if l.starts_with("tbl-") {
+                    tbls += 1;
+                    numbers.insert(l.clone(), format!("Table {tbls}"));
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let get = |k: &str| {
+        meta.get(k)
+            .and_then(Meta::text)
+            .filter(|s| !s.trim().is_empty())
+    };
+    out.push(format!(
+        "-- @title {}",
+        get("title").unwrap_or_else(|| "Report".into())
+    ));
+    if let Some(d) = get("description").or_else(|| get("subtitle")) {
+        out.push(format!("-- @description {}", d.replace('\n', " ")));
+    }
+    for k in ["group", "tags", "owner"] {
+        if let Some(v) = get(k) {
+            out.push(format!("-- @{k} {v}"));
+        }
+    }
+    out.push("-- @layout story".into());
+    if let Some(Meta::Map(params)) = meta.get("params") {
+        for (name, v) in params {
+            let (opts, default) = match v {
+                Meta::List(l) if !l.is_empty() => (l.clone(), l[0].clone()),
+                Meta::Text(t) => (vec![t.clone()], t.clone()),
+                _ => continue,
+            };
+            out.push(format!(
+                "-- @param {name} [{}] = {default}",
+                opts.join(", ")
+            ));
+        }
+    }
+    out.push(String::new());
+
+    // the title block: author, date, abstract (R2 makes it a real one)
+    let byline: Vec<String> = ["author", "date"].iter().filter_map(|k| get(k)).collect();
+    let mut head = Vec::new();
+    if !byline.is_empty() {
+        head.push(format!("*{}*", byline.join(" · ")));
+    }
+    if let Some(a) = get("abstract") {
+        head.push(a);
+    }
+    if !head.is_empty() {
+        out.push(format!(
+            "SELECT {}::MARKDOWN;",
+            sql_text(&head.join("\n\n"))
+        ));
+    }
+
+    for b in blocks {
+        match b {
+            Block::Heading(1, t) => out.push(format!("SELECT {}::TAB;", sql_text(&t))),
+            Block::Heading(_, t) => out.push(format!("SELECT {}::SUBTAB;", sql_text(&t))),
+            Block::Prose(p) => {
+                let p = cross_refs(&p, &numbers, &mut warnings);
+                out.push(format!("SELECT {}::MARKDOWN;", sql_text(&p)));
+            }
+            Block::Chunk(opts, sql) => {
+                for k in opts.keys() {
+                    if !["label", "fig-cap", "tbl-cap", "include", "echo", "eval"]
+                        .contains(&k.as_str())
+                    {
+                        warnings.push(format!("report/unknown-option: #| {k} is not a chunk option this version reads"));
+                    }
+                }
+                if opts.get("eval").is_some_and(|v| v == "false") {
+                    continue;
+                }
+                let stmts: Vec<String> = split_statements(&sql)
+                    .into_iter()
+                    .map(|s| s.trim().trim_end_matches(';').trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let included = opts.get("include").is_none_or(|v| v != "false");
+                // a numbered caption: a figure's under it (the caption style),
+                // a table's above it (as tables are captioned)
+                let caption = |cap: &String, warnings: &mut Vec<String>| {
+                    let num = opts.get("label").and_then(|l| numbers.get(l));
+                    let text = match num {
+                        Some(n) => format!("**{n}.** {cap}"),
+                        None => cap.clone(),
+                    };
+                    cross_refs(&text, &numbers, warnings)
+                };
+                let fig_cap = opts.get("fig-cap").filter(|_| included);
+                let tbl_cap = opts.get("tbl-cap").filter(|_| included);
+                let n = stmts.len();
+                for (i, s) in stmts.into_iter().enumerate() {
+                    if i + 1 == n {
+                        if let Some(cap) = tbl_cap {
+                            let text = caption(cap, &mut warnings);
+                            out.push(format!("SELECT {}::MARKDOWN;", sql_text(&text)));
+                        }
+                        if let Some(l) = opts.get("label") {
+                            out.push(format!("-- @name {l}"));
+                        }
+                        // the numbered caption is the figure's title
+                        if fig_cap.is_some() {
+                            out.push("-- @lint_allow design/untitled-chart".into());
+                        }
+                    }
+                    out.push(format!("{s};"));
+                }
+                if let Some(cap) = fig_cap {
+                    let text = caption(cap, &mut warnings);
+                    out.push(format!(
+                        "SELECT {}::MARKDOWN, 'caption'::MARKDOWN_STYLE;",
+                        sql_text(&text)
+                    ));
+                }
+            }
+        }
+    }
+    Compiled {
+        sql: out.join("\n") + "\n",
+        meta,
+        warnings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REPORT: &str = "---
+title: \"Churn review\"
+subtitle: Q4 2026
+author: Customer team
+date: 2026-12-04
+abstract: |
+  Churn fell after the onboarding calls.
+  This report checks why.
+tags: [churn, survival]
+params:
+  region: [EU, US]
+  year: 2026
+---
+
+# Results
+
+Churn fell (@fig-churn); the numbers are in @tbl-n. Mail me at a@fig-churn.
+
+```{sql}
+#| include: false
+CREATE TEMP TABLE t AS SELECT 1 AS m, 0.2 AS churn
+```
+
+```{sql}
+#| label: fig-churn
+#| fig-cap: Churn by month, see @tbl-n
+SELECT m::XAXIS, churn::LINECHART FROM t
+```
+
+## Detail
+
+```sql
+-- shown, not run
+# not a heading
+```
+
+```{sql}
+#| label: tbl-n
+#| tbl-cap: The numbers
+#| colour: red
+SELECT * FROM t; SELECT m::XAXIS, churn::TABLE FROM t;
+```
+
+Unknown @fig-nope here.
+";
+
+    #[test]
+    fn front_matter_subset() {
+        let (m, body) = front_matter(REPORT);
+        assert_eq!(m["title"], Meta::Text("Churn review".into()));
+        assert_eq!(
+            m["abstract"],
+            Meta::Text("Churn fell after the onboarding calls.\nThis report checks why.".into())
+        );
+        assert_eq!(
+            m["tags"],
+            Meta::List(vec!["churn".into(), "survival".into()])
+        );
+        let Meta::Map(p) = &m["params"] else {
+            panic!("params")
+        };
+        assert_eq!(p["region"], Meta::List(vec!["EU".into(), "US".into()]));
+        assert!(body.starts_with("# Results"));
+        let (m, _) = front_matter("---\nparams: {region: [EU, US], year: 2026}\n---\nx");
+        let Meta::Map(p) = &m["params"] else {
+            panic!("inline map")
+        };
+        assert_eq!(p["year"], Meta::Text("2026".into()));
+        assert!(front_matter("no front matter").0.is_empty());
+    }
+
+    #[test]
+    fn compiles_to_a_story() {
+        let c = md_to_dashboard(REPORT);
+        let s = &c.sql;
+        for want in [
+            "-- @title Churn review",
+            "-- @description Q4 2026",
+            "-- @tags churn, survival",
+            "-- @layout story",
+            "-- @param region [EU, US] = EU",
+            "-- @param year [2026] = 2026",
+            "SELECT '*Customer team · 2026-12-04*\n\nChurn fell after the onboarding calls.\nThis report checks why.'::MARKDOWN;",
+            "SELECT 'Results'::TAB;",
+            "SELECT 'Detail'::SUBTAB;",
+            "CREATE TEMP TABLE t AS SELECT 1 AS m, 0.2 AS churn;",
+            "-- @name fig-churn\n-- @lint_allow design/untitled-chart\nSELECT m::XAXIS, churn::LINECHART FROM t;",
+            "SELECT '**Figure 1.** Churn by month, see Table 1'::MARKDOWN, 'caption'::MARKDOWN_STYLE;",
+            // the label goes on the chunk's last statement, a table's caption above it
+            "SELECT * FROM t;\nSELECT '**Table 1.** The numbers'::MARKDOWN;\n-- @name tbl-n\nSELECT m::XAXIS, churn::TABLE FROM t;",
+        ] {
+            assert!(s.contains(want), "missing {want:?} in\n{s}");
+        }
+        // cross-references resolve; an address isn't one; a fenced block stays prose
+        assert!(
+            s.contains(
+                "Churn fell (Figure 1); the numbers are in Table 1. Mail me at a@fig-churn."
+            ),
+            "{s}"
+        );
+        assert!(
+            s.contains("```sql\n-- shown, not run\n# not a heading\n```"),
+            "{s}"
+        );
+        // an include: false chunk gets no caption, and the order is kept
+        assert!(s.find("'Results'::TAB").unwrap() < s.find("CREATE TEMP TABLE").unwrap());
+        assert_eq!(
+            c.warnings,
+            vec![
+                "report/unknown-option: #| colour is not a chunk option this version reads"
+                    .to_string(),
+                "report/unknown-ref: @fig-nope names no labelled chunk".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn eval_false_and_paths() {
+        let c = md_to_dashboard("```{sql}\n#| eval: false\nSELECT 1::METRIC\n```\n");
+        assert!(!c.sql.contains("SELECT 1"), "{}", c.sql);
+        assert!(c.sql.starts_with("-- @title Report\n-- @layout story"));
+        assert!(
+            is_report_path("x/Report.QMD") && is_report_path("a.md") && !is_report_path("a.sql")
+        );
+        assert_eq!(source_sql("a.sql", "SELECT 1;"), "SELECT 1;");
+        assert!(source_sql("a.md", "# Hi").contains("'Hi'::TAB"));
+    }
+}

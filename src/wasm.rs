@@ -823,6 +823,12 @@ pub fn threshold_rules(spec: &str) -> String {
 /// null without the header or with an unrecognized value. `tours` is
 /// `[{"id","title","steps":[{"target","text"}]}]` (#518 PR B, empty without
 /// any `-- @tour`); `tour_autostart` is the `-- @tour_autostart` id, or null.
+/// A report (`report.md`, #1468) compiled to its story dashboard SQL.
+#[wasm_bindgen]
+pub fn report_to_dashboard(md: &str) -> String {
+    crate::report::md_to_dashboard(md).sql
+}
+
 #[wasm_bindgen]
 pub fn dashboard_meta(script: &str) -> String {
     guard(|| {

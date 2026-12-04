@@ -38,7 +38,7 @@ assert.equal(slugify("  Größe – Übersicht! "), "grosse-ubersicht");
 assert.equal(slugify("???"), "dashboard");
 
 // Every example file is in the sidebar, once.
-const files = readdirSync(new URL("../../web/examples/", import.meta.url)).filter((f) => f.endsWith(".sql"));
+const files = readdirSync(new URL("../../web/examples/", import.meta.url)).filter((f) => /\.(sql|q?md)$/.test(f));
 assert.deepEqual([...lib.FILE_SAMPLES].map((u) => u.replace("examples/", "")).sort(), files.sort());
 assert.equal(new Set(lib.FILE_SAMPLES).size, lib.FILE_SAMPLES.length);
 
@@ -132,10 +132,12 @@ const add = (sql, fallback, from) => {
 lib.INLINE_SAMPLES.forEach((sql, i) => add(sql, `Example ${i + 1}`, sql));
 for (const url of lib.FILE_SAMPLES) {
   const f = url.replace("examples/", "");
-  add(readFileSync(new URL(`../../web/${url}`, import.meta.url), "utf8"), f, f);
+  const text = readFileSync(new URL(`../../web/${url}`, import.meta.url), "utf8");
+  // #1468: a report is compiled as app.js does
+  add(/\.q?md$/i.test(url) ? wasm.report_to_dashboard(text) : text, f, f);
 }
 
-assert.equal(EXAMPLES.length, 51);
+assert.equal(EXAMPLES.length, 52);
 assert.ok(EXAMPLES.some((e) => e.name === "Where do our deliveries and customers cluster, and which regions are underserved?" && e.group === "Logistics & production"), "the delivery-coverage map showcase");
 assert.ok(EXAMPLES.some((e) => e.name === "Where does our revenue come from, from country down to district?" && e.group === "Sales & customers"), "the map drill-down (#954)");
 assert.equal(new Set(EXAMPLES.map((e) => e.id)).size, EXAMPLES.length, "example ids are unique");
