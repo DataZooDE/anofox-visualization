@@ -102,7 +102,12 @@ for (const name of names) {
     for (const t of await page.$$eval(".tabbar > .tab-btn", (bs) => bs.map((b) => b.textContent))) {
       await page.click(`.tabbar > .tab-btn:text-is("${t}")`);
       await lazyDone();
-      for (const s of await page.$$eval(".tabpane:not([style*='none']) .subtab-btn", (bs) => bs.map((b) => b.textContent))) {
+      // only the sub-tab buttons drawn: a story (-- @layout story) shows its
+      // sub-sections without buttons (#1468: a report's ## sections)
+      const subs = await page.$$eval(".tabpane:not([style*='none']) .subtab-btn", (bs) =>
+        bs.filter((b) => b.offsetParent !== null).map((b) => b.textContent)
+      );
+      for (const s of subs) {
         await page.click(`.tabpane:not([style*='none']) .subtab-btn:text-is("${s}")`);
         await lazyDone();
       }
