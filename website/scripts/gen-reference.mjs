@@ -18,6 +18,8 @@ const cats = [...new Set([...order, ...rows.map((r) => r.cat)])].filter((c) => r
 const md = [
   "---",
   "title: Roles",
+  // generated: "Edit page" goes to the role registry (#1017 P5)
+  "editUrl: https://github.com/DataZooDE/anofox-visualization/edit/master/src/roles.rs",
   `description: All ${rows.length} ::ROLE casts by category — generated from the role registry (src/roles.rs).`,
   "---",
   "",
