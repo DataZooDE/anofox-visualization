@@ -279,11 +279,14 @@ fn blocks(body: &str) -> Vec<Block> {
     out
 }
 
-/// `@fig-x` / `@tbl-x` → "Figure n" / "Table n" (unknown ones kept, warned).
+/// `@fig-x` / `@tbl-x` → "Figure n" / "Table n" (unknown ones kept, warned);
+/// with `link`, a Markdown link to the panel (`#fig-x`, which a story scrolls
+/// to the panel of that `-- @name`).
 fn cross_refs(
     text: &str,
     numbers: &BTreeMap<String, String>,
     warnings: &mut Vec<String>,
+    link: bool,
 ) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -299,6 +302,7 @@ fn cross_refs(
             && !before.ends_with(|c: char| c.is_ascii_alphanumeric());
         if is_ref {
             match numbers.get(&label) {
+                Some(n) if link => out.push_str(&format!("[{n}](#{label})")),
                 Some(n) => out.push_str(n),
                 None => {
                     warnings.push(format!(
@@ -318,11 +322,78 @@ fn cross_refs(
     out
 }
 
+/// Footnote definitions (`[^key]: text`, continued by indented lines) taken
+/// out of the body: (the body without them, key → text).
+fn footnote_defs(body: &str) -> (String, BTreeMap<String, String>) {
+    let mut defs = BTreeMap::new();
+    let mut kept = Vec::new();
+    let mut cur: Option<String> = None;
+    for line in body.lines() {
+        if let Some(rest) = line.strip_prefix("[^") {
+            if let Some((key, text)) = rest.split_once("]:") {
+                defs.insert(key.to_string(), text.trim().to_string());
+                cur = Some(key.to_string());
+                continue;
+            }
+        }
+        if let Some(k) = &cur {
+            if line.starts_with("    ") || line.starts_with('\t') {
+                let t = defs.get_mut(k).expect("current note");
+                t.push(' ');
+                t.push_str(line.trim());
+                continue;
+            }
+        }
+        cur = None;
+        kept.push(line);
+    }
+    (kept.join("\n"), defs)
+}
+
+/// `[^key]` → a superscript number (in reading order, `order` grows).
+fn footnote_refs(text: &str, order: &mut Vec<String>) -> String {
+    const SUP: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("[^") {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        match tail[2..].find(']') {
+            Some(end) if !tail[2..2 + end].contains(char::is_whitespace) => {
+                let key = tail[2..2 + end].to_string();
+                let n = match order.iter().position(|k| *k == key) {
+                    Some(i) => i + 1,
+                    None => {
+                        order.push(key);
+                        order.len()
+                    }
+                };
+                out.extend(
+                    n.to_string()
+                        .chars()
+                        .map(|d| SUP[d.to_digit(10).unwrap_or(0) as usize]),
+                );
+                rest = &tail[2 + end + 1..];
+            }
+            _ => {
+                out.push_str("[^");
+                rest = &tail[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Compile a report to its story dashboard (see the module docs).
 pub fn md_to_dashboard(md: &str) -> Compiled {
     let (meta, body) = front_matter(md);
     let mut warnings = Vec::new();
-    let blocks = blocks(body);
+    // footnotes (#1468 R2): references numbered in reading order, the notes
+    // collected into a last "Notes" part
+    let (body, notes) = footnote_defs(body);
+    let mut note_order: Vec<String> = Vec::new();
+    let blocks = blocks(&body);
 
     // number the labelled chunks in reading order
     let (mut figs, mut tbls) = (0, 0);
@@ -396,7 +467,10 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
             Block::Heading(1, t) => out.push(format!("SELECT {}::TAB;", sql_text(&t))),
             Block::Heading(_, t) => out.push(format!("SELECT {}::SUBTAB;", sql_text(&t))),
             Block::Prose(p) => {
-                let p = cross_refs(&p, &numbers, &mut warnings);
+                let p = footnote_refs(
+                    &cross_refs(&p, &numbers, &mut warnings, true),
+                    &mut note_order,
+                );
                 out.push(format!("SELECT {}::MARKDOWN;", sql_text(&p)));
             }
             Block::Chunk(opts, sql) => {
@@ -424,7 +498,7 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
                         Some(n) => format!("**{n}.** {cap}"),
                         None => cap.clone(),
                     };
-                    cross_refs(&text, &numbers, warnings)
+                    cross_refs(&text, &numbers, warnings, false)
                 };
                 let fig_cap = opts.get("fig-cap").filter(|_| included);
                 let tbl_cap = opts.get("tbl-cap").filter(|_| included);
@@ -454,6 +528,28 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
                 }
             }
         }
+    }
+    if !note_order.is_empty() {
+        out.push("SELECT 'Notes'::TAB;".into());
+        let list: Vec<String> = note_order
+            .iter()
+            .enumerate()
+            .map(|(i, k)| match notes.get(k) {
+                Some(t) => format!("{}. {t}", i + 1),
+                None => {
+                    warnings.push(format!(
+                        "report/unknown-footnote: [^{k}] has no [^{k}]: definition"
+                    ));
+                    format!("{}. ?", i + 1)
+                }
+            })
+            .collect();
+        out.push(format!("SELECT {}::MARKDOWN;", sql_text(&list.join("\n"))));
+    }
+    for k in notes.keys().filter(|k| !note_order.contains(k)) {
+        warnings.push(format!(
+            "report/unused-footnote: [^{k}]: is never referenced"
+        ));
     }
     Compiled {
         sql: out.join("\n") + "\n",
@@ -562,7 +658,7 @@ Unknown @fig-nope here.
         // cross-references resolve; an address isn't one; a fenced block stays prose
         assert!(
             s.contains(
-                "Churn fell (Figure 1); the numbers are in Table 1. Mail me at a@fig-churn."
+                "Churn fell ([Figure 1](#fig-churn)); the numbers are in [Table 1](#tbl-n). Mail me at a@fig-churn."
             ),
             "{s}"
         );
@@ -580,6 +676,27 @@ Unknown @fig-nope here.
                 "report/unknown-ref: @fig-nope names no labelled chunk".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn footnotes_are_numbered_and_collected() {
+        let c = md_to_dashboard(
+            "# A\n\nChurn fell[^why], twice[^two]. Again[^why] and[^gone].\n\n[^why]: The calls.\n    Mostly Pro.\n[^two]: See below.\n[^unused]: Never cited.\n\nAfter.\n",
+        );
+        let s = &c.sql;
+        assert!(s.contains("Churn fell¹, twice². Again¹ and³."), "{s}");
+        assert!(s.contains("SELECT 'Notes'::TAB;\nSELECT '1. The calls. Mostly Pro.\n2. See below.\n3. ?'::MARKDOWN;"), "{s}");
+        assert!(!s.contains("Never cited") && s.contains("After."), "{s}");
+        assert_eq!(
+            c.warnings,
+            vec![
+                "report/unknown-footnote: [^gone] has no [^gone]: definition".to_string(),
+                "report/unused-footnote: [^unused]: is never referenced".to_string(),
+            ]
+        );
+        assert!(!md_to_dashboard("No notes [^ x] here.")
+            .sql
+            .contains("Notes"));
     }
 
     #[test]
