@@ -2213,26 +2213,43 @@ fn fit_cell(t: &str, bold: bool, avail_px: f64) -> (String, String) {
     }
 }
 
-/// The headless table: the browser table's formatting decisions (shared
-/// [`crate::table`] module — humanised headers, one unit per money / compact
-/// column moved into the header, aligned decimals, a true minus sign, ids and
-/// years ungrouped), numbers right-aligned, natural column widths, and the
-/// totals row under a double rule — the browser's rule: a `::TOTALS` value
-/// (`totals_spec`; a column it names, else its bare aggregation, else the
-/// column's default) and ≥ 2 rows, or without one the defaults with ≥ 3 rows
-/// and an amount column; `'none'` hides it. Badge counts are browser-only.
-/// As many rows as fit, then "… n more rows". Skips a ::TITLE column.
-#[allow(clippy::too_many_arguments)]
-fn table_svg(
+/// One column of a headless table: its format role, cells, how it reads
+/// ([`crate::table::profile_column`]) and its `::TREND_NEUTRAL` band.
+struct TableCol {
+    fmt: Option<&'static str>,
+    cells: Vec<crate::table::Cell>,
+    p: crate::table::ColumnProfile,
+    band: Option<(f64, f64)>,
+}
+
+/// A headless table's text decisions, shared by [`table_svg`] and
+/// [`table_text`] (#1468: a PDF's real tables): the shown columns, their
+/// totals (the aggregation, the value) and whether the totals row shows.
+struct TablePrep {
+    cols: Vec<TableCol>,
+    totals: Vec<Option<(String, String)>>,
+    show_totals: bool,
+    nrow: usize,
+    value_idx: Option<usize>,
+    neg: crate::table::Negatives,
+}
+
+impl TablePrep {
+    /// What cell `r` of `c` shows ([`crate::table::display_text`]).
+    fn text(&self, c: &TableCol, r: usize, l: &crate::format::Locale) -> String {
+        c.cells
+            .get(r)
+            .map(|v| crate::table::display_text(v, &c.p, c.fmt, l, self.neg, c.band))
+            .unwrap_or_default()
+    }
+}
+
+fn table_prep(
     rows: &[(String, Vec<Value>)],
     roles: &[(usize, Role)],
-    place: Place,
-    w: f64,
-    h: f64,
-    title: Option<&str>,
     directives: TableDirectives,
     ropts: &RenderOptions,
-) -> String {
+) -> TablePrep {
     let totals_spec = directives.totals;
     // ::MONEY_SCALE per column ('Amount: K', #1430); a single scale rides
     // with the panel's locale (RenderOptions::for_panel)
@@ -2248,17 +2265,11 @@ fn table_svg(
         .map(crate::table::parse_trend_neutral)
         .unwrap_or_default();
     use crate::table::{
-        aggregate, count_text, default_total, display_text, names_column, number_text,
-        parse_totals, profile_column, short_number, Cell, ColumnSpec, Negatives,
+        aggregate, count_text, default_total, names_column, number_text, parse_totals,
+        profile_column, short_number, Cell, ColumnSpec, Negatives,
     };
-    let th = &ropts.theme;
     let l = &ropts.locale;
-    let neg = Negatives::parse(&th.chrome.negatives);
-    let (ink, muted, line) = (
-        hex(th.colors.ink),
-        hex(th.colors.muted),
-        hex(th.colors.line),
-    );
+    let neg = Negatives::parse(&ropts.theme.chrome.negatives);
     let mut skip: std::collections::HashSet<usize> = roles
         .iter()
         .filter(|(_, r)| roles::is_table_chrome(*r))
@@ -2290,19 +2301,13 @@ fn table_svg(
         Value::DateTime(_) => Cell::Text(value_str(v)),
         v => v.as_f64().map_or(Cell::Null, Cell::Num),
     };
-    struct Col {
-        fmt: Option<&'static str>,
-        cells: Vec<Cell>,
-        p: crate::table::ColumnProfile,
-        band: Option<(f64, f64)>,
-    }
     let nrow = rows.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
     let vis: Vec<(usize, &(String, Vec<Value>))> = rows
         .iter()
         .enumerate()
         .filter(|(i, _)| !skip.contains(i))
         .collect();
-    let cols: Vec<Col> = vis
+    let cols: Vec<TableCol> = vis
         .iter()
         .enumerate()
         .map(|(k, (i, (name, vals)))| {
@@ -2318,7 +2323,7 @@ fn table_svg(
             };
             let p = profile_column(&spec, &cells, l);
             let band = bands.of(name);
-            Col {
+            TableCol {
                 fmt,
                 cells,
                 p,
@@ -2330,12 +2335,6 @@ fn table_svg(
     // (`k0` in `web/app.js` `renderTable`) — the first not already dropped
     // as a `::TITLE` / `::INFO` column.
     let value_idx = (0..rows.len()).find(|i| !skip.contains(i));
-    let text = |c: &Col, r: usize| {
-        c.cells
-            .get(r)
-            .map(|v| display_text(v, &c.p, c.fmt, l, neg, c.band))
-            .unwrap_or_default()
-    };
     // ::TOTALS (#226), read as the browser does (web/app.js renderTable):
     // per column the named aggregation (raw name or header, case-insensitive;
     // a later entry wins), else the bare one, else the column's default
@@ -2397,6 +2396,93 @@ fn table_svg(
                     .any(|c| matches!(c.fmt, Some("MONEY" | "COMPACT")))
         };
 
+    TablePrep {
+        cols,
+        totals,
+        show_totals,
+        nrow,
+        value_idx,
+        neg,
+    }
+}
+
+/// A table as text (#1468, a PDF's tables): the headers, which columns are
+/// numbers (right-aligned), every row's cells and the totals row when the
+/// table shows one — the same decisions as the drawn table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableText {
+    pub heads: Vec<String>,
+    pub numeric: Vec<bool>,
+    pub rows: Vec<Vec<String>>,
+    pub totals: Option<Vec<String>>,
+}
+
+/// [`TableText`] of a `::TABLE` result (`rows` by name, as
+/// [`render_panel_doc_svg`] takes them).
+pub fn table_text(
+    rows: &[(String, Vec<Value>)],
+    roles: &[(usize, Role)],
+    ropts: &RenderOptions,
+) -> TableText {
+    let p = table_prep(rows, roles, TableDirectives::default(), ropts);
+    let l = &ropts.locale;
+    TableText {
+        heads: p.cols.iter().map(|c| c.p.head.clone()).collect(),
+        numeric: p.cols.iter().map(|c| c.p.numeric && !c.p.label).collect(),
+        rows: (0..p.nrow)
+            .map(|r| p.cols.iter().map(|c| p.text(c, r, l)).collect())
+            .collect(),
+        totals: p.show_totals.then(|| {
+            p.totals
+                .iter()
+                .map(|t| t.as_ref().map(|(_, v)| v.clone()).unwrap_or_default())
+                .collect()
+        }),
+    }
+}
+
+/// The headless table: the browser table's formatting decisions (shared
+/// [`crate::table`] module — humanised headers, one unit per money / compact
+/// column moved into the header, aligned decimals, a true minus sign, ids and
+/// years ungrouped), numbers right-aligned, natural column widths, and the
+/// totals row under a double rule — the browser's rule: a `::TOTALS` value
+/// (`totals_spec`; a column it names, else its bare aggregation, else the
+/// column's default) and ≥ 2 rows, or without one the defaults with ≥ 3 rows
+/// and an amount column; `'none'` hides it. Badge counts are browser-only.
+/// As many rows as fit, then "… n more rows". Skips a ::TITLE column.
+#[allow(clippy::too_many_arguments)]
+fn table_svg(
+    rows: &[(String, Vec<Value>)],
+    roles: &[(usize, Role)],
+    place: Place,
+    w: f64,
+    h: f64,
+    title: Option<&str>,
+    directives: TableDirectives,
+    ropts: &RenderOptions,
+) -> String {
+    let TablePrep {
+        cols,
+        totals,
+        show_totals,
+        nrow,
+        value_idx,
+        neg,
+    } = table_prep(rows, roles, directives, ropts);
+    use crate::table::{Cell, Negatives};
+    let th = &ropts.theme;
+    let l = &ropts.locale;
+    let (ink, muted, line) = (
+        hex(th.colors.ink),
+        hex(th.colors.muted),
+        hex(th.colors.line),
+    );
+    let text = |c: &TableCol, r: usize| {
+        c.cells
+            .get(r)
+            .map(|v| crate::table::display_text(v, &c.p, c.fmt, l, neg, c.band))
+            .unwrap_or_default()
+    };
     // natural widths (in characters): the header (wrapping onto ≤ 2 lines) and
     // the formatted cells, shared out over the card. A ::SPARKLINE/::SPARKBAR
     // cell draws a small chart, not text — it gets a fixed pixel width
@@ -3093,6 +3179,33 @@ pub fn caption_html(
     let cols = crate::sql::result_columns(rows);
     let html = markdown_html(&caption_text(&cols, roles)?, &cols, o);
     Some(format!("<div class=\"dp-caption md-body\">{html}</div>"))
+}
+
+/// A chart's `'caption'::MARKDOWN_STYLE` text as bare HTML (#1468: a
+/// PDF's figure caption) — [`caption_html`] without its wrapper.
+pub fn caption_body_html(
+    prev_rows: &[serde_json::Map<String, serde_json::Value>],
+    prev_roles: &[(usize, Role)],
+    rows: &[serde_json::Map<String, serde_json::Value>],
+    roles: &[(usize, Role)],
+    o: &RenderOptions,
+) -> Option<String> {
+    if !is_chart(&crate::sql::result_columns(prev_rows), prev_roles, o) {
+        return None;
+    }
+    let cols = crate::sql::result_columns(rows);
+    Some(markdown_html(&caption_text(&cols, roles)?, &cols, o))
+}
+
+/// A ::MARKDOWN panel as its `::TITLE` and bare HTML (#1468: a PDF's prose).
+pub fn markdown_body_html(
+    rows: &[serde_json::Map<String, serde_json::Value>],
+    roles: &[(usize, Role)],
+    o: &RenderOptions,
+) -> Option<(Option<String>, String)> {
+    let cols = crate::sql::result_columns(rows);
+    let md = markdown_text(&cols, roles)?;
+    Some((title_of(&cols, roles), markdown_html(&md, &cols, o)))
 }
 
 /// A ::MARKDOWN text as HTML for a static page (#1345): the browser's own

@@ -1,0 +1,600 @@
+//! A story as a paginated PDF (#1468 R3): `dashboard report.md out.pdf`.
+//!
+//! The CLI runs the story as for its static page and collects a [`Doc`]:
+//! the title block, parts and sections, prose (the Markdown's HTML as a node
+//! tree), charts as SVG and tables as text. [`Doc::json`] hands it to a
+//! Typst template (`report.typ`) as data — text stays text, so nothing in a
+//! report is ever read as Typst markup — and [`pdf`] (feature `pdf`)
+//! typesets it in-process with bundled fonts only.
+
+use crate::dashboard::TableText;
+use serde_json::{json, Value};
+
+/// The width the CLI draws a PDF's charts at, in px: the A4 text column
+/// (16 cm) at a size where their 11–12 px text reads as about 8.5 pt.
+pub const PDF_PX: u32 = 600;
+
+/// A KPI tile's drawing in a PDF, in px: three to a row.
+pub const KPI_PX: (u32, u32) = (190, 92);
+
+/// One block of a report, in reading order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Block {
+    /// A `::TAB`: a numbered part.
+    Part(String),
+    /// A `::SUBTAB`: a section of the part.
+    Section(String),
+    /// A `::MARKDOWN` text: its `::TITLE` and its HTML as nodes.
+    Prose(Option<String>, Vec<Value>),
+    /// A chart: its SVG, the caption under it (nodes) and its `-- @name`;
+    /// a KPI tile (`kpi`) sits in a row with the tiles next to it.
+    Figure {
+        svg: String,
+        caption: Vec<Value>,
+        name: Option<String>,
+        kpi: bool,
+    },
+    /// A `::TABLE`: its text and its `-- @name`.
+    Table {
+        text: TableText,
+        name: Option<String>,
+    },
+    /// An input's note: the choice the document shows.
+    Note(String),
+}
+
+/// A report to typeset: the header's title block and its blocks.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Doc {
+    pub title: String,
+    pub description: Option<String>,
+    pub author: Option<String>,
+    pub date: Option<String>,
+    pub r#abstract: Option<String>,
+    /// The page's language (`de`, `en`, …), for hyphenation.
+    pub lang: String,
+    /// Typst's paper name (`a4`, `us-letter`, …); empty is `a4`.
+    pub paper: String,
+    pub blocks: Vec<Block>,
+}
+
+impl Doc {
+    /// The data the template reads (`/doc.json`); figure `n` (from 1) is
+    /// the file `/fig-n.svg` ([`Doc::figures`]).
+    pub fn json(&self) -> Value {
+        let mut fig = 0;
+        let mut blocks: Vec<Value> = Vec::new();
+        for b in &self.blocks {
+            let v = match b {
+                Block::Part(t) => json!({"t": "part", "text": t}),
+                Block::Section(t) => json!({"t": "section", "text": t}),
+                Block::Prose(title, nodes) => json!({"t": "prose", "title": title, "c": nodes}),
+                Block::Figure {
+                    caption, name, kpi, ..
+                } => {
+                    fig += 1;
+                    let f = json!({"t": "figure", "src": format!("/fig-{fig}.svg"), "caption": caption, "name": name});
+                    if !kpi {
+                        f
+                    } else {
+                        // consecutive tiles share a row
+                        if let Some(Value::Object(last)) = blocks.last_mut() {
+                            if last["t"] == "kpis" {
+                                last["items"].as_array_mut().unwrap().push(f);
+                                continue;
+                            }
+                        }
+                        json!({"t": "kpis", "items": [f]})
+                    }
+                }
+                Block::Table { text, name } => json!({
+                    "t": "table", "heads": text.heads, "numeric": text.numeric,
+                    "rows": text.rows, "totals": text.totals, "name": name,
+                }),
+                Block::Note(t) => json!({"t": "note", "text": t}),
+            };
+            blocks.push(v);
+        }
+        let paras: Vec<&str> = self
+            .r#abstract
+            .as_deref()
+            .map(|a| a.trim().split("\n\n").map(str::trim).collect())
+            .unwrap_or_default();
+        json!({
+            "title": self.title, "description": self.description, "author": self.author,
+            "date": self.date, "abstract": paras, "lang": self.lang,
+            "paper": if self.paper.is_empty() { "a4" } else { &self.paper },
+            "parts": self.blocks.iter().filter(|b| matches!(b, Block::Part(_))).count(),
+            "blocks": blocks,
+        })
+    }
+
+    /// The charts' SVGs in order, each one SVG document ([`one_svg`]),
+    /// their text set in the PDF's sans font.
+    pub fn figures(&self) -> Vec<String> {
+        self.blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Figure { svg, .. } => Some(pdf_fonts(&one_svg(svg))),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// A panel's drawing as one SVG document: a title bar and its chart (two
+/// `<svg>`s one after the other) stacked in an outer `<svg>`; text that
+/// isn't an `<svg>` at all (an error) as a line of text.
+pub fn one_svg(html: &str) -> String {
+    // the top-level <svg …>…</svg> elements, as (width, height, text)
+    let mut parts: Vec<(f64, f64, &str)> = Vec::new();
+    let (mut depth, mut start, mut i) = (0usize, 0usize, 0usize);
+    while i < html.len() {
+        let rest = &html[i..];
+        if rest.starts_with("<svg") && rest[4..].starts_with([' ', '>']) {
+            if depth == 0 {
+                start = i;
+            }
+            depth += 1;
+            i += 4;
+        } else if rest.starts_with("</svg>") {
+            depth = depth.saturating_sub(1);
+            i += 6;
+            if depth == 0 {
+                let el = &html[start..i];
+                let open = &el[..el.find('>').unwrap_or(0)];
+                let num = |k: &str| {
+                    let a = open.find(&format!(" {k}=\""))? + k.len() + 3;
+                    open[a..]
+                        .split('"')
+                        .next()?
+                        .trim_end_matches("px")
+                        .parse::<f64>()
+                        .ok()
+                };
+                parts.push((
+                    num("width").unwrap_or(0.0),
+                    num("height").unwrap_or(0.0),
+                    el,
+                ));
+            }
+        } else {
+            i += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    match parts.len() {
+        0 => {
+            fn text(n: &Value, out: &mut String) {
+                match n {
+                    Value::String(t) => out.push_str(t),
+                    n => n["c"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .for_each(|c| text(c, out)),
+                }
+            }
+            let mut t = String::new();
+            html_nodes(html).iter().for_each(|n| text(n, &mut t));
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"24\"><text x=\"0\" y=\"16\" font-size=\"12\">{}</text></svg>",
+                crate::format::escape_xml(t.trim())
+            )
+        }
+        1 => parts[0].2.to_string(),
+        _ => {
+            let w = parts.iter().map(|p| p.0).fold(0.0, f64::max);
+            let mut y = 0.0;
+            let mut body = String::new();
+            for (_, h, el) in &parts {
+                body.push_str(&format!("<svg y=\"{y}\"{}", &el[4..]));
+                y += h;
+            }
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{y}\" viewBox=\"0 0 {w} {y}\">{body}</svg>"
+            )
+        }
+    }
+}
+
+/// The sans font the PDF bundles (Hanken Grotesk) in place of every
+/// `font-family` of a chart's SVG — the page fonts aren't there.
+fn pdf_fonts(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(i) = rest.find("font-family=\"") {
+        let after = &rest[i + "font-family=\"".len()..];
+        let Some(end) = after.find('"') else { break };
+        out.push_str(&rest[..i]);
+        out.push_str("font-family=\"Hanken Grotesk\"");
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The HTML of `crate::markdown_html` (its few tags: `p`, `h1`–`h6`, lists,
+/// `blockquote`, `pre`/`code`, `strong`/`b`, `em`, `del`, `a`, `br`, `hr`,
+/// tables, `img`, `span`) as nodes: text is a string, an element
+/// `{"t": tag, "c": [children]}` plus `href` / `alt` / `align` where it has
+/// one. Entities are decoded; an unknown tag keeps only its children.
+pub fn html_nodes(html: &str) -> Vec<Value> {
+    // (tag, attributes, children) of each open element
+    let mut stack: Vec<(String, serde_json::Map<String, Value>, Vec<Value>)> =
+        vec![(String::new(), Default::default(), Vec::new())];
+    let mut rest = html;
+    while !rest.is_empty() {
+        let Some(lt) = rest.find('<') else {
+            push_text(&mut stack, rest);
+            break;
+        };
+        if lt > 0 {
+            push_text(&mut stack, &rest[..lt]);
+        }
+        let Some(gt) = rest[lt..].find('>') else {
+            push_text(&mut stack, &rest[lt..]);
+            break;
+        };
+        let tag = &rest[lt + 1..lt + gt];
+        rest = &rest[lt + gt + 1..];
+        if let Some(name) = tag.strip_prefix('/') {
+            let name = name.trim().to_ascii_lowercase();
+            // close up to the matching element (our HTML nests correctly)
+            if stack.iter().skip(1).any(|(t, ..)| *t == name) {
+                while let Some((t, attrs, c)) = stack.pop() {
+                    let node = element(&t, attrs, c);
+                    stack.last_mut().unwrap().2.extend(node);
+                    if t == name {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        let (name, attr_text) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
+        let name = name.trim_end_matches('/').to_ascii_lowercase();
+        let attrs = attributes(attr_text);
+        if matches!(name.as_str(), "br" | "hr" | "img") {
+            let node = element(&name, attrs, Vec::new());
+            stack.last_mut().unwrap().2.extend(node);
+        } else {
+            stack.push((name, attrs, Vec::new()));
+        }
+    }
+    while stack.len() > 1 {
+        let (t, attrs, c) = stack.pop().unwrap();
+        let node = element(&t, attrs, c);
+        stack.last_mut().unwrap().2.extend(node);
+    }
+    stack.pop().map(|(.., c)| c).unwrap_or_default()
+}
+
+fn push_text(stack: &mut [(String, serde_json::Map<String, Value>, Vec<Value>)], t: &str) {
+    let t = unescape(t);
+    let c = &mut stack.last_mut().unwrap().2;
+    match c.last_mut() {
+        Some(Value::String(s)) => s.push_str(&t),
+        _ => c.push(Value::String(t)),
+    }
+}
+
+/// An element as nodes: a known tag as `{"t", "c", …}`, else its children.
+fn element(tag: &str, attrs: serde_json::Map<String, Value>, c: Vec<Value>) -> Vec<Value> {
+    let t = match tag {
+        "strong" | "b" => "b",
+        "em" | "i" => "i",
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "h",
+        "p" | "ul" | "ol" | "li" | "blockquote" | "pre" | "code" | "del" | "a" | "br" | "hr"
+        | "table" | "tr" | "th" | "td" | "img" | "sup" | "sub" => tag,
+        _ => return c,
+    };
+    let mut m = serde_json::Map::new();
+    m.insert("t".into(), Value::String(t.into()));
+    m.insert("c".into(), Value::Array(c));
+    for (k, v) in attrs {
+        m.insert(k, v);
+    }
+    vec![Value::Object(m)]
+}
+
+/// The attributes the template reads: `href`, `alt`, and a cell's
+/// `text-align` as `align`.
+fn attributes(s: &str) -> serde_json::Map<String, Value> {
+    let mut m = serde_json::Map::new();
+    let mut rest = s;
+    while let Some(eq) = rest.find("=\"") {
+        let key = rest[..eq]
+            .trim()
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or("");
+        let after = &rest[eq + 2..];
+        let Some(end) = after.find('"') else { break };
+        let val = unescape(&after[..end]);
+        match key {
+            "href" | "alt" => {
+                m.insert(key.into(), Value::String(val));
+            }
+            "style" => {
+                if let Some(a) = val.strip_prefix("text-align:") {
+                    m.insert("align".into(), Value::String(a.trim().into()));
+                }
+            }
+            _ => {}
+        }
+        rest = &after[end + 1..];
+    }
+    m
+}
+
+fn unescape(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest.find(';').filter(|e| *e <= 10);
+        let ent = end.map(|e| &rest[1..e]);
+        let ch = match ent {
+            Some("amp") => Some('&'),
+            Some("lt") => Some('<'),
+            Some("gt") => Some('>'),
+            Some("quot") => Some('"'),
+            Some("apos") => Some('\''),
+            Some("nbsp") => Some('\u{a0}'),
+            Some(e) if e.starts_with("#x") => u32::from_str_radix(&e[2..], 16)
+                .ok()
+                .and_then(char::from_u32),
+            Some(e) if e.starts_with('#') => e[1..].parse().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match (ch, end) {
+            (Some(c), Some(e)) => {
+                out.push(c);
+                rest = &rest[e + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The template the document is typeset with.
+#[cfg(feature = "pdf")]
+const TEMPLATE: &str = include_str!("report.typ");
+
+/// Typeset `doc` as a PDF, in-process; the error lists Typst's messages.
+#[cfg(feature = "pdf")]
+pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
+    use typst::diag::{FileError, FileResult};
+    use typst::foundations::{Bytes, Datetime, Duration};
+    use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+    use typst::text::{Font, FontBook};
+    use typst::utils::LazyHash;
+    use typst::{Library, LibraryExt, World};
+    use typst_layout::PagedDocument;
+
+    struct W {
+        library: LazyHash<Library>,
+        book: LazyHash<FontBook>,
+        fonts: Vec<Font>,
+        main: Source,
+        files: Vec<(FileId, Bytes)>,
+    }
+    impl World for W {
+        fn library(&self) -> &LazyHash<Library> {
+            &self.library
+        }
+        fn book(&self) -> &LazyHash<FontBook> {
+            &self.book
+        }
+        fn main(&self) -> FileId {
+            self.main.id()
+        }
+        fn source(&self, id: FileId) -> FileResult<Source> {
+            if id == self.main.id() {
+                Ok(self.main.clone())
+            } else {
+                Err(FileError::NotSource)
+            }
+        }
+        fn file(&self, id: FileId) -> FileResult<Bytes> {
+            self.files
+                .iter()
+                .find(|(f, _)| *f == id)
+                .map(|(_, b)| b.clone())
+                .ok_or_else(|| FileError::NotFound(id.get().vpath().get_without_slash().into()))
+        }
+        fn font(&self, index: usize) -> Option<Font> {
+            self.fonts.get(index).cloned()
+        }
+        fn today(&self, _: Option<Duration>) -> Option<Datetime> {
+            None
+        }
+    }
+
+    let id = |p: &str| {
+        RootedPath::new(
+            VirtualRoot::Project,
+            VirtualPath::new(p).expect("a valid path"),
+        )
+        .intern()
+    };
+    let fonts: Vec<Font> = typst_assets::fonts()
+        .chain(SANS_FONTS.iter().copied())
+        .flat_map(|data| Font::iter(Bytes::new(data)))
+        .collect();
+    let mut files = vec![(id("/doc.json"), Bytes::from_string(doc.json().to_string()))];
+    for (k, svg) in doc.figures().into_iter().enumerate() {
+        files.push((id(&format!("/fig-{}.svg", k + 1)), Bytes::from_string(svg)));
+    }
+    let world = W {
+        library: LazyHash::new(Library::default()),
+        book: LazyHash::new(FontBook::from_fonts(&fonts)),
+        fonts,
+        main: Source::new(id("/report.typ"), TEMPLATE.to_string()),
+        files,
+    };
+    let messages = |d: &typst::ecow::EcoVec<typst::diag::SourceDiagnostic>| {
+        d.iter()
+            .map(|d| d.message.to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let out = typst::compile::<PagedDocument>(&world)
+        .output
+        .map_err(|e| format!("typesetting: {}", messages(&e)))?;
+    let pdf = typst_pdf::pdf(&out, &typst_pdf::PdfOptions::default())
+        .map_err(|e| format!("PDF: {}", messages(&e)))?;
+    // the compiler's memo cache would otherwise keep every report rendered
+    typst::comemo::evict(0);
+    Ok(pdf)
+}
+
+/// Hanken Grotesk (OFL, `duckext/fonts/`): headings and chart text.
+#[cfg(feature = "pdf")]
+const SANS_FONTS: &[&[u8]] = &[
+    include_bytes!("../duckext/fonts/HankenGrotesk-Regular.ttf"),
+    include_bytes!("../duckext/fonts/HankenGrotesk-SemiBold.ttf"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_becomes_nodes() {
+        let n = html_nodes(
+            "<p>Revenue <strong>grew</strong> &amp; <a href=\"#fig-x\">Figure&nbsp;1</a>.<br></p><ul><li>a</li><li><em>b</em></li></ul><span class=\"md-tex\">x</span>",
+        );
+        assert_eq!(
+            Value::Array(n),
+            json!([
+                {"t": "p", "c": ["Revenue ", {"t": "b", "c": ["grew"]}, " & ",
+                    {"t": "a", "c": ["Figure\u{a0}1"], "href": "#fig-x"}, ".", {"t": "br", "c": []}]},
+                {"t": "ul", "c": [{"t": "li", "c": ["a"]}, {"t": "li", "c": [{"t": "i", "c": ["b"]}]}]},
+                "x"
+            ])
+        );
+        // a table cell keeps its alignment; a stray < stays text
+        let t = html_nodes("<td style=\"text-align:right\">1 &lt; 2</td>a < b");
+        assert_eq!(
+            Value::Array(t),
+            json!([{"t": "td", "c": ["1 < 2"], "align": "right"}, "a < b"])
+        );
+    }
+
+    #[test]
+    fn a_title_bar_and_its_chart_are_one_svg() {
+        let two = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"26\"><text>T</text></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"274\"><svg width=\"5\" height=\"5\"></svg></svg>";
+        let one = one_svg(two);
+        assert!(one.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"300\" viewBox=\"0 0 600 300\"><svg y=\"0\" xmlns="), "{one}");
+        assert!(
+            one.contains("<svg y=\"26\" xmlns=") && one.ends_with("</svg></svg></svg>"),
+            "{one}"
+        );
+        assert_eq!(
+            one_svg("<svg width=\"1\"></svg>"),
+            "<svg width=\"1\"></svg>"
+        );
+        assert!(one_svg("<pre>error: x &lt; y</pre>").contains(">error: x &lt; y</text>"));
+    }
+
+    #[test]
+    fn doc_json_numbers_figures() {
+        let doc = Doc {
+            title: "T".into(),
+            r#abstract: Some("One.\n\nTwo.".into()),
+            lang: "en".into(),
+            blocks: vec![
+                Block::Part("A".into()),
+                Block::Figure {
+                    svg: "<svg><text font-family=\"Inter, sans-serif\">x</text></svg>".into(),
+                    caption: vec![],
+                    name: Some("fig-a".into()),
+                    kpi: false,
+                },
+                Block::Figure {
+                    svg: "<svg/>".into(),
+                    caption: vec![],
+                    name: None,
+                    kpi: true,
+                },
+                Block::Figure {
+                    svg: "<svg/>".into(),
+                    caption: vec![],
+                    name: None,
+                    kpi: true,
+                },
+                Block::Part("B".into()),
+                Block::Figure {
+                    svg: "<svg/>".into(),
+                    caption: vec![],
+                    name: None,
+                    kpi: false,
+                },
+            ],
+            ..Default::default()
+        };
+        let j = doc.json();
+        assert_eq!(j["parts"], 2);
+        assert_eq!(j["abstract"], json!(["One.", "Two."]));
+        assert_eq!(j["blocks"][1]["src"], "/fig-1.svg");
+        // two tiles in a row, then the next part
+        assert_eq!(j["blocks"][2]["t"], "kpis");
+        assert_eq!(j["blocks"][2]["items"][1]["src"], "/fig-3.svg");
+        assert_eq!(j["blocks"][4]["src"], "/fig-4.svg");
+        assert_eq!(
+            doc.figures()[0],
+            "<svg><text font-family=\"Hanken Grotesk\">x</text></svg>"
+        );
+    }
+
+    /// A whole report typesets: parts, prose with a link to a figure and
+    /// one to a figure it lacks, a titled chart, KPI tiles and a table long
+    /// enough to break across pages.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn typesets_a_report() {
+        let chart = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"26\"><text x=\"4\" y=\"18\" font-family=\"Inter\">Title</text></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"200\"><rect width=\"100\" height=\"50\" fill=\"#123456\"/></svg>";
+        let rows: Vec<Vec<String>> = (0..120)
+            .map(|i| vec![format!("r{i}"), format!("{i}")])
+            .collect();
+        let doc = Doc {
+            title: "Churn <review> #1 $x".into(),
+            author: Some("Ana".into()),
+            date: Some("2026-12-05".into()),
+            r#abstract: Some("Short.".into()),
+            lang: "de".into(),
+            paper: "us-letter".into(),
+            blocks: vec![
+                Block::Part("Results".into()),
+                Block::Prose(
+                    None,
+                    html_nodes("<p>See <a href=\"#fig-a\">Figure 1</a> and <a href=\"#fig-gone\">Figure 2</a>, *not* markup = #x.</p><blockquote>Quote</blockquote>"),
+                ),
+                Block::Figure { svg: chart.into(), caption: html_nodes("<p><strong>Figure 1.</strong> Cap</p>"), name: Some("fig-a".into()), kpi: false },
+                Block::Figure { svg: chart.into(), caption: vec![], name: None, kpi: true },
+                Block::Figure { svg: chart.into(), caption: vec![], name: None, kpi: true },
+                Block::Part("Detail".into()),
+                Block::Section("Numbers".into()),
+                Block::Table {
+                    text: TableText { heads: vec!["Row".into(), "N".into()], numeric: vec![false, true], rows, totals: Some(vec!["".into(), "7,140".into()]) },
+                    name: Some("tbl-n".into()),
+                },
+                Block::Note("Region: this document shows EU, the default".into()),
+            ],
+            ..Default::default()
+        };
+        let pdf = pdf(&doc).expect("typesets");
+        assert!(pdf.starts_with(b"%PDF-"), "not a PDF");
+        assert!(pdf.len() > 10_000, "{} bytes", pdf.len());
+    }
+}

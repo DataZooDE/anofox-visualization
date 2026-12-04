@@ -475,6 +475,21 @@ pub fn input_note(label: &str, shown: &str) -> String {
     format!("<p class=\"dp-input-note\">{what}{choice} — change it in the live dashboard</p>")
 }
 
+/// [`input_note`] as plain text (#1468: a PDF's note).
+pub fn input_note_text(label: &str, shown: &str) -> String {
+    let (label, shown) = (label.trim(), shown.trim());
+    let what = if label.is_empty() {
+        String::new()
+    } else {
+        format!("{label}: ")
+    };
+    if shown.is_empty() || shown.eq_ignore_ascii_case("null") {
+        format!("{what}this document shows the default choice")
+    } else {
+        format!("{what}this document shows {shown}, the default")
+    }
+}
+
 /// The tab bar uses the app's own `.tabbar` / `.tab-btn` styles (embedded with
 /// the theme's CSS); only the sections' behaviour and the print view are here.
 const TABS_CSS: &str = "section.dp-tab{display:contents}section.dp-tab[hidden]{display:none}\
