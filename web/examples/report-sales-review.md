@@ -14,7 +14,9 @@ params:
 
 # Overview
 
-Revenue grew in all three regions (@fig-revenue). @tbl-totals has the totals.
+Revenue grew in all three regions (@fig-revenue).[^sim] @tbl-totals has the totals.
+
+[^sim]: The sales are simulated when the report renders, so the lines change a little each time.
 
 ```{sql}
 #| include: false
