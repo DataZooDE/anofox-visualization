@@ -19,7 +19,7 @@
 -- churn-onboarding.py) — so every estimate below is checked against it.
 -- Everything is computed live by the anofox_statistics extension: the
 -- Kaplan–Meier curves (kaplan_meier_by), the log-rank test, the Cox models
--- (cox_fit_agg / cox_tidy_by), their proportional-hazards check
+-- (cox_fit_agg), their proportional-hazards check
 -- (cox_zph_agg) and the predicted curves (cox_survival).
 
 LOAD anofox_statistics;
@@ -119,10 +119,10 @@ SELECT 'A **Cox model** compares customers who differ only in the call: same pla
 -- @name cox
 SELECT anofox_plot_terms(t), 'Hazard ratio of each factor (95 % interval)'::TITLE
 FROM (
-  SELECT CASE term WHEN 'x1' THEN 'Onboarding call' WHEN 'x2' THEN 'Pro plan' ELSE 'Large company' END AS term,
-         exp(estimate) AS estimate, exp(conf_low) AS conf_low, exp(conf_high) AS conf_high,
-         true AS exponentiate, row_order
-  FROM cox_tidy_by('ch', everyone, months, [oc, pro, big], ev)) t;
+  SELECT f.term, m.adj.hazard_ratios[f.row_order] AS estimate,
+         m.adj.hr_conf_low[f.row_order] AS conf_low, m.adj.hr_conf_high[f.row_order] AS conf_high,
+         true AS exponentiate
+  FROM ch_truth f, ch_models m) t;
 SELECT 'With plan and size held equal, the call cuts the monthly chance of cancelling by **{{cut_adj}} %** (hazard ratio {{hr_adj}}, 95 % interval {{hr_lo}}–{{hr_hi}}). The model''s main assumption — that each factor''s effect is the same in month 2 as in month 12 — holds up (proportional-hazards check, p = {{zph_p}}).'::MARKDOWN, * FROM ch_n;
 
 SELECT 'Against the truth'::TAB;
