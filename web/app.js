@@ -1110,6 +1110,7 @@ const FILE_SAMPLES = [
   "examples/drill-revenue-map.sql",
   "examples/statistics-ab-test.sql",
   "examples/statistics-churn-drivers.sql",
+  "examples/statistics-churn-onboarding.sql",
   "examples/bayes-auto-eda.sql",
   "examples/bayes-causal.sql",
   "examples/bayes-production-scrap.sql",

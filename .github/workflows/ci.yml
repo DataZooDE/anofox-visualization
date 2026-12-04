@@ -958,6 +958,14 @@ jobs:
         timeout-minutes: 5
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/bayes-production-e2e.mjs --url http://127.0.0.1:8947/
 
+      # scripts/churn-onboarding-e2e.mjs (#1332): Kaplan-Meier, Cox and
+      # cox_survival fitted live by the pinned anofox_statistics wasm build;
+      # the hazard ratios land on the simulation's truth, a profile pick
+      # re-runs the predicted curves. Reuses the :8947 server.
+      - name: Churn survival case e2e (#1332)
+        timeout-minutes: 8
+        run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/churn-onboarding-e2e.mjs --url http://127.0.0.1:8947/
+
       # scripts/bayes-decisions-e2e.mjs (#1279): decision views — a
       # decision's policy in its box, a click decides; a troubleshooting plan
       # that re-plans after each answer; the evidence search. Reuses the

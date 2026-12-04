@@ -90,6 +90,7 @@ export default defineConfig({
         ] },
         { label: "Use cases", items: [
           { label: "Which lever lowers scrap?", slug: "use-cases/production-scrap" },
+          { label: "Does the onboarding call keep customers longer?", slug: "use-cases/churn-onboarding" },
           { label: "Can one model forecast every item?", slug: "use-cases/global-forecast" },
           { label: "Does one model beat the M5 benchmarks?", slug: "use-cases/m5-daily-forecast" },
           { label: "How many returns will reach the warehouse?", slug: "use-cases/returns-chain-story" },
