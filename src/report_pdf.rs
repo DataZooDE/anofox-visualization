@@ -167,7 +167,11 @@ pub fn one_svg(html: &str) -> String {
             fn text(n: &Value, out: &mut String) {
                 match n {
                     Value::String(t) => out.push_str(t),
-                    n => n["c"].as_array().into_iter().flatten().for_each(|c| text(c, out)),
+                    n => n["c"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .for_each(|c| text(c, out)),
                 }
             }
             let mut t = String::new();
