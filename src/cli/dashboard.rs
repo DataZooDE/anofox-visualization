@@ -612,11 +612,14 @@ fn cmd_publish(args: &[String]) {
         eprintln!("--publish: --mapping and --contract go together (the mapping the agent is deployed with)");
         std::process::exit(2);
     }
+    // #1468: a report (.md / .qmd) reads as its compiled story dashboard
     let read = |p: &str| {
-        std::fs::read_to_string(p).unwrap_or_else(|e| {
-            eprintln!("read {p}: {e}");
-            std::process::exit(2);
-        })
+        std::fs::read_to_string(p)
+            .map(|t| crate::report::source_sql(p, &t))
+            .unwrap_or_else(|e| {
+                eprintln!("read {p}: {e}");
+                std::process::exit(2);
+            })
     };
     let script = read(&path);
     let mapping = views
@@ -694,7 +697,9 @@ fn cmd_render(args: &[String]) {
         .get(1)
         .cloned()
         .unwrap_or_else(|| "dashboard.html".to_string());
-    let script = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    let script = std::fs::read_to_string(&path)
+        .map(|t| crate::report::source_sql(&path, &t))
+        .unwrap_or_else(|e| panic!("read {path}: {e}"));
     // #1156: a module this build lacks — say so, run nothing
     if let Some(m) = crate::module::missing_message(&script) {
         eprintln!("{path}: {m}");
@@ -1530,7 +1535,9 @@ fn cmd_svg(args: &[String]) {
         .get(1)
         .cloned()
         .unwrap_or_else(|| "dashboard.svg".into());
-    let script = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    let script = std::fs::read_to_string(&path)
+        .map(|t| crate::report::source_sql(&path, &t))
+        .unwrap_or_else(|e| panic!("read {path}: {e}"));
     // #1156: a module this build lacks — say so, run nothing
     if let Some(m) = crate::module::missing_message(&script) {
         eprintln!("{path}: {m}");
@@ -1675,11 +1682,14 @@ fn cmd_check(args: &[String]) {
         eprintln!("--policy needs --db <the database the server snapshots>");
         std::process::exit(2);
     }
+    // #1468: a report (.md / .qmd) reads as its compiled story dashboard
     let read = |p: &str| {
-        std::fs::read_to_string(p).unwrap_or_else(|e| {
-            eprintln!("read {p}: {e}");
-            std::process::exit(2);
-        })
+        std::fs::read_to_string(p)
+            .map(|t| crate::report::source_sql(p, &t))
+            .unwrap_or_else(|e| {
+                eprintln!("read {p}: {e}");
+                std::process::exit(2);
+            })
     };
     // `SET VARIABLE anofox_data = '<dir>'` opens every session (as on a
     // locked server, before the dashboard's own statements).
