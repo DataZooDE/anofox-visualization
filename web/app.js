@@ -16424,9 +16424,13 @@ function storyChrome(dash, on, sql) {
 // to that part instead of changing the address's fragment (the builder keeps
 // its shared SQL there); a story opened with ?tab=<part> starts at that part.
 document.addEventListener("click", (e) => {
-  const a = e.target.closest?.('.dash.dp-story a[href^="#part-"]:not(.story-anchor)');
+  // #1468: a report's cross-reference (`#fig-x`, `#tbl-x`) goes to the panel of that `-- @name`
+  const a = e.target.closest?.(
+    '.dash.dp-story a[href^="#part-"]:not(.story-anchor), .dash.dp-story a[href^="#fig-"], .dash.dp-story a[href^="#tbl-"]'
+  );
   if (!a) return;
-  const pane = document.getElementById(a.getAttribute("href").slice(1));
+  const id = a.getAttribute("href").slice(1);
+  const pane = document.getElementById(id) || document.querySelector(`.dash [data-dp-name="${CSS.escape(id)}"]`);
   if (!pane) return;
   e.preventDefault();
   pane.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
@@ -21538,8 +21542,8 @@ const SNAPSHOT_STORY_JS = `(function(){
   }
   addEventListener('scroll',onScroll,{passive:true}); window.__dpStoryRefresh=onScroll; setTimeout(onScroll,50);
   document.addEventListener('click',function(e){
-    var a=e.target.closest&&e.target.closest('a[href^="#part-"]'); if(!a)return;
-    var t=document.getElementById(a.getAttribute('href').slice(1)); if(t){e.preventDefault();t.scrollIntoView({block:'start'});}
+    var a=e.target.closest&&e.target.closest('a[href^="#part-"],a[href^="#fig-"],a[href^="#tbl-"]'); if(!a)return;
+    var id=a.getAttribute('href').slice(1), t=document.getElementById(id)||document.querySelector('[data-dp-name="'+CSS.escape(id)+'"]'); if(t){e.preventDefault();t.scrollIntoView({block:'start'});}
   });
   var pop=document.createElement('div'); pop.className='story-term-pop'; pop.hidden=true; document.body.appendChild(pop);
   function showTerm(el){pop.textContent=''; var b=document.createElement('strong'); b.textContent=el.dataset.term; pop.appendChild(b); pop.appendChild(document.createTextNode(' — '+el.dataset.def)); var r=el.getBoundingClientRect(), w=Math.min(320,innerWidth-24); pop.style.width=w+'px'; pop.style.left=Math.max(12,Math.min(innerWidth-w-12,r.left))+'px'; pop.style.top=(r.bottom+6)+'px'; pop.hidden=false;}

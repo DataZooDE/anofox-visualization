@@ -279,11 +279,14 @@ fn blocks(body: &str) -> Vec<Block> {
     out
 }
 
-/// `@fig-x` / `@tbl-x` → "Figure n" / "Table n" (unknown ones kept, warned).
+/// `@fig-x` / `@tbl-x` → "Figure n" / "Table n" (unknown ones kept, warned);
+/// with `link`, a Markdown link to the panel (`#fig-x`, which a story scrolls
+/// to the panel of that `-- @name`).
 fn cross_refs(
     text: &str,
     numbers: &BTreeMap<String, String>,
     warnings: &mut Vec<String>,
+    link: bool,
 ) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -299,6 +302,7 @@ fn cross_refs(
             && !before.ends_with(|c: char| c.is_ascii_alphanumeric());
         if is_ref {
             match numbers.get(&label) {
+                Some(n) if link => out.push_str(&format!("[{n}](#{label})")),
                 Some(n) => out.push_str(n),
                 None => {
                     warnings.push(format!(
@@ -463,7 +467,10 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
             Block::Heading(1, t) => out.push(format!("SELECT {}::TAB;", sql_text(&t))),
             Block::Heading(_, t) => out.push(format!("SELECT {}::SUBTAB;", sql_text(&t))),
             Block::Prose(p) => {
-                let p = footnote_refs(&cross_refs(&p, &numbers, &mut warnings), &mut note_order);
+                let p = footnote_refs(
+                    &cross_refs(&p, &numbers, &mut warnings, true),
+                    &mut note_order,
+                );
                 out.push(format!("SELECT {}::MARKDOWN;", sql_text(&p)));
             }
             Block::Chunk(opts, sql) => {
@@ -491,7 +498,7 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
                         Some(n) => format!("**{n}.** {cap}"),
                         None => cap.clone(),
                     };
-                    cross_refs(&text, &numbers, warnings)
+                    cross_refs(&text, &numbers, warnings, false)
                 };
                 let fig_cap = opts.get("fig-cap").filter(|_| included);
                 let tbl_cap = opts.get("tbl-cap").filter(|_| included);
@@ -651,7 +658,7 @@ Unknown @fig-nope here.
         // cross-references resolve; an address isn't one; a fenced block stays prose
         assert!(
             s.contains(
-                "Churn fell (Figure 1); the numbers are in Table 1. Mail me at a@fig-churn."
+                "Churn fell ([Figure 1](#fig-churn)); the numbers are in [Table 1](#tbl-n). Mail me at a@fig-churn."
             ),
             "{s}"
         );
