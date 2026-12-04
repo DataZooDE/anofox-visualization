@@ -10,7 +10,9 @@ const doc = readFileSync(path.join(root, "docs", "DOCS.md"), "utf8");
 const table = doc.slice(doc.indexOf("<!-- roles-table:start -->"), doc.indexOf("<!-- roles-table:end -->"));
 const rows = table.split("\n").filter((l) => l.startsWith("| `::")).map((l) => {
   const c = l.split(" | ");
-  return { name: c[0].replace(/^\| /, ""), aliases: c[1].trim(), cat: c[2].trim(), desc: c.slice(3).join(" | ").replace(/ \|$/, "").trim() };
+  // a description may quote Markdown syntax (`![alt](src)`): keep it text, not an image
+  const desc = c.slice(3).join(" | ").replace(/ \|$/, "").trim().replace(/!\[/g, "!\\[");
+  return { name: c[0].replace(/^\| /, ""), aliases: c[1].trim(), cat: c[2].trim(), desc };
 });
 const order = ["chart", "encoding", "modifier", "annotation", "kpi", "table", "input", "layout", "chrome"];
 const titles = { chart: "Chart kinds", encoding: "Encodings", modifier: "Modifiers", annotation: "Annotations", kpi: "KPIs and text", table: "Tables", input: "Inputs", layout: "Layout and directives", chrome: "Page chrome" };

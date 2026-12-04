@@ -89,6 +89,10 @@ header.header { border-bottom: 1px solid var(--sl-color-gray-6); backdrop-filter
 .sl-markdown-content th:not(:where(.not-content *)) { background: var(--doc-soft); font-weight: 700; color: var(--sl-color-white); }
 .sl-markdown-content tr:last-child td { border-bottom: 0; }
 .sl-markdown-content tbody tr:hover td { background: color-mix(in srgb, var(--sl-color-accent) 4%, transparent); }
+/* narrow screens: a wide table scrolls inside its card instead of widening the page (#1017 P5) */
+@media (max-width: 50rem) {
+  .sl-markdown-content table:not(:where(.not-content *)) { display: block; max-width: 100%; overflow-x: auto; }
+}
 
 /* sidebar: quiet tier badges, rounded current page */
 .sidebar-content .sl-badge { font-family: var(--sl-font); font-size: 0.62rem; font-weight: 600; letter-spacing: 0.02em; padding: 0.05rem 0.4rem; border-radius: 999px; border: 0; opacity: 0.9; }
