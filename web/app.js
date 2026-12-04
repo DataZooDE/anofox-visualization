@@ -16077,6 +16077,21 @@ function storyChrome(dash, on, sql) {
   add("p", "story-kicker", meta.group);
   add("h1", "story-title", meta.title);
   add("p", "story-dek", meta.description);
+  // #1468: a report's title block — -- @author · -- @date, then the
+  // -- @abstract (`today` is the day the page is drawn)
+  const day = /^today$/i.test(meta.date || "") ? new Date().toLocaleDateString(document.documentElement.lang || undefined, { year: "numeric", month: "long", day: "numeric" }) : meta.date;
+  add("p", "story-byline", [meta.author, day].filter(Boolean).join(" · "));
+  if (meta.abstract) {
+    const ab = document.createElement("div");
+    ab.className = "story-abstract";
+    ab.setAttribute("role", "doc-abstract");
+    for (const t of meta.abstract.trim().split(/\n\s*\n/)) {
+      const para = document.createElement("p");
+      para.textContent = t;
+      ab.appendChild(para);
+    }
+    hero.appendChild(ab);
+  }
   // the prose is still being drawn here: count the words of the script's
   // longer string literals (its ::MARKDOWN texts) instead
   const words = (sql.match(/'(?:[^']|'')+'/g) || [])

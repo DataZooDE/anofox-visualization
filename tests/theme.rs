@@ -478,6 +478,7 @@ fn no_powered_by_credit_anywhere() {
                     controls_html: String::new(),
                     panels_html: String::new(),
                     fit: false,
+                    story: None,
                 });
             assert!(!html.contains("Powered by DataZoo"), "page {name}");
             let list = anofox_visualization::page::list(set.pick(variant), "D", &[]);

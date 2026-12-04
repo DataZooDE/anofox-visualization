@@ -3699,6 +3699,7 @@ fn render_dashboard_page(
         controls_html: controls,
         panels_html: panels,
         fit,
+        story: None,
     }))
 }
 
