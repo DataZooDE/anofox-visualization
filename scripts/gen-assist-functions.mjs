@@ -41,7 +41,7 @@ const DENIED = {
 // Reviewed and allowed: named like SQL text, paths, settings or state, but they
 // only compute on their arguments.
 const REVIEWED = new Set(
-  "aft_survival cast_to_type current_catalog current_query current_query_id elasticnet_path_agg format_pg_type format_type formatreadabledecimalsize formatreadablesize get_type has_sequence_privilege in_search_path json_deserialize_sql json_extract_path json_extract_path_text json_serialize_sql json_type kaplan_meier_agg lars_path_agg log log10 log2 log_loss_agg log_rank_test_agg logistic_augment_agg logistic_fit_agg logistic_partial_residuals_agg normalized_interval parse_dirpath parse_duckdb_log_message parse_filename parse_path pg_conf_load_time replace_type ridge_path_agg ts_matrix_profile_period url_decode url_encode vector_type".split(" ")
+  "aft_survival cast_to_type cox_survival current_catalog current_query current_query_id elasticnet_path_agg format_pg_type format_type formatreadabledecimalsize formatreadablesize get_type has_sequence_privilege in_search_path json_deserialize_sql json_extract_path json_extract_path_text json_serialize_sql json_type kaplan_meier_agg lars_path_agg log log10 log2 log_loss_agg log_rank_test_agg logistic_augment_agg logistic_fit_agg logistic_partial_residuals_agg normalized_interval parse_dirpath parse_duckdb_log_message parse_filename parse_path pca_reconstruction_error pg_conf_load_time replace_type ridge_path_agg ts_matrix_profile_period url_decode url_encode vector_type".split(" ")
 );
 const LOOKS = /(sql|query|plan|path|file|url|http|read|load|exec|setting|env|secret|log|seq|seed|sleep|val$|write|error|type$|attach|extension)/;
 // Table functions the parser also emits as a scalar call (SELECT unnest(l)),
@@ -63,6 +63,12 @@ const NATIVE_TABLE_ALLOWED = new Set(["ts_aggregate_hierarchy", "ts_combine_keys
 const NATIVE_TABLE_DENIED = {
   ts_features_list: "traps DuckDB-Wasm (memory access out of bounds)",
   ts_features_config_template: "traps DuckDB-Wasm (memory access out of bounds)",
+};
+// Reviewed table macros outside the anofox families whose relation reads take
+// a shape RELATION_ARGS doesn't read: not in ANOFOX_TABLES, so tableAllowed()
+// refuses them and their relations are never offered (wasm-ext-20261204).
+const SHAPE_REVIEWED = {
+  data_quality_by: "reads its reference relation as COALESCE(reference, source); not an assistant table",
 };
 // A native *_operator is left out without a review: anofox_forecast's run SQL
 // built from their string arguments, and trap DuckDB-Wasm (#223).
@@ -197,7 +203,8 @@ export function build(fns) {
     }
     const params = new Set((r.p || []).map((p) => String(p).toLowerCase()));
     const read = [...body.matchAll(QUERY_TABLE_PARAM)].map((m) => m[1].toLowerCase());
-    if (read.length !== calls) review.push(`${r.f}: query_table() or query() in a shape this script does not read`);
+    const exempt = Object.hasOwn(SHAPE_REVIEWED, r.f) && !ANOFOX_FAMILY.test(r.f);
+    if (read.length !== calls && !exempt) review.push(`${r.f}: query_table() or query() in a shape this script does not read`);
     for (const p of read) {
       if (!params.has(p)) review.push(`${r.f}: query_table() of ${p}, which is not one of its parameters`);
       relNames.add(p);
