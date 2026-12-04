@@ -1054,7 +1054,10 @@ fn render_dashboard_html(
     // ::CALLOUT, which always draws 'callout') falls back to it. Static
     // output draws the chosen chrome through the same CSS classes the
     // browser uses (web/theme-base.css, embedded by `page::render` below).
-    let md_default = sv::parse_dashboard_meta("", script).markdown_style;
+    let meta = sv::parse_dashboard_meta("", script);
+    let md_default = meta.markdown_style.clone();
+    // #1468: a story reads as one column, every panel its width
+    let story = meta.layout.as_deref() == Some("story");
     // Phase 2: render.
     let mut panels = String::new();
     let mut n = 0;
@@ -1074,8 +1077,12 @@ fn render_dashboard_html(
     let mut queried = queried.into_iter().peekable();
     let mut in_tab = false;
     while let Some((p, rows, compact, static_html, slot)) = queried.next() {
-        let (pw, ph) = slot.size(spans);
-        let span = slot.class();
+        let (pw, ph) = if story {
+            slot.size_at(page::STORY_PX)
+        } else {
+            slot.size(spans)
+        };
+        let span = if story { String::new() } else { slot.class() };
         if let Some(html) = static_html {
             // a tab's marker (#1345): opens its section, a sub-tab's a heading
             if let Some(m) = html.strip_prefix(TAB_MARK) {
@@ -1315,8 +1322,14 @@ fn render_dashboard_html(
         } else {
             ("panel".to_string(), String::new())
         };
+        // #1468: a story's `-- @name`d panel is the target of its
+        // cross-references (`[Figure 1](#fig-x)`)
+        let id = match (&p.name, story) {
+            (Some(name), true) => format!(" id=\"{}\"", escape_xml(name)),
+            _ => String::new(),
+        };
         panels.push_str(&format!(
-            "<figure class=\"{class}{span}\"{icon_attrs}>{svg}{captions}</figure>"
+            "<figure class=\"{class}{span}\"{id}{icon_attrs}>{svg}{captions}</figure>"
         ));
         n += 1;
     }
@@ -1326,7 +1339,6 @@ fn render_dashboard_html(
     }
     // #1345: the page is named by the dashboard's `-- @title` and
     // `-- @description` (a `::DASHBOARD_TITLE` / brand still wins).
-    let meta = sv::parse_dashboard_meta("", script);
     let html = page::render(&page::StaticPage {
         theme: &t,
         fallback_title: if meta.title.trim().is_empty() {
@@ -1343,6 +1355,7 @@ fn render_dashboard_html(
         controls_html: String::new(),
         panels_html: panels,
         fit,
+        story: story.then(|| page::StoryHead::of(&meta)),
     });
     (html, n)
 }

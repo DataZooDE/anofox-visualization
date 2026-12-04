@@ -77,6 +77,116 @@ pub struct StaticPage<'a> {
     /// Fit the panels to the window ([`static_fit`]: a top-level `::FIT`
     /// in a dashboard without tabs).
     pub fit: bool,
+    /// A `-- @layout story` (#1468): one reading column, its parts one
+    /// after another with a contents list, and its title block.
+    pub story: Option<StoryHead>,
+}
+
+/// A story's title block on a static page (#1468): `-- @author` and
+/// `-- @date` as a byline, `-- @abstract` under it; all text.
+#[derive(Default)]
+pub struct StoryHead {
+    pub author: Option<String>,
+    pub date: Option<String>,
+    pub r#abstract: Option<String>,
+}
+
+impl StoryHead {
+    /// From the dashboard's header; `today` as a date is the day drawn.
+    pub fn of(m: &crate::host::serving::DashboardMeta) -> Self {
+        let date = m.date.as_ref().map(|d| {
+            if d.eq_ignore_ascii_case("today") {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                crate::host::serving::iso_date_of_unix(now)
+            } else {
+                d.clone()
+            }
+        });
+        StoryHead {
+            author: m.author.clone(),
+            date,
+            r#abstract: m.r#abstract.clone(),
+        }
+    }
+
+    fn html(&self) -> String {
+        let by: Vec<&str> = [&self.author, &self.date]
+            .into_iter()
+            .flatten()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut out = String::new();
+        if !by.is_empty() {
+            out.push_str(&format!(
+                "<p class=\"story-byline\">{}</p>",
+                esc(&by.join(" · "))
+            ));
+        }
+        if let Some(a) = self
+            .r#abstract
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+        {
+            let ps: String = a
+                .split("\n\n")
+                .map(|p| format!("<p>{}</p>", esc(p.trim())))
+                .collect();
+            out.push_str(&format!(
+                "<div class=\"story-abstract\" role=\"doc-abstract\">{ps}</div>"
+            ));
+        }
+        out
+    }
+}
+
+/// A story's reading column on a static page (#1468), in px: its drawings'
+/// width (the column less a card's padding and border).
+pub const STORY_PX: u32 = 700;
+
+/// The static story's column: parts one after another under their headings
+/// (no tab bar), a numbered contents list, panels the column's width.
+const STORY_CSS: &str = ".dp-story-static>.grid{display:block;max-width:742px;margin:0 auto}\
+.dp-story-static>.grid>*,.dp-story-static section.dp-tab>*{margin:0 0 1.15rem}\
+.dp-story-static section.dp-tab{display:block;scroll-margin-top:1rem}\
+.dp-story-static h2.dp-tab-title{margin-top:2.4rem}\
+.dp-story-static .panel svg{max-width:100%;height:auto}\
+.dp-toc{margin:1.2rem 0 1.6rem;padding:.8rem 1rem;border:1px solid var(--ax-line);border-radius:10px}\
+.dp-toc b{display:block;margin-bottom:.3rem;font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--ax-muted)}\
+.dp-toc ol{margin:0;padding-left:1.4rem}.dp-toc li{margin:.2rem 0}\
+.dp-toc a{color:var(--ax-link);text-decoration:none}.dp-toc a:hover{text-decoration:underline}\
+.dp-story-static .md-plain{padding-inline:0}.dp-story-static figure[id]{scroll-margin-top:1rem}\
+.dp-story-static .story-byline{margin:.6rem 0 0;font-weight:600}\
+.dp-story-static .story-abstract{margin:1rem 0 0;padding:.1rem 0 .1rem 1rem;border-left:3px solid var(--ax-line);line-height:1.6}";
+
+/// A story's parts (#1468): each `section.dp-tab` gets an id (`part-N`, as
+/// in the app) and a contents list links them, when there are two or more.
+fn story_parts(panels: &str) -> (String, String) {
+    let open = format!("<section {TAB_CLASS} data-tab=\"");
+    let mut out = String::with_capacity(panels.len() + 64);
+    let mut items = String::new();
+    let (mut rest, mut n) = (panels, 0);
+    while let Some(i) = rest.find(&open) {
+        n += 1;
+        let after = &rest[i + open.len()..];
+        let label = &after[..after.find('"').unwrap_or(0)];
+        out.push_str(&rest[..i]);
+        out.push_str(&format!("<section id=\"part-{n}\" {TAB_CLASS} data-tab=\""));
+        items.push_str(&format!("<li><a href=\"#part-{n}\">{label}</a></li>"));
+        rest = after;
+    }
+    out.push_str(rest);
+    let toc = if n >= 2 {
+        format!(
+            "<nav class=\"dp-toc\" aria-label=\"Contents\"><b>Contents</b><ol>{items}</ol></nav>"
+        )
+    } else {
+        String::new()
+    };
+    (out, toc)
 }
 
 /// The static page's 12-column grid width (#1345): a 1440 px window less
@@ -222,6 +332,12 @@ impl Slot {
                 (s * col + (s - 1.0) * SPAN_GAP_PX - 42.0).round() as u32
             }
         };
+        self.size_at(w)
+    }
+
+    /// The drawing size at `w` wide (a story's column, #1468): its height
+    /// as in [`Self::size`].
+    pub fn size_at(&self, w: u32) -> (u32, u32) {
         let h = self.height.map_or(300, |h| {
             h.px(w as f64, 900.0)
                 .clamp(crate::height::MIN_PX, crate::height::MAX_PX)
@@ -396,14 +512,23 @@ pub fn render(p: &StaticPage) -> String {
         .filter(|d| !d.trim().is_empty())
         .map(|d| format!("<p class=\"dp-desc\">{}</p>", esc(d.trim())))
         .unwrap_or_default();
+    if let Some(h) = &p.story {
+        sub.push_str(&h.html());
+    }
     if !p.subtitle_html.is_empty() {
         sub.push_str(&format!("<div class=\"dp-src\">{}</div>", p.subtitle_html));
     }
+    let tabs_on = p.story.is_none() && p.panels_html.contains(TAB_CLASS);
+    let (panels_html, toc) = match p.story {
+        Some(_) => story_parts(&p.panels_html),
+        None => (p.panels_html.clone(), String::new()),
+    };
+    sub.push_str(&toc);
     format!(
         "<!doctype html><html lang=\"{lang}\" data-theme=\"{name}\" data-variant=\"{variant}\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{head_extra}{favicon}<title>{title}</title>\
-<style>{css}{fit_css}{tabs_css}</style></head>\
-<body class=\"dp-static{fit_class}\"><div class=\"grid{spans}\">{header}{sub}{controls}{panels}</div>\
+<style>{css}{fit_css}{tabs_css}{story_css}</style></head>\
+<body class=\"dp-static{fit_class}{story_class}\"><div class=\"grid{spans}\">{header}{sub}{controls}{panels}</div>\
 <div id=\"dp-tip\" class=\"dp-tip\"></div><script>{HOVER_SCRIPT}{ASOF_SCRIPT}{CONTROLS_SCRIPT}{stepper}{nocase}{tabs}</script></body></html>",
         lang = esc(t.locale.as_deref().unwrap_or("en")),
         name = esc(&t.name),
@@ -414,20 +539,22 @@ pub fn render(p: &StaticPage) -> String {
         css = theme::page_css(t),
         controls = p.controls_html,
         fit_css = if p.fit { FIT_CSS } else { "" },
-        tabs_css = if p.panels_html.contains(TAB_CLASS) { TABS_CSS } else { "" },
-        tabs = if p.panels_html.contains(TAB_CLASS) { TABS_SCRIPT } else { "" },
+        tabs_css = if tabs_on { TABS_CSS } else { "" },
+        tabs = if tabs_on { TABS_SCRIPT } else { "" },
+        story_css = if p.story.is_some() { STORY_CSS } else { "" },
+        story_class = if p.story.is_some() { " dp-story-static" } else { "" },
         fit_class = if p.fit { " dp-fit" } else { "" },
-        spans = if p.panels_html.contains(" dp-span-") { " dp-spans" } else { "" },
-        stepper = if p.panels_html.contains("data-story=") { stepper_script() } else { String::new() },
-        nocase = if [&header, p.controls_html.as_str(), p.panels_html.as_str()].iter().any(|h| has_greek(h)) {
+        spans = if p.story.is_none() && panels_html.contains(" dp-span-") { " dp-spans" } else { "" },
+        stepper = if panels_html.contains("data-story=") { stepper_script() } else { String::new() },
+        nocase = if [&header, p.controls_html.as_str(), panels_html.as_str()].iter().any(|h| has_greek(h)) {
             nocase_script()
         } else {
             String::new()
         },
         panels = if p.fit {
-            format!("<div class=\"dp-fit-grid\">{}</div>", p.panels_html)
+            format!("<div class=\"dp-fit-grid\">{panels_html}</div>")
         } else {
-            p.panels_html.clone()
+            panels_html.clone()
         },
     )
 }
@@ -447,6 +574,7 @@ pub fn list(t: &ResolvedTheme, title: &str, items: &[(String, String)]) -> Strin
         controls_html: String::new(),
         panels_html: format!("<ul class=\"dash-list\">{lis}</ul>"),
         fit: false,
+        story: None,
     })
 }
 
@@ -788,6 +916,50 @@ mod tests {
         })
     }
 
+    /// #1468: a story's static page is one column — its parts one after
+    /// another with ids and a contents list, no tab bar or spans — and
+    /// carries the title block.
+    #[test]
+    fn story_page_is_one_column_with_contents() {
+        let set = theme::resolve("").unwrap();
+        let panels = format!(
+            "{}<figure class=\"panel dp-span-6\"></figure>{}<p>x</p></section>",
+            tab_open("Results", false),
+            tab_open("A & B", true)
+        );
+        let page = |story| {
+            render(&StaticPage {
+                theme: set.pick(theme::Variant::Light),
+                fallback_title: "t",
+                description: None,
+                subtitle_html: String::new(),
+                head_extra: String::new(),
+                controls_html: String::new(),
+                panels_html: panels.clone(),
+                fit: false,
+                story,
+            })
+        };
+        let html = page(Some(StoryHead {
+            author: Some("Ana <a>".into()),
+            date: Some("2026-12-04".into()),
+            r#abstract: Some("One.\n\nTwo.".into()),
+        }));
+        assert!(html.contains("dp-static dp-story-static"), "{html}");
+        assert!(html.contains("<p class=\"story-byline\">Ana &lt;a&gt; · 2026-12-04</p>"));
+        assert!(html.contains("role=\"doc-abstract\"><p>One.</p><p>Two.</p></div>"));
+        assert!(html.contains(
+            "<li><a href=\"#part-1\">Results</a></li><li><a href=\"#part-2\">A &amp; B</a></li>"
+        ));
+        assert!(html.contains("<section id=\"part-2\" class=\"dp-tab\" data-tab=\"A &amp; B\">"));
+        assert!(!html.contains("tablist") && !html.contains("grid dp-spans"));
+        // the grid page keeps its tab bar and spans
+        let grid = page(None);
+        assert!(
+            grid.contains("tablist") && grid.contains("grid dp-spans") && !grid.contains("dp-toc")
+        );
+    }
+
     fn static_page(panels: &str) -> String {
         let set = theme::resolve("").unwrap();
         render(&StaticPage {
@@ -799,6 +971,7 @@ mod tests {
             controls_html: String::new(),
             panels_html: panels.into(),
             fit: false,
+            story: None,
         })
     }
 
@@ -842,6 +1015,7 @@ mod tests {
                 controls_html: String::new(),
                 panels_html: panels.into(),
                 fit: false,
+                story: None,
             })
         };
         let greek =
@@ -1037,6 +1211,7 @@ mod slot_tests {
                 controls_html: String::new(),
                 panels_html: panels.into(),
                 fit: false,
+                story: None,
             })
         };
         assert!(page("<figure class=\"panel dp-span-12\"></figure>")
@@ -1079,6 +1254,7 @@ mod fit_tests {
                 panels_html: "<figure class=\"panel\"><svg viewBox=\"0 0 460 300\"></svg></figure>"
                     .into(),
                 fit,
+                story: None,
             })
         };
         let on = page(true);

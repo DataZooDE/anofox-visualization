@@ -218,6 +218,9 @@ assert.equal(story.layout, "story");
 assert.equal(story.markdown_style, "plain");
 assert.equal(JSON.parse(wasm.dashboard_meta("-- @layout story\n-- @markdown_style card\nSELECT 1;")).markdown_style, "card");
 assert.equal(JSON.parse(wasm.dashboard_meta("-- @layout essay\nSELECT 1;")).layout, null);
+// -- @author / @date / @abstract (#1468): a report's title block
+const tb = JSON.parse(wasm.dashboard_meta("-- @author Ana\n-- @date today\n-- @abstract Short.\nSELECT 1;"));
+assert.deepEqual([tb.author, tb.date, tb.abstract], ["Ana", "today", "Short."]);
 // -- @nav: a short label distinct from -- @title (#355)
 assert.equal(JSON.parse(wasm.dashboard_meta("-- @title Which products depend on this supplier?\n-- @nav Supplier risk\nSELECT 1;")).nav, "Supplier risk");
 assert.equal(JSON.parse(wasm.dashboard_meta("-- @nav \nSELECT 1;")).nav, null, "an empty @nav is null, like @owner");

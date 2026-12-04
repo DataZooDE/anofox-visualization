@@ -1301,6 +1301,17 @@ pub struct DashboardMeta {
     /// (`agent/non-canonical-read`). `None` without the header or with an
     /// id that isn't a valid file name.
     pub schema: Option<String>,
+    /// `-- @author <name>` (#1468): a report's byline; several lines are
+    /// joined with ", ". `None` when missing or empty.
+    pub author: Option<String>,
+    /// `-- @date <text>` (#1468): the report's date as written (`today`
+    /// stays `today`; the page shows the day it was drawn). `None` when
+    /// missing or empty.
+    pub date: Option<String>,
+    /// `-- @abstract <text>` (#1468): a summary in the title block; several
+    /// lines are joined, an empty `-- @abstract` line starts a new
+    /// paragraph (`\n\n`). `None` when missing or empty.
+    pub r#abstract: Option<String>,
 }
 
 /// One `-- @tour <id> [title]` block: an id (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`,
@@ -1583,6 +1594,24 @@ pub fn parse_dashboard_meta(id: &str, script: &str) -> DashboardMeta {
                             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
                 })
                 .map(str::to_string);
+        } else if let Some(r) = header_value(l, "author") {
+            if !r.is_empty() {
+                m.author = Some(match m.author.take() {
+                    Some(a) => format!("{a}, {r}"),
+                    None => r.to_string(),
+                });
+            }
+        } else if let Some(r) = header_value(l, "date") {
+            m.date = Some(r.to_string()).filter(|d| !d.is_empty());
+        } else if let Some(r) = header_value(l, "abstract") {
+            m.r#abstract = match (m.r#abstract.take(), r.is_empty()) {
+                (None, true) => None,
+                (None, false) => Some(r.to_string()),
+                (Some(a), true) if a.ends_with("\n\n") => Some(a),
+                (Some(a), true) => Some(format!("{a}\n\n")),
+                (Some(a), false) if a.ends_with('\n') => Some(format!("{a}{r}")),
+                (Some(a), false) => Some(format!("{a} {r}")),
+            };
         } else if let Some(r) = header_value(l, "owner") {
             m.owner = Some(r.to_string()).filter(|o| !o.is_empty());
         } else if let Some(r) = header_value(l, "certified") {
@@ -2877,6 +2906,20 @@ mod tests {
         assert_eq!(
             parse_dashboard_meta("s", "-- @layout essay\nSELECT 1;").layout,
             None
+        );
+        // #1468: a report's title block; authors join, an empty
+        // `-- @abstract` line starts a paragraph
+        let r = parse_dashboard_meta(
+            "s",
+            "-- @author Ana\n-- @author Ben\n-- @date 2026-12-04\n-- @abstract One\n-- @abstract two.\n-- @abstract\n-- @abstract\n-- @abstract Three.\nSELECT 1;",
+        );
+        assert_eq!(r.author.as_deref(), Some("Ana, Ben"));
+        assert_eq!(r.date.as_deref(), Some("2026-12-04"));
+        assert_eq!(r.r#abstract.as_deref(), Some("One two.\n\nThree."));
+        let none = parse_dashboard_meta("s", "-- @author\n-- @date \n-- @abstract\nSELECT 1;");
+        assert_eq!(
+            (none.author, none.date, none.r#abstract),
+            (None, None, None)
         );
         // #1381: a story's glossary
         let g = parse_dashboard_meta(

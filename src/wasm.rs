@@ -810,9 +810,15 @@ pub fn threshold_rules(spec: &str) -> String {
     crate::thresholds::table_json(spec)
 }
 
+/// A report (`report.md`, #1468) compiled to its story dashboard SQL.
+#[wasm_bindgen]
+pub fn report_to_dashboard(md: &str) -> String {
+    crate::report::md_to_dashboard(md).sql
+}
+
 /// A dashboard's header comments as `{"title","nav","group","tags","refresh",
 /// "description","owner","certified","astables","markdown_style","layout","terms","tours",
-/// "tour_autostart"}`, read by the parser the servers use
+/// "tour_autostart","author","date","abstract"}`, read by the parser the servers use
 /// ([`crate::host::serving::parse_dashboard_meta`]), so the builder's sidebar
 /// and a served folder place a dashboard alike. `title` is "" without
 /// `-- @title`, `nav` and `group` are null without `-- @nav` / `-- @group`
@@ -823,12 +829,7 @@ pub fn threshold_rules(spec: &str) -> String {
 /// null without the header or with an unrecognized value. `tours` is
 /// `[{"id","title","steps":[{"target","text"}]}]` (#518 PR B, empty without
 /// any `-- @tour`); `tour_autostart` is the `-- @tour_autostart` id, or null.
-/// A report (`report.md`, #1468) compiled to its story dashboard SQL.
-#[wasm_bindgen]
-pub fn report_to_dashboard(md: &str) -> String {
-    crate::report::md_to_dashboard(md).sql
-}
-
+/// `author`, `date` and `abstract` are a report's title block (#1468), or null.
 #[wasm_bindgen]
 pub fn dashboard_meta(script: &str) -> String {
     guard(|| {
@@ -851,11 +852,12 @@ pub fn dashboard_meta(script: &str) -> String {
             "certified": m.certified, "astables": m.astables,
             "markdown_style": m.markdown_style, "layout": m.layout, "terms": m.terms,
             "tours": tours, "tour_autostart": m.tour_autostart,
+            "author": m.author, "date": m.date, "abstract": m.r#abstract,
         })
         .to_string())
     })
     .unwrap_or_else(|_| {
-        r#"{"title":"","nav":null,"group":null,"tags":[],"refresh":0,"description":null,"owner":null,"certified":null,"astables":false,"markdown_style":null,"layout":null,"terms":[],"tours":[],"tour_autostart":null}"#.into()
+        r#"{"title":"","nav":null,"group":null,"tags":[],"refresh":0,"description":null,"owner":null,"certified":null,"astables":false,"markdown_style":null,"layout":null,"terms":[],"tours":[],"tour_autostart":null,"author":null,"date":null,"abstract":null}"#.into()
     })
 }
 

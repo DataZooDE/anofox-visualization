@@ -678,6 +678,10 @@ body.dark .dp-img-row.has-dark .dp-img-missing{display:none}
 .story-title{margin:0;max-width:22ch;font-family:var(--ax-font-display);font-size:clamp(1.9rem,4.2vw,2.9rem);line-height:1.08;letter-spacing:-.025em;font-weight:700;color:var(--ax-ink)}
 .story-dek{margin:.9rem 0 0;max-width:58ch;font-size:1.2rem;line-height:1.5;color:var(--ax-muted)}
 .story-meta{margin:1.1rem 0 0;font-size:.8rem;letter-spacing:.02em;color:var(--ax-muted)}
+/* #1468: a report's title block — -- @author · -- @date, -- @abstract */
+.story-byline{margin:1rem 0 0;font-size:.95rem;font-weight:600;color:var(--ax-ink)}
+.story-abstract{margin:1.1rem 0 0;max-width:66ch;padding:.2rem 0 .2rem 1rem;border-left:3px solid var(--ax-line);font-size:1rem;line-height:1.6;color:var(--ax-ink)}
+.story-abstract p{margin:.5rem 0}
 .dp-story>.tabbar{position:sticky;top:var(--story-top,0px);z-index:6;margin:0 0 .6rem;padding:.45rem 0;border-bottom:1px solid var(--ax-line);background:var(--ax-canvas);counter-reset:story-toc;gap:.1rem}
 .dp-story>.tabbar .tab-btn{counter-increment:story-toc;padding:.3rem .65rem;border-radius:999px;font-size:.82rem;font-weight:600;color:var(--ax-tab-ink)}
 .dp-story>.tabbar .tab-btn::before{content:counter(story-toc);margin-right:.4rem;font-variant-numeric:tabular-nums;color:var(--ax-muted);font-weight:500}

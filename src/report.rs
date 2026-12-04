@@ -444,23 +444,20 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
             ));
         }
     }
-    out.push(String::new());
 
-    // the title block: author, date, abstract (R2 makes it a real one)
-    let byline: Vec<String> = ["author", "date"].iter().filter_map(|k| get(k)).collect();
-    let mut head = Vec::new();
-    if !byline.is_empty() {
-        head.push(format!("*{}*", byline.join(" · ")));
+    // the title block: author, date, abstract (#1468 R2), as header lines
+    for k in ["author", "date"] {
+        if let Some(v) = get(k) {
+            out.push(format!("-- @{k} {}", v.replace('\n', " ")));
+        }
     }
     if let Some(a) = get("abstract") {
-        head.push(a);
+        // an empty `-- @abstract` line keeps a paragraph break
+        for l in a.trim().lines() {
+            out.push(format!("-- @abstract {}", l.trim()).trim_end().to_string());
+        }
     }
-    if !head.is_empty() {
-        out.push(format!(
-            "SELECT {}::MARKDOWN;",
-            sql_text(&head.join("\n\n"))
-        ));
-    }
+    out.push(String::new());
 
     for b in blocks {
         match b {
@@ -644,7 +641,7 @@ Unknown @fig-nope here.
             "-- @layout story",
             "-- @param region [EU, US] = EU",
             "-- @param year [2026] = 2026",
-            "SELECT '*Customer team · 2026-12-04*\n\nChurn fell after the onboarding calls.\nThis report checks why.'::MARKDOWN;",
+            "-- @author Customer team\n-- @date 2026-12-04\n-- @abstract Churn fell after the onboarding calls.\n-- @abstract This report checks why.\n",
             "SELECT 'Results'::TAB;",
             "SELECT 'Detail'::SUBTAB;",
             "CREATE TEMP TABLE t AS SELECT 1 AS m, 0.2 AS churn;",
