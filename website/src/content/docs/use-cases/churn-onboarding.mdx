@@ -1,0 +1,84 @@
+---
+title: "Does the onboarding call keep customers longer?"
+description: "6,000 software customers, most of them still active. Two usual charts disagree about the onboarding call; a survival model that counts everyone finds its effect — checked against the truth."
+---
+
+import usualL from "../../../assets/showcase/does-the-onboarding-call-keep-customers-longer-usual-light.webp";
+import usualD from "../../../assets/showcase/does-the-onboarding-call-keep-customers-longer-usual-dark.webp";
+import kmL from "../../../assets/showcase/does-the-onboarding-call-keep-customers-longer-km-light.webp";
+import kmD from "../../../assets/showcase/does-the-onboarding-call-keep-customers-longer-km-dark.webp";
+import coxL from "../../../assets/showcase/does-the-onboarding-call-keep-customers-longer-cox-light.webp";
+import coxD from "../../../assets/showcase/does-the-onboarding-call-keep-customers-longer-cox-dark.webp";
+
+A software company started **onboarding calls** on 1 October 2025: 45 minutes with a new customer in their first week. A year on, the customer team wants to know whether to keep paying for them. **Does the call keep customers longer?**
+
+The data: 6,000 customers who signed up between December 2024 and October 2026, read on 30 November 2026. 2,307 have cancelled; **62 % are still active**. That last number is the whole difficulty.
+
+## What the usual charts say
+
+<figure class="doc-shot">
+  <img class="lp-light" src={usualL.src} alt="Months before cancelling, customers who left: 4.9 with a call, 7.3 without" />
+  <img class="lp-dark" src={usualD.src} alt="" />
+  <figcaption>Among the customers who left, those with a call left sooner. <a href="../../app/?dashboard=does-the-onboarding-call-keep-customers-longer">Open the dashboard ↗</a></figcaption>
+</figure>
+
+Two charts from any customer report disagree:
+
+- **Months before cancelling**, customers who left: 4.9 with a call, 7.3 without. The call looks harmful.
+- **Share who cancelled**: 17.9 % with a call, 48.0 % without. The call looks like it cuts churn by 63 %.
+
+Neither is right. The calls only started in October 2025, so customers with a call are newer: on average 6.3 months with us, against 8.7. A new customer can only have left early, so the first chart blames the call. And a new customer has had little time to leave at all, so the second chart credits the call with churn it hasn't had time to see.
+
+## Counting everyone: Kaplan–Meier
+
+<figure class="doc-shot">
+  <img class="lp-light" src={kmL.src} alt="Kaplan–Meier curves: the share still a customer stays higher with the call; numbers at risk under the axis" />
+  <img class="lp-dark" src={kmD.src} alt="" />
+  <figcaption>Every customer counts for as long as we've seen them; the numbers at risk show how many are left at each point.</figcaption>
+</figure>
+
+A **Kaplan–Meier curve** uses every customer for as long as they have been a customer: month by month, of those still with us, how many cancel. A customer still active after 3 months counts for 3 months, then leaves the count. With the call the curve stays higher, and the log-rank test says the gap is no accident (p < 0.001).
+
+Compared this way, the call cuts the monthly chance of cancelling by 45 % (hazard ratio 0.55). Still too good: the calls went mostly to **Pro** customers (56 % of those with a call, 25 % of the others), and Pro customers stay longer anyway.
+
+## The call's own effect: a Cox model
+
+<figure class="doc-shot">
+  <img class="lp-light" src={coxL.src} alt="Hazard ratios with 95 % intervals: onboarding call 0.67, Pro plan 0.56, large company 0.73, all below 1" />
+  <img class="lp-dark" src={coxD.src} alt="" />
+  <figcaption>Each factor's hazard ratio with plan and company size held equal; below 1 means fewer cancellations, month after month.</figcaption>
+</figure>
+
+A **Cox model** compares customers who differ only in the call: same plan, same company size. With them held equal, the call cuts the monthly chance of cancelling by **33 %** (hazard ratio 0.67, 95 % interval 0.59–0.75). Its main assumption, that each factor's effect is the same in month 2 as in month 12, holds up (proportional-hazards check, p = 0.88).
+
+## Against the truth
+
+The customers are simulated, with the effects planted (Weibull, proportional hazards), so every answer can be checked:
+
+| | hazard ratio of the call | the truth inside? |
+|---|---|---|
+| months before cancelling, customers who left | says the call *hurts* | — |
+| share who cancelled | 63 % less churn | — |
+| Kaplan–Meier / Cox with the call only | 0.55 (0.49–0.62) | no |
+| **Cox with plan and company size** | **0.67 (0.59–0.75)** | **yes: 0.65** |
+
+The Cox model also recovers the other two factors: Pro plan 0.56 (0.51–0.62, truth 0.55), large company 0.73 (0.66–0.81, truth 0.75).
+
+## What a call is worth
+
+Pick a customer in the dashboard and the model draws their chance of still being a customer, with and without the call. After a year the call keeps **14 more of every 100** small Basic customers, and 9 more of every 100 large Pro ones. It cuts the same share of a bigger risk, so the gain is largest where churn is highest: offer the calls to Basic customers first, who so far got them least often.
+
+## How it's built
+
+Everything is computed live in the browser (DuckDB-Wasm) by the **anofox_statistics** extension, on one Parquet file of customers:
+
+```sql
+SELECT anofox_plot_curve(k) FROM kaplan_meier_by('ch', call_group, months, ev) k;  -- the curves
+SELECT (log_rank_test_agg(months, ev, oc::INT)).p_value FROM ch;                    -- the test
+SELECT cox_fit_agg(months, [oc, pro, big], ev) AS adj FROM ch;                      -- hazard ratios
+SELECT unnest(cox_zph_agg(months, [oc, pro, big], ev), recursive := true) FROM ch;  -- the PH check
+SELECT unnest(cox_survival(m.adj, [1.0, 0.0, 0.0], range(0, 25)::DOUBLE[]), recursive := true)
+FROM ch_models m;                                                                   -- one customer's curve
+```
+
+The customers come from [`scripts/data/churn-onboarding.py`](https://github.com/DataZooDE/anofox-visualization/blob/master/scripts/data/churn-onboarding.py), with the call's true effect planted. [Open the dashboard ↗](../../app/?dashboard=does-the-onboarding-call-keep-customers-longer) · [What anofox-statistics draws](../../gallery/statistics/)
