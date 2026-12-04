@@ -32,7 +32,7 @@ FROM (VALUES ('North', 0), ('South', 1), ('West', 2)) r(region, i),
 SELECT month::XAXIS, region::CATEGORY, revenue::LINECHART FROM sales ORDER BY month;
 ```
 
-# The totals
+## The totals
 
 ```{sql}
 #| label: tbl-totals
