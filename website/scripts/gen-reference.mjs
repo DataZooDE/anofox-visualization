@@ -38,3 +38,31 @@ mkdirSync(out, { recursive: true });
 const f = path.join(out, "roles.md");
 if (!existsSync(f) || readFileSync(f, "utf8") !== md) writeFileSync(f, md);
 console.log(`reference: ${rows.length} roles`);
+
+// #1017 P5: Integrate → Python and R, from docs/python-r.md (one source).
+// Links relative to docs/ go to GitHub; "Edit page" goes to the source.
+// Written in place to src/content/docs/integrate/python-r.md (not committed).
+{
+  const blob = "https://github.com/DataZooDE/anofox-visualization/blob/master/";
+  const src = readFileSync(path.join(root, "docs", "python-r.md"), "utf8");
+  const body = src
+    .replace(/^# .*\n+/, "")
+    .replace(/\]\((?!https?:|#|mailto:)([^)\s]+)\)/g, (_, link) => {
+      const [p, hash] = link.split("#");
+      const abs = path.posix.normalize(path.posix.join("docs", p));
+      return `](${blob}${abs}${hash ? "#" + hash : ""})`;
+    });
+  const page = [
+    "---",
+    "title: Python and R",
+    "description: Plot results computed in Python or R — in-process through the duckdb package, or as Parquet files a dashboard reads — with recipes per library.",
+    "editUrl: https://github.com/DataZooDE/anofox-visualization/edit/master/docs/python-r.md",
+    "---",
+    "",
+    body,
+  ].join("\n");
+  const dir = path.join(import.meta.dirname, "..", "src", "content", "docs", "integrate");
+  const g = path.join(dir, "python-r.md");
+  if (!existsSync(g) || readFileSync(g, "utf8") !== page) writeFileSync(g, page);
+  console.log("integrate: python-r.md from docs/python-r.md");
+}
