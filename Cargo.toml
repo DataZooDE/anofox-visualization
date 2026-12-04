@@ -223,7 +223,7 @@ open = { version = "5", optional = true }
 # built-in login — JWT/OIDC, signed embed links, API keys (src/host/auth/).
 # One crypto backend, aws-lc-rs: JWT signatures (jsonwebtoken), HMAC/SHA-256
 # and randomness, and TLS for the JWKS/OIDC fetches (rustls through ureq).
-jsonwebtoken = { version = "11", default-features = false, features = ["aws_lc_rs"], optional = true }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"], optional = true }
 aws-lc-rs = { version = "1", features = ["prebuilt-nasm"], optional = true }
 # The agent bundle's digest (#194 A4), in the default `dashboard --publish`
 # (aws-lc-rs above is `auth`-only). Pure Rust; the same crate the DuckDB
