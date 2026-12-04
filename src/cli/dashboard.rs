@@ -51,6 +51,9 @@ const USAGE: &str = "usage:\n  \
                                              render to interactive HTML (T: a built-in theme,\n  \
                                              'colorblind+dark', or a theme .json file); --data sets\n  \
                                              getvariable('anofox_data'), as a locked server\n  \
+     dashboard <file.sql|report.md> out.pdf [--paper P] [--theme T] [--data <dir>]\n  \
+                                             a story or report as a paginated PDF, typeset\n  \
+                                             in-process (P: a4, us-letter, a5, …; default a4)\n  \
      dashboard --svg <file.sql> [out.svg] [--theme T] [--dark] [--width N] [--data <dir>]\n  \
                                              render the whole dashboard headless to one SVG\n  \
                                              (--basemap <json|file>: options.basemap's tiles\n  \
@@ -674,15 +677,18 @@ fn cmd_publish(args: &[String]) {
 /// `dashboard <file.sql> [out.html] [--theme NAME|file.json] [--dark] [--data <dir>]`:
 /// the script's own `::THEME` wins over `--theme`; `--dark` picks the dark
 /// variant of a theme that follows the viewer; `--data` sets `anofox_data`
-/// (a locked server's `options.data`).
+/// (a locked server's `options.data`). An `out.pdf` typesets it as a
+/// paginated document instead (#1468 R3, feature `pdf`; `--paper`).
 fn cmd_render(args: &[String]) {
     let mut pos: Vec<String> = Vec::new();
     let mut theme_arg: Option<String> = None;
     let mut variant = Variant::Light;
     let mut data: Option<String> = None;
+    let mut paper = String::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--paper" => paper = it.next().cloned().unwrap_or_default(),
             "--theme" => theme_arg = it.next().map(|v| theme_spec_arg(v)),
             "--dark" => variant = Variant::Dark,
             "--data" => data = it.next().cloned(),
@@ -707,6 +713,37 @@ fn cmd_render(args: &[String]) {
     }
     let asset_root = dashboard_assets_root(Path::new(&path));
 
+    // #1468 R3: `out.pdf` typesets the story as a paginated document
+    if out.to_ascii_lowercase().ends_with(".pdf") {
+        let meta = sv::parse_dashboard_meta("", &script);
+        let head = page::StoryHead::of(&meta);
+        let mut doc = crate::report_pdf::Doc {
+            title: meta.title.trim().to_string(),
+            description: meta.description.clone(),
+            author: head.author,
+            date: head.date,
+            r#abstract: head.r#abstract,
+            paper,
+            ..Default::default()
+        };
+        let (_, n) = render_dashboard_html(
+            &script,
+            &path,
+            data.as_deref(),
+            theme_arg.as_deref(),
+            variant,
+            asset_root.as_deref(),
+            Some(&mut doc),
+        );
+        match write_pdf(&doc, &out) {
+            Ok(size) => println!("wrote {out} ({n} panels, {} KB)", size.div_ceil(1024)),
+            Err(e) => {
+                eprintln!("{out}: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let (html, n) = render_dashboard_html(
         &script,
         &path,
@@ -714,9 +751,23 @@ fn cmd_render(args: &[String]) {
         theme_arg.as_deref(),
         variant,
         asset_root.as_deref(),
+        None,
     );
     std::fs::write(&out, html).unwrap_or_else(|e| panic!("write {out}: {e}"));
     println!("wrote {out} ({n} panels) — open it in a browser");
+}
+
+/// Typeset `doc` and write it to `out`; its size in bytes.
+#[cfg(feature = "pdf")]
+fn write_pdf(doc: &crate::report_pdf::Doc, out: &str) -> Result<usize, String> {
+    let bytes = crate::report_pdf::pdf(doc)?;
+    std::fs::write(out, &bytes).map_err(|e| format!("write: {e}"))?;
+    Ok(bytes.len())
+}
+
+#[cfg(not(feature = "pdf"))]
+fn write_pdf(_: &crate::report_pdf::Doc, _: &str) -> Result<usize, String> {
+    Err("this build has no PDF output (build with `--features pdf`)".into())
 }
 
 /// A queued marker's prefix (#1345), in place of a panel's ready HTML:
@@ -761,6 +812,7 @@ fn render_dashboard_html(
     theme_arg: Option<&str>,
     variant: Variant,
     asset_root: Option<&Path>,
+    mut doc: Option<&mut crate::report_pdf::Doc>,
 ) -> (String, usize) {
     // Phase 1: run the script in order; collect chrome directives and the
     // panels' rows (a ::THEME anywhere applies to every panel).
@@ -1073,11 +1125,28 @@ fn render_dashboard_html(
     // panels to the window (its layout needs the drawing as the card's last
     // child)
     let fit = page::static_fit(&sql::plan(script));
-    let phone = !fit;
+    let phone = !fit && doc.is_none();
+    if let Some(d) = doc.as_deref_mut() {
+        let tag = t.locale.as_deref().unwrap_or("en");
+        d.lang = tag
+            .split(['-', '_'])
+            .next()
+            .unwrap_or("en")
+            .to_ascii_lowercase();
+    }
+    // #1468 R3: a PDF's blocks, collected alongside the page
+    let pdf = doc.is_some();
+    let mut add = |b: crate::report_pdf::Block| {
+        if let Some(d) = doc.as_deref_mut() {
+            d.blocks.push(b);
+        }
+    };
     let mut queried = queried.into_iter().peekable();
     let mut in_tab = false;
     while let Some((p, rows, compact, static_html, slot)) = queried.next() {
-        let (pw, ph) = if story {
+        let (pw, ph) = if pdf {
+            slot.size_at(crate::report_pdf::PDF_PX)
+        } else if story {
             slot.size_at(page::STORY_PX)
         } else {
             slot.size(spans)
@@ -1090,15 +1159,22 @@ fn render_dashboard_html(
                     ("t", label) => {
                         panels.push_str(&page::tab_open(label, in_tab));
                         in_tab = true;
+                        add(crate::report_pdf::Block::Part(label.to_string()));
                     }
                     ("n", note) => {
                         let (label, shown) = note.split_once('\u{1}').unwrap_or((note, ""));
                         panels.push_str(&page::input_note(label, shown));
+                        add(crate::report_pdf::Block::Note(page::input_note_text(
+                            label, shown,
+                        )));
                     }
-                    (_, label) => panels.push_str(&format!(
-                        "<h3 class=\"section dp-subtab\">{}</h3>",
-                        escape_xml(label)
-                    )),
+                    (_, label) => {
+                        panels.push_str(&format!(
+                            "<h3 class=\"section dp-subtab\">{}</h3>",
+                            escape_xml(label)
+                        ));
+                        add(crate::report_pdf::Block::Section(label.to_string()));
+                    }
                 }
                 continue;
             }
@@ -1146,6 +1222,12 @@ fn render_dashboard_html(
                 &opts,
             )
             .unwrap_or_else(|e| error_pre(&format!("error: {e}")));
+            add(crate::report_pdf::Block::Figure {
+                svg: svg.clone(),
+                caption: Vec::new(),
+                name: p.name.clone(),
+                kpi: false,
+            });
             panels.push_str(&format!(
                 "<figure class=\"panel dp-figure{span}\">{svg}</figure>"
             ));
@@ -1162,6 +1244,14 @@ fn render_dashboard_html(
             let mut narrow = narrow.into_iter();
             for (_, r) in sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts) {
                 let wide = r.unwrap_or_else(|e| error_pre(&format!("error: {e}")));
+                if wide.starts_with("<svg") {
+                    add(crate::report_pdf::Block::Figure {
+                        svg: wide.clone(),
+                        caption: Vec::new(),
+                        name: None,
+                        kpi: false,
+                    });
+                }
                 let svg = page::with_phone(wide, narrow.next().and_then(|(_, r)| r.ok()));
                 panels.push_str(&format!("<figure class=\"panel{span}\">{svg}</figure>"));
                 n += 1;
@@ -1207,6 +1297,7 @@ fn render_dashboard_html(
                     .to_string(),
             };
             panels.push_str(&format!("<h2 class=\"section\">{}</h2>", escape_xml(&text)));
+            add(crate::report_pdf::Block::Section(text));
             continue;
         }
         let mut cols =
@@ -1231,9 +1322,16 @@ fn render_dashboard_html(
         // #692: 'caption'::MARKDOWN_STYLE texts right after a chart go under
         // it, in its figure.
         let mut captions = String::new();
+        let mut caption_nodes = Vec::new();
         while let Some(c) = queried.peek().and_then(|(q, r, ..)| {
             dashboard::caption_html(&rows, &p.roles, r.as_ref().ok()?, &q.roles, &opts)
         }) {
+            if pdf {
+                if let Some((q, Ok(r), ..)) = queried.peek() {
+                    let body = dashboard::caption_body_html(&rows, &p.roles, r, &q.roles, &opts);
+                    caption_nodes.extend(crate::report_pdf::html_nodes(&body.unwrap_or_default()));
+                }
+            }
             queried.next();
             captions.push_str(&c);
         }
@@ -1306,6 +1404,38 @@ fn render_dashboard_html(
                     .unwrap_or_else(|e| error_pre(&format!("error: {e}")))
             }
         };
+        if pdf {
+            use crate::report_pdf::{html_nodes, Block};
+            let block = if is_md {
+                dashboard::markdown_body_html(&rows, &p.roles, &opts)
+                    .map(|(title, html)| Block::Prose(title, html_nodes(&html)))
+            } else if p
+                .roles
+                .iter()
+                .any(|(_, r)| matches!(r, Role::Table | Role::PagedTable))
+            {
+                Some(Block::Table {
+                    text: dashboard::table_text(&sql::result_columns(&rows), &p.roles, &opts),
+                    name: p.name.clone(),
+                })
+            } else {
+                let kpi = crate::kpi::Kpi::from_columns(&cols, &opts.locale, compact).is_some();
+                let (w, h) = if kpi {
+                    crate::report_pdf::KPI_PX
+                } else {
+                    (pw, ph)
+                };
+                Some(Block::Figure {
+                    svg: draw(w, h),
+                    caption: std::mem::take(&mut caption_nodes),
+                    name: p.name.clone(),
+                    kpi,
+                })
+            };
+            if let Some(b) = block {
+                add(b);
+            }
+        }
         let svg = match md_html {
             Some(html) => html,
             None => page::with_phone(draw(pw, ph), phone.then(|| page::phone_drawing(draw, ph))),
