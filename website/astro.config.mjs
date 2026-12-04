@@ -59,6 +59,11 @@ export default defineConfig({
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/DataZooDE/anofox-visualization" }],
       editLink: { baseUrl: "https://github.com/DataZooDE/anofox-visualization/edit/master/website/" },
       customCss: ["./src/styles/theme.css", "./src/styles/landing.css"],
+      // #1017 P5: the docs version picker and the "not the latest release" note
+      components: {
+        SocialIcons: "./src/components/VersionSelect.astro",
+        Banner: "./src/components/VersionBanner.astro",
+      },
       lastUpdated: false,
       sidebar: [
         { label: "Start", items: [
@@ -93,10 +98,11 @@ export default defineConfig({
           { label: "The annotation model", slug: "build" },
           { label: "Charts", collapsed: true, items: [{ autogenerate: { directory: "build/charts" } }] },
           { label: "KPIs and tables", slug: "build/kpis-tables" },
-          { label: "Inputs and interactivity", slug: "build/inputs" },
+          { label: "Inputs, filters and interactivity", slug: "build/inputs" },
           { label: "Layout and tabs", slug: "build/layout" },
           { label: "Models and forecasts", slug: "build/model-output" },
           { label: "Themes and branding", slug: "build/theming" },
+          { label: "Export and share", slug: "build/export" },
           { label: "Design guide", slug: "build/design" },
         ] },
         { label: "Connect", items: [
@@ -126,6 +132,7 @@ export default defineConfig({
           { label: "anofox-tabular", slug: "integrate/tabular" },
           { label: "anofox-optimize", slug: "integrate/optimize" },
           { label: "anofox-decide", slug: "integrate/decide" },
+          { label: "Python and R", slug: "integrate/python-r" },
           { label: "Your own features", slug: "integrate/extend" },
         ] },
         { label: "Reference", items: [

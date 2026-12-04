@@ -23,6 +23,8 @@ import { plots } from "./gallery-plots.mjs";
 const site = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(site, "..");
 const src = path.join(site, "showcase", "gallery");
+// generated pages: "Edit page" goes to their source, not the generated file (#1017 P5)
+const EDIT = "https://github.com/DataZooDE/anofox-visualization/edit/master/";
 const out = path.join(site, "src", "content", "docs", "gallery");
 const pics = path.join(site, "src", "assets", "gallery");
 const plotPics = path.join(site, "src", "assets", "plots");
@@ -179,6 +181,7 @@ for (const p of pages) {
   put(`${p.slug}.mdx`, [
     "---",
     `title: ${JSON.stringify(p.title)}`,
+    `editUrl: ${EDIT}website/showcase/gallery/${p.slug}.sql`,
     `description: ${JSON.stringify(p.lead.replace(/`/g, ""))}`,
     "tableOfContents: false",
     "sidebar:",
@@ -228,6 +231,7 @@ for (const [ext, list] of Object.entries(plots)) {
   put(`${ext}.mdx`, [
     "---",
     `title: ${JSON.stringify("What " + extNames[ext] + " draws")}`,
+    `editUrl: ${EDIT}website/scripts/gallery-plots.mjs`,
     `description: ${JSON.stringify(`The plots anofox-visualization draws from ${extNames[ext]}'s results — one anofox_plot call each.`)}`,
     "tableOfContents: false",
     "sidebar:",

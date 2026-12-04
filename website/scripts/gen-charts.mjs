@@ -21,6 +21,7 @@ import { examples } from "./examples.mjs";
 const root = path.resolve(import.meta.dirname, "..", "..");
 const site = path.resolve(import.meta.dirname, "..");
 const out = path.join(site, "src", "content", "docs", "build", "charts");
+const EDIT = "https://github.com/DataZooDE/anofox-visualization/edit/master/";
 const thumbs = path.join(site, "src", "assets", "charts");
 const mode = process.argv[2] || "";
 
@@ -132,6 +133,8 @@ for (const k of kinds) {
     "---",
     `title: ${JSON.stringify(s.title || "::" + k.name)}`,
     `description: ${JSON.stringify(cap(k.desc.replace(/`/g, "")))}`,
+    // generated: "Edit page" goes to the source of its text (#1017 P5)
+    `editUrl: ${EDIT}website/scripts/chart-shapes.mjs`,
     "sidebar:",
     `  label: "${k.name.toLowerCase()}"`,
     "---",
@@ -170,6 +173,7 @@ for (const k of kinds) {
 const idx = [
   "---",
   "title: Charts",
+  `editUrl: ${EDIT}website/scripts/gen-charts.mjs`,
   "description: Every chart kind, grouped by what it shows — one page each with the data it needs and a panel to edit in the builder.",
   "sidebar:",
   "  label: All charts",
