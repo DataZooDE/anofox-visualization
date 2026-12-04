@@ -4,7 +4,7 @@
 //! function, so the browser (wasm), the CLI and the servers read a report
 //! the same way:
 //!
-//! ```text
+//! ~~~text
 //! ---                                  -- @title Churn review
 //! title: Churn review                  -- @layout story
 //! author: Customer team                -- @param region [EU, US] = EU
@@ -17,7 +17,7 @@
 //! #| fig-cap: Churn by month           #| include: false    → setup only, no caption
 //! SELECT month::XAXIS, churn::LINECHART FROM t;
 //! ```
-//! ```
+//! ~~~
 //!
 //! Front matter is a small YAML subset: `key: value` (quoted or not),
 //! `key: [a, b]`, `key:` with `- item` lines or a `|` block, and one nested

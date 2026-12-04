@@ -6,6 +6,7 @@ date: 2026-12-04
 abstract: |
   Revenue grew in every region; the West grew fastest.
   The numbers below are computed when the report renders.
+group: Sales & customers
 tags: [report, sales]
 params:
   region: [All, North, South, West]
