@@ -1,0 +1,50 @@
+---
+// #1017 P5: a page's own banner, then a note on docs that aren't the latest
+// release: master's (/next/) or an older release's. Filled from
+// <root>versions.json at run time (see VersionSelect.astro).
+import Default from "@astrojs/starlight/components/Banner.astro";
+
+const version = import.meta.env.PUBLIC_SITE_VERSION ?? "dev";
+const root = import.meta.env.PUBLIC_SITE_ROOT ?? "/anofox-visualization/";
+---
+
+<Default />
+<div class="dz-version-note" hidden data-pagefind-ignore data-version={version} data-root={root}></div>
+
+<script>
+  const note = document.querySelector<HTMLDivElement>(".dz-version-note");
+  if (note) {
+    const { version, root = "/" } = note.dataset;
+    fetch(root + "versions.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((v: { latest?: string } | null) => {
+        if (!v?.latest || !version || version === v.latest || version === "dev") return;
+        const latest = document.createElement("a");
+        latest.href = root;
+        latest.textContent = v.latest;
+        note.append(
+          version === "next"
+            ? "You're reading the docs for master, which is not released yet. The latest release is "
+            : `You're reading the docs for ${version}. The latest release is `,
+          latest,
+          ".",
+        );
+        note.hidden = false;
+      })
+      .catch(() => {});
+  }
+</script>
+
+<style>
+  .dz-version-note {
+    padding: 0.5rem var(--sl-nav-pad-x);
+    background: var(--sl-color-accent-low);
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-sm);
+    text-align: center;
+  }
+  .dz-version-note a {
+    color: var(--sl-color-text-accent);
+    font-weight: 600;
+  }
+</style>

@@ -1,0 +1,79 @@
+---
+// #1017 P5: the docs version picker, before the social icons in the header.
+// The versions come from <root>versions.json, written when Pages deploys
+// (scripts/release/pages-versions.sh): {latest, older: [tags]}. Read at run
+// time, so a version built today still lists the releases after it. Hidden
+// where there is no versions.json (local dev, a preview).
+import Default from "@astrojs/starlight/components/SocialIcons.astro";
+
+const version = import.meta.env.PUBLIC_SITE_VERSION ?? "dev";
+const root = import.meta.env.PUBLIC_SITE_ROOT ?? "/anofox-visualization/";
+const base = import.meta.env.BASE_URL;
+---
+
+<label class="dz-version" hidden data-version={version} data-root={root} data-base={base}>
+  <span class="sr-only">Docs version</span>
+  <select autocomplete="off"></select>
+</label>
+<Default />
+
+<script>
+  type Versions = { latest: string; older?: string[] };
+  // the header and the phone menu each render one picker
+  const boxes = [...document.querySelectorAll<HTMLLabelElement>(".dz-version")];
+  const first = boxes[0]?.dataset;
+  if (first) {
+    const { version, root = "/", base = "/" } = first;
+    fetch(root + "versions.json")
+      .then((r) => (r.ok ? (r.json() as Promise<Versions>) : null))
+      .then((v) => {
+        if (!v?.latest) return;
+        const opts = [
+          { key: v.latest, label: `${v.latest} (latest)`, href: root },
+          { key: "next", label: "next (unreleased)", href: root + "next/" },
+          ...(v.older ?? []).map((t) => ({ key: t, label: t, href: `${root}${t}/` })),
+        ];
+        // an older version no longer kept is still where the reader is
+        if (version && !opts.some((o) => o.key === version)) opts.push({ key: version, label: version, href: base });
+        for (const box of boxes) {
+          const select = box.querySelector("select");
+          if (!select) continue;
+          for (const o of opts) select.add(new Option(o.label, o.href, false, o.key === version));
+          box.hidden = false;
+          select.addEventListener("change", async () => {
+            // the same page in the chosen version, else that version's start
+            const rel = location.pathname.startsWith(base) ? location.pathname.slice(base.length) : "";
+            const target = select.value + rel;
+            const ok = rel && (await fetch(target, { method: "HEAD" }).then((r) => r.ok, () => false));
+            location.href = (ok ? target : select.value) + location.hash;
+          });
+        }
+      })
+      .catch(() => {});
+  }
+</script>
+
+<style>
+  .dz-version {
+    display: flex;
+    align-items: center;
+    margin-inline-end: 0.5rem;
+  }
+  .dz-version[hidden] {
+    display: none;
+  }
+  .dz-version select {
+    font: inherit;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-2);
+    background: transparent;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 999px;
+    padding: 0.15rem 0.6rem;
+    cursor: pointer;
+  }
+  .dz-version select:hover {
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-gray-3);
+  }
+</style>

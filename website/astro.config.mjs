@@ -59,6 +59,11 @@ export default defineConfig({
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/DataZooDE/anofox-visualization" }],
       editLink: { baseUrl: "https://github.com/DataZooDE/anofox-visualization/edit/master/website/" },
       customCss: ["./src/styles/theme.css", "./src/styles/landing.css"],
+      // #1017 P5: the docs version picker and the "not the latest release" note
+      components: {
+        SocialIcons: "./src/components/VersionSelect.astro",
+        Banner: "./src/components/VersionBanner.astro",
+      },
       lastUpdated: false,
       sidebar: [
         { label: "Start", items: [
