@@ -44,6 +44,7 @@ import init, {
   threshold_rules,
   dashboard_meta,
   report_to_dashboard,
+  dashboard_to_report,
   lint_step,
   version as wasmVersion,
   AskSession,
@@ -1381,6 +1382,7 @@ function syncHL() {
   }
   if ($("tab-sql")) $("tab-sql").textContent = report ? "Report" : "SQL";
   $("dash-name").placeholder = report ? "Untitled report" : "Untitled dashboard";
+  if ($("to-report")) $("to-report").hidden = report || servedMode || !v.trim();
   $("sql").setAttribute("aria-label", report ? "Report (Markdown with SQL chunks)" : "Dashboard SQL");
   hl.scrollTop = $("sql").scrollTop;
   hl.scrollLeft = $("sql").scrollLeft;
@@ -6151,6 +6153,14 @@ function wireReports() {
     if (r) rpLoad(r.key, r.sql);
   };
   $("rp-new").onclick = () => rpLoad("draft", REPORT_TEMPLATE);
+  // → Report (#1479): the builder's dashboard as a new report, unsaved; the
+  // dashboard stays as it is (one way: a report doesn't turn back)
+  $("to-report").onclick = () => {
+    const md = dashboard_to_report($("sql").value);
+    setMode("reports");
+    rpLoad("draft", md);
+    rpSay("made from the dashboard — not saved yet (Ctrl/⌘+S)");
+  };
   $("rp-save").onclick = rpSave;
   $("rp-pdf").onclick = rpPdf;
 }
