@@ -642,7 +642,8 @@ jobs:
     runs-on: ubuntu-24.04
     # ~18 min on master after #934 (its waits allow 120 s per assistant
     # script); 20 cut green runs off mid-step (#935, #938).
-    timeout-minutes: 30
+    # 40: the PDF and Reports checks (#1479) took it past 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
