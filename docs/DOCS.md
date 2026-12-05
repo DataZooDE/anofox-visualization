@@ -4953,6 +4953,19 @@ The app opens in **View** (the dashboard); **✎ Edit** — or `?mode=edit` in t
 URL — shows the SQL editor, and makes the dashboard name and logo in the header
 editable in place (see *Themes, dark mode, branding and locale*).
 
+**⫼ Split** (#1471) — or `?mode=split` — is Edit with the dashboard rendering
+again about 0.6 s after you stop typing; the last rendering stays until the new
+one is drawn, a statement that fails shows its error in its own panel, and setup
+statements you didn't change aren't run again. The editor stays beside the
+document while the page scrolls it. In a story (or a report), the part the
+cursor is in scrolls into view, and a click on a part's heading puts the cursor
+at its source (`#` heading or `::TAB`). Split or plain Edit is remembered per
+browser. A report (`report.md`, #1468) stays Markdown in the editor — front
+matter, headings and its `{sql}` chunks highlighted — and is compiled to its
+story when it runs; **Check** checks the compiled dashboard (its findings can't
+jump to a line of the Markdown). Text the assistant applied runs only on
+**Run**, never while you type. Not on a locked server.
+
 **Check** (above the editor) lints the SQL in the page with the same
 diagnostics as `dashboard --check`: each statement runs in a scratch session of
 DuckDB-Wasm (its own in-memory database, so the page's tables are never

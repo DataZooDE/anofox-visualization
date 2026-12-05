@@ -719,6 +719,13 @@ jobs:
       - name: Telemetry e2e (no request to a telemetry or unexpected host)
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/telemetry-e2e.mjs --url http://127.0.0.1:8947/
 
+      # scripts/split-editor-e2e.mjs (#1471): ⫼ Split re-renders as you
+      # type — a report's title, a new part, a failing statement in its own
+      # panel, heading → source, the editor in view while scrolling.
+      - name: Split editor e2e (#1471)
+        timeout-minutes: 5
+        run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/split-editor-e2e.mjs --url http://127.0.0.1:8947/
+
       # scripts/examples-e2e.mjs (#891): every sidebar example, every tab and
       # sub-tab — no error card, no page error, no chart whose data marks are
       # all uninked (#872, #874 slipped through before). ~2.5 min.

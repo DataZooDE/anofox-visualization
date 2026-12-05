@@ -1182,7 +1182,7 @@ function exampleEntry(sql, meta, fallback) {
 function addExample(sql, fallback) {
   let meta = null;
   try {
-    meta = JSON.parse(dashboard_meta(sql));
+    meta = JSON.parse(dashboard_meta(scriptOf(sql)));
   } catch (_) {
     /* unreadable header: the example is ungrouped */
   }
@@ -1270,8 +1270,9 @@ async function loadFileSamples() {
         const r = await fetch(url);
         if (!r.ok) return null;
         const text = await r.text();
-        // #1468: a report (.md / .qmd) is compiled to its story dashboard
-        return /\.q?md$/i.test(url) ? report_to_dashboard(text) : text;
+        // #1468: a report (.md / .qmd) keeps its Markdown — the editor shows
+        // it; scriptOf() compiles it where it runs (#1471)
+        return text;
       } catch (_) {
         return null; /* offline / file:// — skip the example */
       }
@@ -1284,6 +1285,17 @@ async function loadFileSamples() {
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => ($("status").textContent = t);
+
+// #1471: the editor holds a dashboard's SQL or a report's Markdown
+// (report.md, #1468): front matter first, or a ```{sql} chunk. A report is
+// compiled to its story dashboard wherever the editor's text is run, linted
+// or read for its header; the editor keeps the Markdown.
+function isReport(text) {
+  return /^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\r?\n)*?---[ \t]*(?:\r?\n|$)/.test(text) || /^```\{sql\}/m.test(text);
+}
+function scriptOf(text) {
+  return isReport(text) ? report_to_dashboard(text) : text;
+}
 
 // SQL syntax highlighting for the editor overlay (no dependency).
 const SQL_KW =
@@ -1304,11 +1316,35 @@ function highlightSQL(code) {
   }
   return out + "\n";
 }
+// A report's Markdown (#1471): headings, front matter and chunk fences
+// marked, the SQL inside ```{sql} chunks highlighted as SQL.
+function highlightReport(code) {
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  const lines = code.split("\n");
+  let out = "",
+    fence = null, // "sql" inside a ```{sql} chunk, "code" in another fence
+    front = /^\uFEFF?---\s*$/.test(lines[0] || "");
+  lines.forEach((l, i) => {
+    const nl = i < lines.length - 1 ? "\n" : "";
+    if (front && i > 0 && /^---\s*$/.test(l)) {
+      front = false;
+      out += `<span class="com">${esc(l)}</span>${nl}`;
+    } else if (front) out += `<span class="com">${esc(l)}</span>${nl}`;
+    else if (/^```/.test(l)) {
+      fence = fence ? null : /^```\{sql\b/i.test(l) ? "sql" : "code";
+      out += `<span class="role">${esc(l)}</span>${nl}`;
+    } else if (fence === "sql") out += (/^#\|/.test(l) ? `<span class="com">${esc(l)}</span>` : highlightSQL(l).replace(/\n$/, "")) + nl;
+    else if (!fence && /^#{1,6}\s/.test(l)) out += `<span class="kw">${esc(l)}</span>${nl}`;
+    else out += esc(l) + nl;
+  });
+  return out + "\n";
+}
 function syncHL() {
   const hl = $("hl");
   if (!hl) return;
   lintStale();
-  hl.innerHTML = highlightSQL($("sql").value);
+  const v = $("sql").value;
+  hl.innerHTML = isReport(v) ? highlightReport(v) : highlightSQL(v);
   hl.scrollTop = $("sql").scrollTop;
   hl.scrollLeft = $("sql").scrollLeft;
 }
@@ -2996,8 +3032,27 @@ async function boot() {
     if (v && chromeStmt($("sql").value, "DASHBOARD_TITLE") && withTitleSql($("sql").value, v) !== $("sql").value)
       editChrome("DASHBOARD_TITLE", v, null);
   });
-  $("mode-edit").onclick = () => setMode("edit");
+  $("mode-edit").onclick = () => {
+    splitPref(false);
+    setMode("edit");
+  };
+  $("mode-split").onclick = () => {
+    splitPref(true);
+    setMode("split");
+  };
   $("mode-view").onclick = () => setMode("view");
+  if (servedMode) $("mode-split").hidden = true;
+  // the cursor's part scrolls the rendering to it, a part's heading there
+  // moves the cursor to its source (#1471)
+  for (const ev of ["click", "keyup"]) $("sql").addEventListener(ev, liveScrollToCaret);
+  document.addEventListener("click", (e) => {
+    if (!document.body.classList.contains("mode-split")) return;
+    const h = e.target.closest?.(".dash.dp-story h2.story-h");
+    if (!h || e.target.closest("a")) return;
+    const panes = [...h.closest(".dash").querySelectorAll(":scope > .tabwrap > .tabpane")];
+    const i = panes.indexOf(h.closest(".tabpane"));
+    if (i >= 0) liveJumpToPart(i + 1);
+  });
   $("side-explore").onclick = () => setMode(bodyMode() === "explore" ? "edit" : "explore");
   wireExplore();
   wireImport();
@@ -3060,7 +3115,8 @@ async function boot() {
   // without ::FIT, ?fit=0 never fits (phones never do either way).
   if (["0", "1"].includes(params.get("fit"))) dpFitParam = params.get("fit");
   // Start on the dashboard (View); ✎ Edit — or ?mode=edit — opens the editor.
-  setMode(params.get("mode") === "edit" ? "edit" : "view");
+  if (params.get("mode") === "split") splitPref(true);
+  setMode(["edit", "split"].includes(params.get("mode")) ? "edit" : "view");
   const servedSql = served && typeof served.sql === "string" ? served.sql : null;
   const hashSql = decodeHashSql();
   const wantDash = params.get("dashboard");
@@ -3198,6 +3254,7 @@ async function boot() {
     // as the exact original text.
     else if (heldTexts.has(v) || editorHeldByStatement(v)) armHold();
     assistUiSync();
+    liveRunSoon();
   });
   // sec-review-272 H-1: the editor's own explicit "run this" shortcut —
   // the other half of clearApplyHold()'s escape hatch, next to the #run
@@ -3300,7 +3357,8 @@ async function runLint() {
     return;
   }
   const tok = ++lintState.tok;
-  const script = $("sql").value;
+  // a report is checked as the dashboard it compiles to (#1471)
+  const script = scriptOf($("sql").value);
   const btn = $("lint-run");
   const say = (html) => ($("lint-status").innerHTML = html);
   btn.disabled = true;
@@ -3373,7 +3431,7 @@ function lintShow(res) {
 // The editor changed since the check: the list stays, dimmed, until the next one.
 function lintStale() {
   if (lintState.script == null || !$("lint")) return;
-  const stale = $("sql").value !== lintState.script;
+  const stale = scriptOf($("sql").value) !== lintState.script;
   $("lint").classList.toggle("stale", stale);
   const st = $("lint-status");
   if (stale && !st.querySelector(".lint-again")) st.insertAdjacentHTML("beforeend", '<span class="lint-again"> · edited since — Check again</span>');
@@ -3382,6 +3440,9 @@ function lintStale() {
 function lintJump(n) {
   const ta = $("sql");
   const code = ta.value;
+  // a report's statements are its compiled SQL's, not lines of the
+  // Markdown: no place to jump to (#1471)
+  if (isReport(code)) return;
   // After an edit the check's offsets are old: plan the current text instead.
   let spans = lintState.spans;
   if (code !== lintState.script) {
@@ -5657,15 +5718,123 @@ function bodyMode() {
 function setMode(m) {
   if (m === "explore" && servedMode) m = "view"; // a locked server never exposes Explore (no SQL endpoint)
   if (m === "explore" && preview) previewExit({ rerun: false }); // #244: leaving edit exits the preview
-  document.body.classList.remove("mode-view", "mode-explore");
+  // #1471: Split is Edit with the dashboard re-rendering as you type
+  // (bodyMode() stays "edit"); editing opens the way it was left
+  if (m === "edit" && splitPref()) m = "split";
+  if (m === "split" && servedMode) m = "edit";
+  document.body.classList.remove("mode-view", "mode-explore", "mode-split");
   if (m === "view") document.body.classList.add("mode-view");
   else if (m === "explore") document.body.classList.add("mode-explore");
+  else if (m === "split") document.body.classList.add("mode-split");
   $("mode-edit").classList.toggle("active", m === "edit");
+  $("mode-split").classList.toggle("active", m === "split");
   $("mode-view").classList.toggle("active", m === "view");
   $("side-explore").classList.toggle("active", m === "explore");
   document.querySelectorAll(".dash .dp-title[data-title]").forEach(paintHeadTitle);
   if (m === "explore") loadCatalog();
   assistUiSync();
+}
+
+// ---- Split: the dashboard re-renders as you type (#1471) ----
+const SPLIT_KEY = "dp_edit_split";
+// Edit beside a live rendering, remembered per browser; `on` sets it.
+function splitPref(on) {
+  try {
+    if (on !== undefined) localStorage.setItem(SPLIT_KEY, on ? "1" : "0");
+    return localStorage.getItem(SPLIT_KEY) === "1";
+  } catch (_) {
+    return !!on;
+  }
+}
+let liveTimer = null;
+let liveSetup = null; // the setup statements the last live run executed
+// After a pause in typing, run the editor's text. Never while a proposal is
+// previewed or held (the assistant's text runs only on Run, #244): run()
+// refuses a held text by itself, this doesn't even ask.
+function liveRunSoon(ms = 600) {
+  clearTimeout(liveTimer);
+  if (!document.body.classList.contains("mode-split")) return;
+  liveTimer = setTimeout(liveRun, ms);
+}
+function liveRun() {
+  if (preview || applyHold || servedMode || !document.body.classList.contains("mode-split")) return;
+  let stmts;
+  try {
+    stmts = JSON.parse(plan(scriptOf($("sql").value)));
+  } catch (e) {
+    // the last rendering stays; say why this one didn't
+    status(`not rendered: ${String(e).replace(/^Error:\s*/, "")}`);
+    return;
+  }
+  // setup unchanged (the same statements as last time): skip it, as a
+  // cross-filter re-run does — the tables it made are still there
+  const setup = stmts
+    .filter((s) => s.setup)
+    .map((s) => s.sql)
+    .join("\n;\n");
+  const fresh = setup !== liveSetup;
+  liveSetup = setup;
+  run(fresh);
+}
+// Where the source of part `n` (from 1) starts in the editor's text: the
+// n-th `#` heading of a report (outside code fences), the n-th ::TAB
+// statement of a SQL story; -1 when there is none.
+function partSourceAt(text, n) {
+  if (isReport(text)) {
+    let fence = false,
+      at = 0,
+      k = 0;
+    for (const l of text.split("\n")) {
+      if (/^```/.test(l)) fence = !fence;
+      else if (!fence && /^#\s/.test(l) && ++k === n) return at;
+      at += l.length + 1;
+    }
+    return -1;
+  }
+  const re = /::TAB\b/gi;
+  let m,
+    k = 0;
+  while ((m = re.exec(text))) {
+    if (++k === n) return text.lastIndexOf(";", m.index) + 1;
+  }
+  return -1;
+}
+// A click on a part's heading in the rendering puts the editor's cursor at
+// that part's source and scrolls it into view (#1471).
+function liveJumpToPart(n) {
+  const ta = $("sql");
+  let at = partSourceAt(ta.value, n);
+  if (at < 0) return;
+  while (/\s/.test(ta.value[at] || "") && at < ta.value.length) at++;
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(at, at);
+  // the overlay has the textarea's layout: measure the line there
+  const hl = $("hl");
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  hl.innerHTML = esc(ta.value.slice(0, at)) + '<mark class="lint-mark">&#8203;</mark>' + esc(ta.value.slice(at));
+  const mark = hl.querySelector(".lint-mark");
+  if (mark) ta.scrollTop = Math.max(0, mark.offsetTop - 24);
+  syncHL();
+  liveScrollToCaret.last = n;
+}
+// The part the cursor is in (the n-th `#` heading of a report, the n-th
+// ::TAB of a SQL story) scrolls into view in a story's rendering.
+function liveScrollToCaret() {
+  if (!document.body.classList.contains("mode-split")) return;
+  const ta = $("sql");
+  const before = ta.value.slice(0, ta.selectionStart);
+  let n = 0;
+  if (isReport(ta.value)) {
+    let fence = false;
+    for (const l of before.split("\n")) {
+      if (/^```/.test(l)) fence = !fence;
+      else if (!fence && /^#\s/.test(l)) n++;
+    }
+  } else n = (before.match(/::TAB\b/gi) || []).length;
+  if (n === 0 || n === liveScrollToCaret.last) return;
+  liveScrollToCaret.last = n;
+  const part = document.querySelector(`.dash.dp-story #part-${n}`);
+  if (part) part.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 // ---- Explore data (#97): catalog, column cards, charts, starter dashboards ----
@@ -7208,7 +7377,7 @@ function tourSeenViaState(id) {
 // like `runOnce`'s own `pv ? pv.sql : $("sql").value` with `pv` falsy.
 function currentTourMeta() {
   try {
-    return JSON.parse(dashboard_meta($("sql").value));
+    return JSON.parse(dashboard_meta(scriptOf($("sql").value)));
   } catch (_) {
     return null;
   }
@@ -10866,11 +11035,11 @@ async function runOnce(fresh = true, pv = preview) {
     // previewed, the plan is built from its SQL instead, never the editor's.
     // `pv`, not the live `preview` (sec-review-272-rereview H-1R): see above.
     // #1156: a module this build lacks (::REQUIRES) — say so, run nothing
-    const needs = missing_modules(pv ? pv.sql : $("sql").value);
+    const needs = missing_modules(pv ? pv.sql : scriptOf($("sql").value));
     if (needs) throw new Error(needs);
-    stmts = JSON.parse(plan(pv ? pv.sql : $("sql").value));
+    stmts = JSON.parse(plan(pv ? pv.sql : scriptOf($("sql").value)));
     stmts.forEach((s, i) => (s.i = i)); // the plan index (served requests name it)
-    dpRanScript = pv ? null : $("sql").value; // #195 M2-5: what Ask asks about
+    dpRanScript = pv ? null : scriptOf($("sql").value); // #195 M2-5: what Ask asks about
     dpRanStmts = pv ? null : stmts;
   } catch (e) {
     grid.replaceChildren();
@@ -10880,10 +11049,10 @@ async function runOnce(fresh = true, pv = preview) {
   // default, read once per run — a panel's own ::MARKDOWN_STYLE (or
   // ::CALLOUT, which always draws 'callout') overrides it. See
   // resolveMdStyle() / mdStyleDefault().
-  const dpMdStyleDefault = mdStyleDefault(pv ? pv.sql : $("sql").value);
+  const dpMdStyleDefault = mdStyleDefault(pv ? pv.sql : scriptOf($("sql").value));
   // #1367: `-- @layout story` — tabs become sections one after another
   // (headings; the tab bar is their table of contents), see storyOn().
-  const dpStory = storyOn(pv ? pv.sql : $("sql").value);
+  const dpStory = storyOn(pv ? pv.sql : scriptOf($("sql").value));
   markPending(grid, stmts, fresh);
   if (fresh) {
     dpSetupRan = new Map();
@@ -13037,7 +13206,7 @@ async function runOnce(fresh = true, pv = preview) {
   }
   dash._shape = shape;
   dash.classList.toggle("dp-story", dpStory);
-  storyChrome(dash, dpStory, pv ? pv.sql : $("sql").value);
+  storyChrome(dash, dpStory, pv ? pv.sql : scriptOf($("sql").value));
   if (dpStory) requestAnimationFrame(() => storyStartAt(dash));
   for (const img of candidateBlobImgs) if (!img.isConnected) URL.revokeObjectURL(img.dataset.anofoxBlob);
   // #554 review (N2): mark this run's own sweep as having happened, so a
@@ -13073,7 +13242,7 @@ async function runOnce(fresh = true, pv = preview) {
   // runs). #401: the in-page bar is opt-in — off unless this dashboard's own
   // header says `-- @astables on` (astablesBarOn()); the toolbar's ⋯ menu
   // item (#astables-toggle) always toggles the feature either way.
-  const wantBar = astablesBarOn(pv ? pv.sql : $("sql").value);
+  const wantBar = astablesBarOn(pv ? pv.sql : scriptOf($("sql").value));
   const a11yBar = dash.querySelector(".dp-a11y-bar");
   if (wantBar && !a11yBar) {
     const bar = document.createElement("div");
