@@ -99,6 +99,12 @@ try {
   await typeAt(s3.indexOf("in 2026") + "in 2026".length, " (not live)");
   await p.waitForTimeout(2000);
   check((await p.textContent(".dash .story-title")) === title, "✎ Edit renders only on Run");
+  // Ctrl/⌘+S saves the dashboard (not the browser's "save page")
+  await p.fill("#dash-name", "Saved with Ctrl S");
+  await p.focus("#sql");
+  await p.keyboard.press("Control+s");
+  check(await until(() => /saved/.test(document.querySelector("#status").textContent)), "Ctrl+S saves the dashboard");
+
   // the editor says what it holds; ＋ Report starts a report from a template
   check((await p.textContent("#src-kind")) === "Markdown", "the editor is labelled Markdown for a report");
   await p.click("#side-new-report");

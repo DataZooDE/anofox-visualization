@@ -810,6 +810,12 @@ pub fn threshold_rules(spec: &str) -> String {
     crate::thresholds::table_json(spec)
 }
 
+/// A dashboard's SQL as a report's Markdown (#1479, one way only).
+#[wasm_bindgen]
+pub fn dashboard_to_report(sql: &str) -> String {
+    crate::report::dashboard_to_md(sql)
+}
+
 /// A report (`report.md`, #1468) compiled to its story dashboard SQL.
 #[wasm_bindgen]
 pub fn report_to_dashboard(md: &str) -> String {

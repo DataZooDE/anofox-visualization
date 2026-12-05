@@ -44,6 +44,7 @@ import init, {
   threshold_rules,
   dashboard_meta,
   report_to_dashboard,
+  dashboard_to_report,
   lint_step,
   version as wasmVersion,
   AskSession,
@@ -1381,6 +1382,7 @@ function syncHL() {
   }
   if ($("tab-sql")) $("tab-sql").textContent = report ? "Report" : "SQL";
   $("dash-name").placeholder = report ? "Untitled report" : "Untitled dashboard";
+  if ($("to-report")) $("to-report").hidden = report || servedMode || !v.trim();
   $("sql").setAttribute("aria-label", report ? "Report (Markdown with SQL chunks)" : "Dashboard SQL");
   hl.scrollTop = $("sql").scrollTop;
   hl.scrollLeft = $("sql").scrollLeft;
@@ -3068,6 +3070,17 @@ async function boot() {
     $("sql").focus();
   };
   $("save").onclick = saveDash;
+  // Ctrl/⌘+S saves what you are editing — the report on 📄 Reports, else
+  // the dashboard — instead of the browser saving the page. Not on a locked
+  // server (nothing to save there) nor in Explore.
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "s") return;
+    if (servedMode || document.body.classList.contains("embed") || bodyMode() === "explore") return;
+    if (document.querySelector(".dp-dialog")) return; // a dialog (e.g. "replace?") answers first
+    e.preventDefault();
+    if (bodyMode() === "reports") rpSave();
+    else void saveDash();
+  });
   // One name: renaming in the toolbar renames the page title (::DASHBOARD_TITLE,
   // when the SQL has one); saving keeps the two together too.
   $("dash-name").addEventListener("change", () => {
@@ -6040,14 +6053,14 @@ async function rpRender() {
     view.classList.remove("stale");
     return rpSay(`not typeset: ${String(e?.message || e)}`);
   }
-  rpShow(pages);
+  rpShow(pages, script);
   rpErrors(errors);
   view.classList.remove("stale");
   rpSay(`typeset in ${Math.round(performance.now() - t0)} ms`);
   rp.last = { script, results };
 }
 // swap in only the pages that changed (no flicker while typing)
-function rpShow(pages) {
+function rpShow(pages, script) {
   const box = $("rp-pages");
   pages.forEach((svg, i) => {
     let el = box.children[i];
@@ -6061,7 +6074,13 @@ function rpShow(pages) {
   });
   while (box.children.length > pages.length) box.lastElementChild.remove();
   rp.shown = pages;
-  $("rp-count").textContent = `${pages.length} page${pages.length === 1 ? "" : "s"} · A4`;
+  // what it is: slides (`-- @format slides`) or pages on a paper
+  const slides = /^\s*--\s*@format\s+slides\s*$/im.test(script);
+  const paper = (/^\s*--\s*@paper\s+(\S+)/im.exec(script) || [])[1] || "a4";
+  $("rp-count").textContent = slides
+    ? `${pages.length} slide${pages.length === 1 ? "" : "s"} · 16:9`
+    : `${pages.length} page${pages.length === 1 ? "" : "s"} · ${paper.toUpperCase().replace("US-LETTER", "US Letter")}`;
+  $("rp-pages").classList.toggle("is-slides", slides);
 }
 function rpErrors(errors) {
   const ul = $("rp-errors");
@@ -6134,6 +6153,14 @@ function wireReports() {
     if (r) rpLoad(r.key, r.sql);
   };
   $("rp-new").onclick = () => rpLoad("draft", REPORT_TEMPLATE);
+  // → Report (#1479): the builder's dashboard as a new report, unsaved; the
+  // dashboard stays as it is (one way: a report doesn't turn back)
+  $("to-report").onclick = () => {
+    const md = dashboard_to_report($("sql").value);
+    setMode("reports");
+    rpLoad("draft", md);
+    rpSay("made from the dashboard — not saved yet (Ctrl/⌘+S)");
+  };
   $("rp-save").onclick = rpSave;
   $("rp-pdf").onclick = rpPdf;
 }

@@ -7,7 +7,7 @@
 // Checks: ?mode=reports opens a report with its pages; typing a long
 // paragraph moves the page break (one page → two); a failing chunk is listed
 // under Problems while the pages stay; Download gives a PDF; Save keeps the
-// report (it is listed as yours).
+// report (it is listed as yours); `format: slides` makes 16:9 slides.
 import { createRequire } from "module";
 import { readFileSync } from "fs";
 
@@ -62,8 +62,19 @@ try {
   const bytes = readFileSync(await dl.path());
   check(bytes.subarray(0, 5).toString() === "%PDF-" && bytes.length > 10000, `Download gives the PDF (${dl.suggestedFilename()}, ${bytes.length} B)`);
 
-  await p.click("#rp-save");
-  check(await until(() => document.querySelector("#rp-pick").selectedOptions[0]?.textContent === "How did the regions do this year?"), "Save keeps it, listed as yours");
+  // format: slides → the same report as 16:9 slides
+  const s2 = await p.inputValue("#rp-src");
+  await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");
+  check(await until(() => /slides · 16:9/.test(document.querySelector("#rp-count").textContent)), "format: slides turns the pages into 16:9 slides");
+
+  await p.keyboard.press("Control+s"); // Ctrl/⌘+S saves, as the button does
+  check(await until(() => document.querySelector("#rp-pick").selectedOptions[0]?.textContent === "How did the regions do this year?"), "Ctrl+S saves it, listed as yours");
+  // → Report: the builder's dashboard becomes a new report, typeset
+  await p.goto(base + "?dashboard=where-do-our-sessions-come-from&mode=edit");
+  await p.waitForSelector(".dash .panel svg", { timeout: 120000 });
+  await p.click("#to-report");
+  check(await until(() => document.body.classList.contains("mode-reports") && document.querySelector("#rp-src").value.startsWith("---\ntitle: Where do our sessions come from?")), "→ Report turns the dashboard into a report's Markdown");
+  check(await until(() => document.querySelectorAll("#rp-pages .rp-page").length >= 1), "… typeset as pages");
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (e) {
   check(false, String(e));

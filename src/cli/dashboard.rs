@@ -733,7 +733,9 @@ fn cmd_render(args: &[String]) {
             }
         }
         let done = dashboard::render_dashboard_doc(&script, &mut p, &o).and_then(|mut doc| {
-            doc.paper = paper;
+            if !paper.is_empty() {
+                doc.paper = paper;
+            }
             write_pdf(&doc, &out).map(|size| (doc.blocks.len(), size))
         });
         match done {

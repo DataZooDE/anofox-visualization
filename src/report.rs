@@ -21,8 +21,9 @@
 //!
 //! Front matter is a small YAML subset: `key: value` (quoted or not),
 //! `key: [a, b]`, `key:` with `- item` lines or a `|` block, and one nested
-//! level of `key: value` lines (`params:`, `format:`). `format` is read by
-//! the renderers (R3+), not here.
+//! level of `key: value` lines (`params:`, `format:`). `format: slides`
+//! (or `slides: true` under `format:`) makes the document slides, a
+//! `paper:` under `format:` (or at the top) its paper (#1479 P4).
 
 use std::collections::BTreeMap;
 
@@ -425,6 +426,30 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
     if let Some(d) = get("description").or_else(|| get("subtitle")) {
         out.push(format!("-- @description {}", d.replace('\n', " ")));
     }
+    // #1479 P4: slides and the paper, as header lines the renderers read
+    let fmt = meta.get("format");
+    let slides = match fmt {
+        Some(Meta::Text(t)) => t.trim().eq_ignore_ascii_case("slides"),
+        Some(Meta::Map(m)) => {
+            m.get("slides")
+                .is_some_and(|v| matches!(v, Meta::Text(t) if t != "false"))
+                || m.get("type")
+                    .and_then(Meta::text)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("slides"))
+        }
+        _ => false,
+    };
+    if slides {
+        out.push("-- @format slides".into());
+    }
+    let paper = match fmt {
+        Some(Meta::Map(m)) => m.get("paper").and_then(Meta::text),
+        _ => None,
+    }
+    .or_else(|| get("paper"));
+    if let Some(p) = paper {
+        out.push(format!("-- @paper {}", p.trim()));
+    }
     for k in ["group", "tags", "owner"] {
         if let Some(v) = get(k) {
             out.push(format!("-- @{k} {v}"));
@@ -553,6 +578,218 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
         meta,
         warnings,
     }
+}
+
+/// A dashboard as a report (#1479): its `.sql` as `report.md` — the header
+/// as front matter, `::TAB` / `::SUBTAB` / `::SECTION` as `#` / `##`
+/// headings, a plain text (`SELECT '…'::MARKDOWN`) as prose, setup as
+/// `{sql}` chunks with `include: false`, every other statement as a `{sql}`
+/// chunk as written (its comments and `-- @name` kept). One way only: a
+/// report doesn't turn back into a dashboard.
+pub fn dashboard_to_md(script: &str) -> String {
+    use crate::host::serving::parse_dashboard_meta;
+    let meta = parse_dashboard_meta("", script);
+    let yaml = |v: &str| {
+        let v = v.trim();
+        if v.is_empty()
+            || v.contains(": ")
+            || v.contains(" #")
+            || v.starts_with([
+                '"', '\'', '[', '{', '-', '#', '|', '>', '&', '*', '!', '%', '@',
+            ])
+        {
+            format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+        } else {
+            v.to_string()
+        }
+    };
+    let mut out = vec!["---".to_string(), format!("title: {}", yaml(&meta.title))];
+    if let Some(d) = &meta.description {
+        out.push(format!("subtitle: {}", yaml(d)));
+    }
+    for (k, v) in [("author", &meta.author), ("date", &meta.date)] {
+        if let Some(v) = v {
+            out.push(format!("{k}: {}", yaml(v)));
+        }
+    }
+    if let Some(a) = &meta.r#abstract {
+        out.push("abstract: |".into());
+        out.extend(a.lines().map(|l| format!("  {l}").trim_end().to_string()));
+    }
+    if let Some(g) = &meta.group {
+        out.push(format!("group: {}", yaml(g)));
+    }
+    if !meta.tags.is_empty() {
+        out.push(format!("tags: [{}]", meta.tags.join(", ")));
+    }
+    if let Some(o) = &meta.owner {
+        out.push(format!("owner: {}", yaml(o)));
+    }
+    if !meta.params.is_empty() {
+        out.push("params:".into());
+        for p in &meta.params {
+            // the default first: a report's default is its list's first value
+            let mut vals = vec![p.default.clone()];
+            vals.extend(p.allowed.iter().filter(|v| **v != p.default).cloned());
+            out.push(format!("  {}: [{}]", p.name, vals.join(", ")));
+        }
+    }
+    let slides = meta.format.as_deref() == Some("slides");
+    match (slides, &meta.paper) {
+        (false, None) => {}
+        (s, p) => {
+            out.push("format:".into());
+            if s {
+                out.push("  slides: true".into());
+            }
+            if let Some(p) = p {
+                out.push(format!("  paper: {p}"));
+            }
+        }
+    }
+    out.push("---".into());
+
+    // a header line: a `-- @key` line parse_dashboard_meta reads (they went
+    // into the front matter); other comments stay with their statement
+    let header = |l: &str| {
+        let l = l.trim();
+        l.strip_prefix("-- @").is_some_and(|r| {
+            let k: String = r
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            matches!(
+                k.as_str(),
+                "title"
+                    | "nav"
+                    | "id"
+                    | "group"
+                    | "description"
+                    | "owner"
+                    | "certified"
+                    | "order"
+                    | "tags"
+                    | "refresh"
+                    | "astables"
+                    | "markdown_style"
+                    | "layout"
+                    | "term"
+                    | "author"
+                    | "date"
+                    | "abstract"
+                    | "format"
+                    | "paper"
+                    | "param"
+                    | "inputs"
+                    | "schema"
+                    | "load"
+                    | "vars"
+            )
+        })
+    };
+    // a literal: `SELECT '<text>'` (and an optional `, '<title>'::TITLE`)
+    let literal = |stmt: &str, role: &str| -> Option<(String, Option<String>)> {
+        let s = stmt.trim().trim_end_matches(';').trim();
+        let rest = s
+            .strip_prefix("SELECT")
+            .or_else(|| s.strip_prefix("select"))?
+            .trim_start();
+        let (text, rest) = quoted(rest)?;
+        let rest = rest.trim_start();
+        let rest = rest.strip_prefix("::")?.trim_start();
+        if !rest.get(..role.len())?.eq_ignore_ascii_case(role) {
+            return None;
+        }
+        let rest = rest[role.len()..].trim_start();
+        if rest.is_empty() {
+            return Some((text, None));
+        }
+        let (title, after) = quoted(rest.strip_prefix(',')?.trim_start())?;
+        let after = after.trim_start().strip_prefix("::")?.trim();
+        after
+            .eq_ignore_ascii_case("TITLE")
+            .then_some((text, Some(title)))
+    };
+    let mut setup: Vec<String> = Vec::new();
+    let flush = |out: &mut Vec<String>, setup: &mut Vec<String>| {
+        if !setup.is_empty() {
+            out.push(String::new());
+            out.push("```{sql}".into());
+            out.push("#| include: false".into());
+            out.append(setup);
+            out.push("```".into());
+        }
+    };
+    for raw in split_statements(script) {
+        let kept: Vec<&str> = raw.lines().filter(|l| !header(l)).collect();
+        let text = kept.join("\n").trim().to_string();
+        let clean = crate::sql::strip_comments(&text);
+        if clean.trim().is_empty() {
+            continue;
+        }
+        let Some(p) = crate::sql::plan(&text).into_iter().next() else {
+            continue;
+        };
+        if p.setup {
+            setup.push(format!("{text};"));
+            continue;
+        }
+        flush(&mut out, &mut setup);
+        let has = |r: crate::Role| p.roles.iter().any(|(_, x)| *x == r);
+        let only = |rs: &[crate::Role]| p.roles.iter().all(|(_, x)| rs.contains(x));
+        use crate::Role as R;
+        if let Some(h) = [(R::Tab, "#"), (R::SubTab, "##"), (R::Section, "##")]
+            .into_iter()
+            .find(|(r, _)| has(*r) && p.roles.len() == 1)
+            .and_then(|(r, h)| literal(&clean, r.token()).map(|(t, _)| (h, t)))
+        {
+            out.push(String::new());
+            out.push(format!("{} {}", h.0, h.1));
+            continue;
+        }
+        if has(R::Markdown) && only(&[R::Markdown, R::Title]) {
+            if let Some((t, title)) = literal(&clean, "MARKDOWN").filter(|(t, _)| !t.contains("{{"))
+            {
+                out.push(String::new());
+                if let Some(title) = title {
+                    out.push(format!("**{title}**"));
+                    out.push(String::new());
+                }
+                out.push(t);
+                continue;
+            }
+        }
+        out.push(String::new());
+        out.push("```{sql}".into());
+        out.push(format!("{text};"));
+        out.push("```".into());
+    }
+    flush(&mut out, &mut setup);
+    out.join("\n") + "\n"
+}
+
+/// A SQL string literal at the start of `s` (`'it''s'`) → its text and the
+/// rest.
+fn quoted(s: &str) -> Option<(String, &str)> {
+    let mut chars = s.char_indices();
+    if chars.next()?.1 != '\'' {
+        return None;
+    }
+    let mut text = String::new();
+    let mut it = chars.peekable();
+    while let Some((i, c)) = it.next() {
+        if c == '\'' {
+            if it.peek().is_some_and(|(_, n)| *n == '\'') {
+                it.next();
+                text.push('\'');
+            } else {
+                return Some((text, &s[i + 1..]));
+            }
+        } else {
+            text.push(c);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -694,6 +931,58 @@ Unknown @fig-nope here.
         assert!(!md_to_dashboard("No notes [^ x] here.")
             .sql
             .contains("Notes"));
+    }
+
+    /// #1479: a dashboard as a report — and that report compiles back to
+    /// the same statements.
+    #[test]
+    fn a_dashboard_becomes_a_report() {
+        let sql = "-- @title Sales: by region\n-- @author Ana\n-- @layout story\n-- @param region [EU, US] = US\nCREATE TEMP TABLE t AS SELECT 1 AS x;\nSELECT 'Results'::TAB;\nSELECT 'It''s up.'::MARKDOWN;\n-- a comment that stays\n-- @name fig-a\nSELECT x::XAXIS, x::BARCHART FROM t;\nSELECT 'Detail'::SUBTAB;\nSELECT 'Total: {{n}}'::MARKDOWN, count(*) AS n FROM t;\n";
+        let md = dashboard_to_md(sql);
+        assert!(
+            md.starts_with(
+                "---\ntitle: \"Sales: by region\"\nauthor: Ana\nparams:\n  region: [US, EU]\n---\n"
+            ),
+            "{md}"
+        );
+        assert!(
+            md.contains("```{sql}\n#| include: false\nCREATE TEMP TABLE t AS SELECT 1 AS x;\n```"),
+            "{md}"
+        );
+        assert!(md.contains("\n# Results\n\nIt's up.\n"), "{md}");
+        assert!(md.contains("```{sql}\n-- a comment that stays\n-- @name fig-a\nSELECT x::XAXIS, x::BARCHART FROM t;\n```"), "{md}");
+        assert!(
+            md.contains("\n## Detail\n") && md.contains("SELECT 'Total: {{n}}'::MARKDOWN"),
+            "{md}"
+        );
+        assert!(!md.contains("@layout") && !md.contains("@author"), "{md}");
+        // and back: the same statements, in order
+        let back = md_to_dashboard(&md).sql;
+        for want in [
+            "-- @title Sales: by region",
+            "-- @param region [US, EU] = US",
+            "SELECT 'Results'::TAB;",
+            "SELECT 'It''s up.'::MARKDOWN;",
+            "SELECT x::XAXIS, x::BARCHART FROM t;",
+            "SELECT 'Detail'::SUBTAB;",
+        ] {
+            assert!(back.contains(want), "missing {want:?} in\n{back}");
+        }
+    }
+
+    /// #1479 P4: `format: slides` and a paper become header lines.
+    #[test]
+    fn slides_and_paper() {
+        let c = md_to_dashboard("---\ntitle: T\nformat: slides\n---\n# A\n");
+        assert!(c.sql.contains("-- @format slides\n"), "{}", c.sql);
+        let c = md_to_dashboard("---\ntitle: T\nformat:\n  paper: us-letter\n---\n# A\n");
+        assert!(
+            c.sql.contains("-- @paper us-letter\n") && !c.sql.contains("@format"),
+            "{}",
+            c.sql
+        );
+        let c = md_to_dashboard("---\ntitle: T\nformat:\n  slides: true\n---\n# A\n");
+        assert!(c.sql.contains("-- @format slides\n"), "{}", c.sql);
     }
 
     #[test]

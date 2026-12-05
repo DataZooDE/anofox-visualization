@@ -1,4 +1,4 @@
-// A report as a paginated document (#1468 R3). Everything comes from
+// A report as a paginated document (#1468 R3), or as slides (#1479 P4). Everything comes from
 // /doc.json (src/report_pdf.rs, Doc::json) as data: text is never read as
 // markup. Charts are /fig-N.svg.
 
@@ -6,6 +6,8 @@
 #let sans = "Hanken Grotesk"
 #let muted = luma(90)
 #let rule = luma(200)
+// #1479 P4: slides — 16:9, a title slide, a slide per part and section
+#let slides = doc.at("slides", default: false)
 
 #set document(title: doc.title, author: if doc.author == none { () } else { doc.author })
 #set text(font: "Libertinus Serif", size: 10.5pt, lang: doc.lang, hyphenate: true)
@@ -48,6 +50,28 @@
   text(font: sans, size: 12pt, it.body),
 )
 #show outline.entry.where(level: 1): set text(font: sans)
+
+// slides: the same content on 16:9 pages, at a size read from a distance
+#set page(
+  paper: "presentation-16-9",
+  margin: (x: 1.7cm, top: 1.3cm, bottom: 1.4cm),
+  header: none,
+  footer: context {
+    set text(font: sans, size: 9pt, fill: muted)
+    doc.title
+    h(1fr)
+    counter(page).display("1 / 1", both: true)
+  },
+) if slides
+#set text(font: sans, size: 17pt) if slides
+#set par(justify: false, leading: 0.7em) if slides
+#set heading(numbering: none) if slides
+// every part and section starts a slide (the first after the title slide)
+#show heading: it => if slides {
+  pagebreak(weak: true)
+  set text(size: if it.level == 1 { 28pt } else { 22pt })
+  block(below: 0.8em, it.body)
+} else { it }
 
 // ---- inline nodes: a string is text, else {t, c, href?, alt?} ----
 #let inl(n) = {
@@ -103,8 +127,29 @@
   else { n.c.map(inl).join() }
 }
 
-// ---- the title block ----
-#block(below: 1.6em, {
+// ---- the title block (on slides: the title slide) ----
+#if slides {
+  set par(justify: false)
+  v(1fr)
+  text(size: 36pt, weight: "semibold", doc.title)
+  if doc.description != none {
+    v(0.4em)
+    text(size: 18pt, fill: muted, doc.description)
+  }
+  let by = (doc.author, doc.date).filter(x => x != none)
+  if by.len() > 0 {
+    v(0.8em)
+    text(size: 14pt, weight: "semibold", by.join(" · "))
+  }
+  if doc.abstract.len() > 0 {
+    v(0.8em)
+    block(width: 80%, inset: (left: 12pt, y: 3pt), stroke: (left: 2.5pt + rule), {
+      set text(size: 14pt)
+      for p in doc.abstract { par(p) }
+    })
+  }
+  v(1fr)
+} else { block(below: 1.6em, {
   set par(justify: false)
   text(font: sans, size: 22pt, weight: "semibold", doc.title)
   if doc.description != none {
@@ -123,9 +168,9 @@
       for p in doc.abstract { par(p) }
     })
   }
-})
+}) }
 
-#if doc.parts >= 2 {
+#if doc.parts >= 2 and not slides {
   outline(title: text(font: sans, size: 10pt, "Contents"), depth: 2, indent: auto)
   v(1em)
 }
@@ -143,10 +188,11 @@
   }
   else if b.t == "figure" {
     let body = block(width: 100%, breakable: false, above: 1em, below: 1.2em, {
-      image(b.src, width: 100%)
+      // on a slide the chart fits what is left of it
+      if slides { image(b.src, width: 100%, height: 10.5cm, fit: "contain") } else { image(b.src, width: 100%) }
       if b.caption.len() > 0 {
         v(-0.3em)
-        set text(font: sans, size: 8.5pt, fill: muted)
+        set text(font: sans, size: if slides { 12pt } else { 8.5pt }, fill: muted)
         set par(justify: false)
         for n in b.caption {
           if type(n) == dictionary and n.t == "p" { n.c.map(inl).join() } else { blk(n) }
@@ -170,11 +216,11 @@
     let al = b.numeric.map(x => if x { right } else { left })
     let t = table(
       columns: ncol, align: al, stroke: none, inset: (x: 5pt, y: 3.2pt),
-      table.header(..b.heads.map(h => text(font: sans, size: 8pt, weight: "semibold", fill: muted, h))),
+      table.header(..b.heads.map(h => text(font: sans, size: if slides { 12pt } else { 8pt }, weight: "semibold", fill: muted, h))),
       table.hline(stroke: 0.6pt + rule),
-      ..b.rows.flatten().map(c => text(size: 9pt, c)),
+      ..b.rows.flatten().map(c => text(size: if slides { 14pt } else { 9pt }, c)),
       ..if b.totals != none {
-        (table.hline(stroke: 0.6pt + rule),) + b.totals.map(c => text(size: 9pt, weight: "bold", c))
+        (table.hline(stroke: 0.6pt + rule),) + b.totals.map(c => text(size: if slides { 14pt } else { 9pt }, weight: "bold", c))
       } else { () },
     )
     let body = block(width: 100%, above: 0.8em, below: 1.2em, t)

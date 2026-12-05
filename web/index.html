@@ -244,6 +244,7 @@ body.mode-reports #run,body.mode-reports #save,body.mode-reports #cols,body.mode
 .rp-pages{display:flex;flex-direction:column;align-items:center;gap:1.1rem;width:100%}
 .rp-page{width:min(100%,820px);box-shadow:var(--ui-shadow-hi);position:relative}
 .rp-page svg{display:block;width:100%;height:auto}
+.rp-pages.is-slides .rp-page{width:min(100%,960px)}
 .rp-page::after{content:attr(data-n);position:absolute;right:-2.2rem;bottom:.2rem;font-size:.72rem;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 .rp-errors{align-self:stretch;margin:0;padding:.5rem .8rem .5rem 1.8rem;border:1px solid var(--ui-danger);border-radius:8px;background:var(--ui-card);font-size:.82rem}
 .rp-errors li{margin:.15rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -572,7 +573,7 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
       <button id="side-toggle" class="btn2 icon" title="toggle sidebar" aria-controls="sidebar" aria-expanded="true">☰</button>
       <button id="run" disabled>Run ▸</button>
       <input id="dash-name" class="dash-name" placeholder="Untitled dashboard" spellcheck="false">
-      <button id="save" class="btn2" title="save to this browser">Save</button>
+      <button id="save" class="btn2" title="save to this browser (Ctrl/⌘+S)" aria-keyshortcuts="Control+S Meta+S">Save</button>
       <button id="assist-btn" class="btn2" type="button" aria-controls="assist-pane" aria-expanded="false" aria-keyshortcuts="Control+I Meta+I" title="Assistant (Ctrl/⌘+I)" hidden>✦ Assistant</button>
       <span class="tb-spacer"></span>
       <div class="mode-toggle">
@@ -599,6 +600,7 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
           <section class="lint" id="lint" aria-labelledby="lint-run">
             <div class="lint-bar">
               <span id="src-kind" class="src-kind" title="The editor holds a dashboard's SQL">SQL</span>
+              <button id="to-report" class="btn2" type="button" title="Make a report of this dashboard: its SQL as Markdown with SQL chunks, opened in 📄 Reports (the dashboard stays as it is)">→ Report</button>
               <button id="lint-run" class="btn2" type="button" disabled aria-describedby="lint-about">Check</button>
               <label class="lint-opt" title="--strict: design advice and @requires warnings fail the check too"><input type="checkbox" id="lint-strict"> Strict</label>
               <label class="lint-opt" title="the design/* advice (off: --no-design)"><input type="checkbox" id="lint-design" checked> Design advice</label>
@@ -634,7 +636,7 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
           <label class="sr-only" for="rp-pick">Report</label>
           <select id="rp-pick"></select>
           <button id="rp-new" class="btn2" type="button" title="A new report from a template">＋ New</button>
-          <button id="rp-save" class="btn2" type="button" title="Save in this browser (it also shows in My dashboards)">Save</button>
+          <button id="rp-save" class="btn2" type="button" title="Save in this browser, also listed with your dashboards (Ctrl/⌘+S)" aria-keyshortcuts="Control+S Meta+S">Save</button>
           <span id="rp-status" class="rp-status" role="status"></span>
         </div>
         <div class="code">
