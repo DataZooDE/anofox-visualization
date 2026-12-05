@@ -324,6 +324,10 @@ fn attributes(s: &str) -> serde_json::Map<String, Value> {
             "href" | "alt" => {
                 m.insert(key.into(), Value::String(val));
             }
+            // #1479 P3: a ```{=typst} block, raw Typst for the template
+            "data-raw" => {
+                m.insert("raw".into(), Value::String(val));
+            }
             "style" => {
                 if let Some(a) = val.strip_prefix("text-align:") {
                     m.insert("align".into(), Value::String(a.trim().into()));
@@ -560,6 +564,14 @@ mod tests {
                 "x"
             ])
         );
+        // a raw Typst block keeps its marker
+        let r = html_nodes(
+            "<pre class=\"md-raw\" data-raw=\"typst\" hidden><code>#lorem(3)\n</code></pre>",
+        );
+        assert_eq!(
+            Value::Array(r),
+            json!([{"t": "pre", "c": [{"t": "code", "c": ["#lorem(3)\n"]}], "raw": "typst"}])
+        );
         // a table cell keeps its alignment; a stray < stays text
         let t = html_nodes("<td style=\"text-align:right\">1 &lt; 2</td>a < b");
         assert_eq!(
@@ -677,7 +689,7 @@ mod tests {
                 Block::Part("Results".into()),
                 Block::Prose(
                     None,
-                    html_nodes("<p>See <a href=\"#fig-a\">Figure 1</a> and <a href=\"#fig-gone\">Figure 2</a>, *not* markup = #x.</p><blockquote>Quote</blockquote>"),
+                    html_nodes("<p>See <a href=\"#fig-a\">Figure 1</a> and <a href=\"#fig-gone\">Figure 2</a>, *not* markup = #x.</p><blockquote>Quote</blockquote><pre data-raw=\"typst\" hidden><code>#columns(2)[A #colbreak() B]\n#pagebreak()\n</code></pre>"),
                 ),
                 Block::Figure { svg: chart.into(), caption: html_nodes("<p><strong>Figure 1.</strong> Cap</p>"), name: Some("fig-a".into()), kpi: false },
                 Block::Figure { svg: chart.into(), caption: vec![], name: None, kpi: true },

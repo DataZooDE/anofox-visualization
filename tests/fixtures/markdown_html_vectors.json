@@ -160,6 +160,10 @@
   {
    "md": "* not italic\n*really*",
    "html": "<ul><li>not italic</li></ul><p><em>really</em></p>"
+  },
+  {
+   "md": "Text\n\n```{=typst}\n#columns(2)[a <b>]\n```\n",
+   "html": "<p>Text</p><pre class=\"md-raw\" data-raw=\"typst\" hidden><code>#columns(2)[a &lt;b&gt;]\n</code></pre>"
   }
  ]
 }

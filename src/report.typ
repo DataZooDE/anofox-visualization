@@ -108,6 +108,8 @@
   else if t == "blockquote" { quote(block: true, n.c.map(inl).join()) }
   else if t == "pre" {
     let code = n.c.map(x => if type(x) == str { x } else { x.c.filter(y => type(y) == str).join(default: "") }).join(default: "")
+    // ```{=typst}: the report's own Typst markup, as written (#1479 P3)
+    if n.at("raw", default: none) == "typst" { return eval(code, mode: "markup") }
     block(fill: luma(246), inset: 8pt, radius: 3pt, width: 100%, raw(code, block: true))
   }
   else if t == "hr" { line(length: 100%, stroke: 0.5pt + rule) }
