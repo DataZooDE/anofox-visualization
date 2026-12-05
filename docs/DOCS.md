@@ -4953,6 +4953,18 @@ The app opens in **View** (the dashboard); **✎ Edit** — or `?mode=edit` in t
 URL — shows the SQL editor, and makes the dashboard name and logo in the header
 editable in place (see *Themes, dark mode, branding and locale*).
 
+**📄 Reports** (#1479) — or `?mode=reports` — is a page of its own for reports
+(`report.md`: Markdown with `{sql}` chunks): the source on the left and, on the
+right, the document's real pages as the PDF lays them out (page breaks, running
+header, page numbers), typeset again about half a second after you stop typing.
+Its SQL runs in the page's database — setup again only when the setup
+statements changed, each query once per setup — so editing the text only
+re-lays out (typically 0.1–0.5 s). A chunk that fails is listed under the pages
+while the last pages stay; **⤓ PDF** downloads the document, **Save** keeps it
+in this browser (it is listed with your dashboards too), **＋ New** starts from a
+template. The typesetter is the ⤓ PDF one, fetched when the page first opens.
+Not on a locked server.
+
 **⫼ Split** (#1471) — or `?mode=split` — is Edit with the dashboard rendering
 again about 0.6 s after you stop typing; the last rendering stays until the new
 one is drawn, a statement that fails shows its error in its own panel, and setup

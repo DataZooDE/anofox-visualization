@@ -386,27 +386,92 @@ pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
 /// loaded wasm module typesets them).
 #[cfg(feature = "pdf")]
 pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
+    let out = typeset(doc, figures)?;
+    let pdf = typst_pdf::pdf(&out, &typst_pdf::PdfOptions::default())
+        .map_err(|e| format!("PDF: {}", messages(&e)))?;
+    forget_old();
+    Ok(pdf)
+}
+
+/// The document's pages as SVG, one per page as the PDF lays them out
+/// (#1479: the Reports page's live preview).
+#[cfg(feature = "pdf")]
+pub fn svg_pages(doc: &Doc) -> Result<Vec<String>, String> {
+    let out = typeset(&doc.json(), &doc.figures())?;
+    let opts = typst_svg::SvgOptions::default();
+    let pages = out
+        .pages()
+        .iter()
+        .map(|p| typst_svg::svg(p, &opts))
+        .collect();
+    forget_old();
+    Ok(pages)
+}
+
+/// The compiler's memo cache: what the last few documents needed stays
+/// (an edit re-lays out only what changed), older entries go.
+#[cfg(feature = "pdf")]
+fn forget_old() {
+    typst::comemo::evict(30);
+}
+
+#[cfg(feature = "pdf")]
+fn messages(d: &typst::ecow::EcoVec<typst::diag::SourceDiagnostic>) -> String {
+    d.iter()
+        .map(|d| d.message.to_string())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The parts of the Typst world every document shares, made once: the
+/// standard library and the fonts.
+#[cfg(feature = "pdf")]
+struct Shared {
+    library: typst::utils::LazyHash<typst::Library>,
+    book: typst::utils::LazyHash<typst::text::FontBook>,
+    fonts: Vec<typst::text::Font>,
+}
+
+#[cfg(feature = "pdf")]
+fn shared() -> &'static Shared {
+    use typst::LibraryExt;
+    static S: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let fonts: Vec<typst::text::Font> = FONTS
+            .iter()
+            .copied()
+            .flat_map(|data| typst::text::Font::iter(typst::foundations::Bytes::new(data)))
+            .collect();
+        Shared {
+            library: typst::utils::LazyHash::new(typst::Library::default()),
+            book: typst::utils::LazyHash::new(typst::text::FontBook::from_fonts(&fonts)),
+            fonts,
+        }
+    })
+}
+
+/// Lay the document out: the template, `/doc.json` and `/fig-N.svg`, nothing
+/// else (no file system, no network, no system fonts).
+#[cfg(feature = "pdf")]
+fn typeset(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDocument, String> {
     use typst::diag::{FileError, FileResult};
     use typst::foundations::{Bytes, Datetime, Duration};
     use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
     use typst::text::{Font, FontBook};
     use typst::utils::LazyHash;
-    use typst::{Library, LibraryExt, World};
-    use typst_layout::PagedDocument;
+    use typst::{Library, World};
 
     struct W {
-        library: LazyHash<Library>,
-        book: LazyHash<FontBook>,
-        fonts: Vec<Font>,
+        shared: &'static Shared,
         main: Source,
         files: Vec<(FileId, Bytes)>,
     }
     impl World for W {
         fn library(&self) -> &LazyHash<Library> {
-            &self.library
+            &self.shared.library
         }
         fn book(&self) -> &LazyHash<FontBook> {
-            &self.book
+            &self.shared.book
         }
         fn main(&self) -> FileId {
             self.main.id()
@@ -426,7 +491,7 @@ pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
                 .ok_or_else(|| FileError::NotFound(id.get().vpath().get_without_slash().into()))
         }
         fn font(&self, index: usize) -> Option<Font> {
-            self.fonts.get(index).cloned()
+            self.shared.fonts.get(index).cloned()
         }
         fn today(&self, _: Option<Duration>) -> Option<Datetime> {
             None
@@ -440,11 +505,6 @@ pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
         )
         .intern()
     };
-    let fonts: Vec<Font> = FONTS
-        .iter()
-        .copied()
-        .flat_map(|data| Font::iter(Bytes::new(data)))
-        .collect();
     let mut files = vec![(id("/doc.json"), Bytes::from_string(doc.to_string()))];
     for (k, svg) in figures.iter().enumerate() {
         files.push((
@@ -453,26 +513,13 @@ pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
         ));
     }
     let world = W {
-        library: LazyHash::new(Library::default()),
-        book: LazyHash::new(FontBook::from_fonts(&fonts)),
-        fonts,
+        shared: shared(),
         main: Source::new(id("/report.typ"), TEMPLATE.to_string()),
         files,
     };
-    let messages = |d: &typst::ecow::EcoVec<typst::diag::SourceDiagnostic>| {
-        d.iter()
-            .map(|d| d.message.to_string())
-            .collect::<Vec<_>>()
-            .join("; ")
-    };
-    let out = typst::compile::<PagedDocument>(&world)
+    typst::compile::<typst_layout::PagedDocument>(&world)
         .output
-        .map_err(|e| format!("typesetting: {}", messages(&e)))?;
-    let pdf = typst_pdf::pdf(&out, &typst_pdf::PdfOptions::default())
-        .map_err(|e| format!("PDF: {}", messages(&e)))?;
-    // the compiler's memo cache would otherwise keep every report rendered
-    typst::comemo::evict(0);
-    Ok(pdf)
+        .map_err(|e| format!("typesetting: {}", messages(&e)))
 }
 
 /// The PDF's fonts (`duckext/fonts/`, with their licences there): Libertinus
@@ -644,5 +691,12 @@ mod tests {
         let pdf = pdf(&doc).expect("typesets");
         assert!(pdf.starts_with(b"%PDF-"), "not a PDF");
         assert!(pdf.len() > 10_000, "{} bytes", pdf.len());
+        // the same layout as pages of SVG (#1479): the long table breaks
+        let pages = svg_pages(&doc).expect("pages");
+        assert!(
+            pages.len() >= 2 && pages.iter().all(|p| p.starts_with("<svg")),
+            "{} pages",
+            pages.len()
+        );
     }
 }

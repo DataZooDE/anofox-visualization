@@ -229,6 +229,26 @@ body.side-collapsed .side-resizer,body.embed .side-resizer{display:none}
 body.mode-view .editor,body.mode-view .ed-col,body.mode-view .splitter{display:none}
 body.mode-view .workspace{grid-template-columns:1fr}
 body.mode-explore .workspace{display:none}
+/* #1479 Reports: source left, the document's pages right */
+body.mode-reports .workspace,body.mode-reports .explore{display:none}
+body.mode-reports .reports{display:grid}
+body.mode-reports #run,body.mode-reports #save,body.mode-reports #cols,body.mode-reports .dash-name,body.mode-reports .mode-toggle,body.mode-reports #dlhtml,body.mode-reports #dlpdf{display:none}
+.reports{display:none;grid-template-columns:minmax(300px,42%) 1fr;flex:1;min-height:0;color:var(--ui-ink)}
+.rp-ed{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--ui-line);background:var(--ui-glass4);position:sticky;top:57px;height:calc(100vh - 57px)}
+.rp-bar{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.5rem .7rem;border-bottom:1px solid var(--ui-line)}
+.rp-bar select{max-width:16rem;padding:.3rem .4rem;border-radius:8px}
+.rp-status{font-size:.78rem;color:var(--ui-muted)}
+.rp-view{min-width:0;display:flex;flex-direction:column;align-items:center;gap:.8rem;padding:1rem 1.2rem 3rem;background:var(--ui-tint-2)}
+.rp-viewbar{position:sticky;top:57px;z-index:2;align-self:stretch;display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.4rem .2rem;background:inherit}
+.rp-count{font-size:.8rem;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.rp-pages{display:flex;flex-direction:column;align-items:center;gap:1.1rem;width:100%}
+.rp-page{width:min(100%,820px);box-shadow:var(--ui-shadow-hi);position:relative}
+.rp-page svg{display:block;width:100%;height:auto}
+.rp-page::after{content:attr(data-n);position:absolute;right:-2.2rem;bottom:.2rem;font-size:.72rem;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.rp-errors{align-self:stretch;margin:0;padding:.5rem .8rem .5rem 1.8rem;border:1px solid var(--ui-danger);border-radius:8px;background:var(--ui-card);font-size:.82rem}
+.rp-errors li{margin:.15rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.rp-view.stale .rp-pages{opacity:.65;transition:opacity .2s}
+@media(max-width:820px){.reports{grid-template-columns:1fr}.rp-ed{position:static;height:auto}.rp-ed .code{flex:none;height:clamp(240px,45vh,420px)}.rp-page::after{display:none}}
 /* #1471 ⫼ Split: the editor stays beside the document while the page
    scrolls it (a story scrolls the page, not its pane) */
 @media(min-width:821px){body.mode-split .ed-col,body.mode-split .splitter{position:sticky;top:57px;align-self:start;height:calc(100vh - 57px)}
@@ -539,6 +559,7 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
     <input type="file" id="side-import" accept=".sql,.zip" multiple hidden>
     <nav class="side-nav" id="side-nav"></nav>
     <div id="side-live" class="sr-only" aria-live="polite"></div>
+    <button id="side-reports" class="side-explore" aria-controls="reports">📄 Reports</button>
     <button id="side-explore" class="side-explore">🔍 Explore data</button>
     <footer class="side-foot">
       <span class="side-ver" id="side-ver"></span>
@@ -604,6 +625,30 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
           <button id="preview-apply" type="button">Apply</button>
         </div>
         <div class="grid" id="grid"></div>
+      </div>
+    </div>
+    <!-- #1479: a report's Markdown beside its pages, typeset live -->
+    <div class="reports" id="reports" hidden>
+      <div class="rp-ed">
+        <div class="rp-bar">
+          <label class="sr-only" for="rp-pick">Report</label>
+          <select id="rp-pick"></select>
+          <button id="rp-new" class="btn2" type="button" title="A new report from a template">＋ New</button>
+          <button id="rp-save" class="btn2" type="button" title="Save in this browser (it also shows in My dashboards)">Save</button>
+          <span id="rp-status" class="rp-status" role="status"></span>
+        </div>
+        <div class="code">
+          <pre class="hl" id="rp-hl" aria-hidden="true"></pre>
+          <textarea id="rp-src" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Report (Markdown with SQL chunks)"></textarea>
+        </div>
+      </div>
+      <div class="rp-view">
+        <div class="rp-viewbar">
+          <span id="rp-count" class="rp-count"></span>
+          <button id="rp-pdf" type="button">⤓ PDF</button>
+        </div>
+        <ul id="rp-errors" class="rp-errors" aria-label="Problems" hidden></ul>
+        <div id="rp-pages" class="rp-pages" aria-label="Pages"></div>
       </div>
     </div>
     <div class="explore" id="explore" hidden>

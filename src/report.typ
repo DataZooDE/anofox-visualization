@@ -12,6 +12,8 @@
 #set par(justify: true, leading: 0.62em, spacing: 1.05em)
 #set page(
   paper: doc.paper,
+  // white paper, also in the pages the Reports page shows (SVG)
+  fill: white,
   margin: (x: 2.5cm, top: 2.6cm, bottom: 2.4cm),
   header: context {
     if here().page() > 1 {
