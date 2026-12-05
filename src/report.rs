@@ -716,7 +716,7 @@ pub fn dashboard_to_md(script: &str) -> String {
             out.push(String::new());
             out.push("```{sql}".into());
             out.push("#| include: false".into());
-            out.extend(setup.drain(..));
+            out.append(setup);
             out.push("```".into());
         }
     };
