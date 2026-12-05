@@ -4954,7 +4954,7 @@ The app opens in **View** (the dashboard); **✎ Edit** — or `?mode=edit` in t
 URL — shows the SQL editor, and makes the dashboard name and logo in the header
 editable in place (see *Themes, dark mode, branding and locale*).
 
-**📄 Reports** (#1479) — or `?mode=reports` — is a page of its own for reports
+**📄 Reports** (#1479) — `reports.html` (the builder's 📄 Reports button goes there; `?mode=reports` shows the same editor inside the builder) — is a page of its own for reports, without the dashboard sidebar, toolbar or dashboard header buttons (a *Dashboards ↗* link leads back),
 (`report.md`: Markdown with `{sql}` chunks): the source on the left and, on the
 right, the document's real pages as the PDF lays them out (page breaks, running
 header, page numbers), typeset again about half a second after you stop typing.
@@ -4963,7 +4963,7 @@ statements changed, each query once per setup — so editing the text only
 re-lays out (typically 0.1–0.5 s). A chunk that fails is listed under the pages
 while the last pages stay; **⤓ PDF** downloads the document, **Save** keeps it
 in this browser (it is listed with your dashboards too), **＋ New** starts from a
-template. The typesetter is the ⤓ PDF one, fetched when the page first opens. **→ Report** (in the builder's editor bar, for a SQL dashboard) makes a report of the dashboard and opens it here, unsaved: the header becomes the front matter (`-- @param` defaults first), `::TAB` / `::SUBTAB` / `::SECTION` become `#` / `##` headings, a plain `SELECT '…'::MARKDOWN` becomes prose, setup becomes `{sql}` chunks with `include: false`, and every other statement a `{sql}` chunk as written (comments and `-- @name` kept). The dashboard stays as it is; there is no way back from a report to a dashboard.
+template. The typesetter is the ⤓ PDF one, fetched when the page first opens. **→ Report** (in the builder's editor bar, for a SQL dashboard) makes a report of the dashboard and opens it on the Reports page, unsaved: the header becomes the front matter (`-- @param` defaults first), `::TAB` / `::SUBTAB` / `::SECTION` become `#` / `##` headings, a plain `SELECT '…'::MARKDOWN` becomes prose, setup becomes `{sql}` chunks with `include: false`, and every other statement a `{sql}` chunk as written (comments and `-- @name` kept). The dashboard stays as it is; there is no way back from a report to a dashboard.
 Not on a locked server.
 
 **⫼ Split** (#1471) — or `?mode=split` — is Edit with the dashboard rendering
