@@ -208,11 +208,10 @@ roxmltree = "0.21"
 # imports given to a plugin. Native only (the browser has its own).
 wasmi = { version = "2", optional = true, default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
 # #1468 R3: reports as paginated PDF, typeset in-process (CLI and servers
-# only: the browser build keeps no Typst). Bundled fonts only, no system fonts.
+# only: the browser build keeps no Typst). Its fonts are duckext/fonts/ only.
 typst = { version = "0.15", optional = true }
 typst-pdf = { version = "0.15", optional = true }
 typst-layout = { version = "0.15", optional = true }
-typst-assets = { version = "0.15", optional = true, features = ["fonts"] }
 wasm-bindgen = { version = "0.2", optional = true }
 # `serve` feature (native only): local HTTP server that launches the browser UI
 # against a live DuckDB, incl. from the extension later.
@@ -272,7 +271,7 @@ auth = ["dep:jsonwebtoken", "dep:aws-lc-rs", "dep:rustls", "dep:ureq", "dep:base
 # `--plugin` flag.
 plugins = ["dep:wasmi"]
 # `dashboard report.md out.pdf` (#1468 R3): Typst, in-process.
-pdf = ["dep:typst", "dep:typst-pdf", "dep:typst-layout", "dep:typst-assets"]
+pdf = ["dep:typst", "dep:typst-pdf", "dep:typst-layout"]
 
 [[bin]]
 name = "serve"

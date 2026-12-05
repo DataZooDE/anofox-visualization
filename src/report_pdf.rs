@@ -5,7 +5,7 @@
 //! tree), charts as SVG and tables as text. [`Doc::json`] hands it to a
 //! Typst template (`report.typ`) as data — text stays text, so nothing in a
 //! report is ever read as Typst markup — and [`pdf`] (feature `pdf`)
-//! typesets it in-process with bundled fonts only.
+//! typesets it in-process with its own fonts only (`duckext/fonts/`).
 
 use crate::dashboard::TableText;
 use serde_json::{json, Value};
@@ -14,8 +14,9 @@ use serde_json::{json, Value};
 /// (16 cm) at a size where their 11–12 px text reads as about 8.5 pt.
 pub const PDF_PX: u32 = 600;
 
-/// A KPI tile's drawing in a PDF, in px: three to a row.
-pub const KPI_PX: (u32, u32) = (190, 92);
+/// A KPI tile's drawing in a PDF, in px: three to a row (its height grows
+/// with its label).
+pub const KPI_PX: (u32, u32) = (190, 96);
 
 /// One block of a report, in reading order.
 #[derive(Debug, Clone, PartialEq)]
@@ -427,8 +428,9 @@ pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
         )
         .intern()
     };
-    let fonts: Vec<Font> = typst_assets::fonts()
-        .chain(SANS_FONTS.iter().copied())
+    let fonts: Vec<Font> = FONTS
+        .iter()
+        .copied()
         .flat_map(|data| Font::iter(Bytes::new(data)))
         .collect();
     let mut files = vec![(id("/doc.json"), Bytes::from_string(doc.json().to_string()))];
@@ -458,11 +460,20 @@ pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
     Ok(pdf)
 }
 
-/// Hanken Grotesk (OFL, `duckext/fonts/`): headings and chart text.
+/// The PDF's fonts (`duckext/fonts/`, with their licences there): Libertinus
+/// Serif for the text (OFL), Hanken Grotesk for headings and chart text
+/// (OFL), DejaVu Sans Mono for code and DejaVu Sans Symbols for the signs
+/// the others lack.
 #[cfg(feature = "pdf")]
-const SANS_FONTS: &[&[u8]] = &[
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../duckext/fonts/LibertinusSerif-Regular.otf"),
+    include_bytes!("../duckext/fonts/LibertinusSerif-Bold.otf"),
+    include_bytes!("../duckext/fonts/LibertinusSerif-Italic.otf"),
+    include_bytes!("../duckext/fonts/LibertinusSerif-BoldItalic.otf"),
     include_bytes!("../duckext/fonts/HankenGrotesk-Regular.ttf"),
     include_bytes!("../duckext/fonts/HankenGrotesk-SemiBold.ttf"),
+    include_bytes!("../duckext/fonts/DejaVuSansMono.ttf"),
+    include_bytes!("../duckext/fonts/DejaVuSans-Symbols.ttf"),
 ];
 
 #[cfg(test)]
