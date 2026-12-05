@@ -1286,6 +1286,32 @@ async function loadFileSamples() {
 const $ = (id) => document.getElementById(id);
 const status = (t) => ($("status").textContent = t);
 
+// ＋ Report (#1468): a report to start from — front matter, a part, a chunk
+// with a numbered figure the text refers to.
+const REPORT_TEMPLATE = `---
+title: Untitled report
+date: today
+abstract: |
+  One or two sentences on what this report finds.
+---
+
+# Findings
+
+Write the text in Markdown. A \`{sql}\` chunk runs a query and draws it;
+its label numbers it, so the text can point at @fig-example.
+
+\`\`\`{sql}
+#| label: fig-example
+#| fig-cap: An example — replace the VALUES with your own query
+SELECT category::XAXIS, n::BARCHART
+FROM (VALUES ('A', 3), ('B', 5), ('C', 4)) t(category, n)
+\`\`\`
+
+# Next steps
+
+- What to do about it.
+`;
+
 // #1471: the editor holds a dashboard's SQL or a report's Markdown
 // (report.md, #1468): front matter first, or a ```{sql} chunk. A report is
 // compiled to its story dashboard wherever the editor's text is run, linted
@@ -1344,7 +1370,18 @@ function syncHL() {
   if (!hl) return;
   lintStale();
   const v = $("sql").value;
-  hl.innerHTML = isReport(v) ? highlightReport(v) : highlightSQL(v);
+  const report = isReport(v);
+  hl.innerHTML = report ? highlightReport(v) : highlightSQL(v);
+  // #1468: say what the editor holds — a SQL dashboard or a Markdown report
+  const kind = $("src-kind");
+  if (kind) {
+    kind.textContent = report ? "Markdown" : "SQL";
+    kind.title = report ? "The editor holds a report: Markdown with SQL chunks" : "The editor holds a dashboard's SQL";
+    kind.classList.toggle("is-report", report);
+  }
+  if ($("tab-sql")) $("tab-sql").textContent = report ? "Report" : "SQL";
+  $("dash-name").placeholder = report ? "Untitled report" : "Untitled dashboard";
+  $("sql").setAttribute("aria-label", report ? "Report (Markdown with SQL chunks)" : "Dashboard SQL");
   hl.scrollTop = $("sql").scrollTop;
   hl.scrollLeft = $("sql").scrollLeft;
 }
@@ -3023,6 +3060,12 @@ async function boot() {
       setMode("edit");
       $("assist-start-q")?.focus();
     }
+  };
+  // #1468: a new report starts from a short template, in the editor
+  $("side-new-report").onclick = () => {
+    loadDash("", REPORT_TEMPLATE);
+    if (bodyMode() !== "edit") setMode("edit");
+    $("sql").focus();
   };
   $("save").onclick = saveDash;
   // One name: renaming in the toolbar renames the page title (::DASHBOARD_TITLE,

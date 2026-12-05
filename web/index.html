@@ -110,6 +110,10 @@ body.side-collapsed .sidebar{display:none}
 .side-resizer:focus-visible{outline:2px solid var(--ui-accent);outline-offset:0}
 body.side-collapsed .side-resizer,body.embed .side-resizer{display:none}
 .side-new{width:100%;justify-content:center}
+/* #1468: a report next to a dashboard */
+.side-new-row{display:flex;gap:.4rem}.side-new-row>button{flex:1;width:auto;justify-content:center;white-space:nowrap}
+.src-kind{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ui-muted);border:1px solid var(--ui-line);border-radius:999px;padding:.12rem .55rem}
+.src-kind.is-report{color:var(--ui-accent);border-color:var(--ui-accent)}
 .side-nav{flex:1;min-height:0;display:flex;flex-direction:column;gap:.08rem;overflow-y:auto;margin:.2rem -.1rem}
 .side-section{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ui-muted);margin:.8rem .4rem .25rem}
 .side-master{border-top:1px solid var(--ui-line);margin-top:.7rem;padding-top:.7rem;font-weight:800;color:var(--ui-ink)}
@@ -525,7 +529,10 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
 
 <div class="shell">
   <aside class="sidebar" id="sidebar" aria-label="Dashboards">
-    <button id="side-new" class="side-new">＋ New dashboard</button>
+    <div class="side-new-row">
+      <button id="side-new" class="side-new" aria-label="New dashboard" title="A new dashboard: SQL with ::ROLE casts">＋ Dashboard</button>
+      <button id="side-new-report" class="btn2 side-new-report" type="button" aria-label="New report" title="A new report: Markdown with SQL chunks">＋ Report</button>
+    </div>
     <div class="side-search"><input id="side-search" type="search" placeholder="Search dashboards…" aria-label="Search your dashboards and the examples (name, group, tags)" aria-controls="side-nav" autocomplete="off" spellcheck="false"></div>
     <div id="side-chips" class="side-chips" role="group" aria-label="Filter by tag" hidden></div>
     <input type="file" id="side-import" accept=".sql,.zip" multiple hidden>
@@ -569,6 +576,7 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
           </form>
           <section class="lint" id="lint" aria-labelledby="lint-run">
             <div class="lint-bar">
+              <span id="src-kind" class="src-kind" title="The editor holds a dashboard's SQL">SQL</span>
               <button id="lint-run" class="btn2" type="button" disabled aria-describedby="lint-about">Check</button>
               <label class="lint-opt" title="--strict: design advice and @requires warnings fail the check too"><input type="checkbox" id="lint-strict"> Strict</label>
               <label class="lint-opt" title="the design/* advice (off: --no-design)"><input type="checkbox" id="lint-design" checked> Design advice</label>
