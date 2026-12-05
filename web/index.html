@@ -244,6 +244,7 @@ body.mode-reports #run,body.mode-reports #save,body.mode-reports #cols,body.mode
 .rp-pages{display:flex;flex-direction:column;align-items:center;gap:1.1rem;width:100%}
 .rp-page{width:min(100%,820px);box-shadow:var(--ui-shadow-hi);position:relative}
 .rp-page svg{display:block;width:100%;height:auto}
+.rp-pages.is-slides .rp-page{width:min(100%,960px)}
 .rp-page::after{content:attr(data-n);position:absolute;right:-2.2rem;bottom:.2rem;font-size:.72rem;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 .rp-errors{align-self:stretch;margin:0;padding:.5rem .8rem .5rem 1.8rem;border:1px solid var(--ui-danger);border-radius:8px;background:var(--ui-card);font-size:.82rem}
 .rp-errors li{margin:.15rem 0;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -314,6 +314,8 @@ pub fn render_dashboard_doc(
         author: head.author,
         date: head.date,
         r#abstract: head.r#abstract,
+        slides: meta.format.as_deref() == Some("slides"),
+        paper: meta.paper.clone().unwrap_or_default(),
         lang: tag
             .split(['-', '_'])
             .next()

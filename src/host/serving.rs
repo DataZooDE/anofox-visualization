@@ -1312,6 +1312,12 @@ pub struct DashboardMeta {
     /// lines are joined, an empty `-- @abstract` line starts a new
     /// paragraph (`\n\n`). `None` when missing or empty.
     pub r#abstract: Option<String>,
+    /// `-- @format slides` (#1479): the document is slides (16:9, a slide
+    /// per part and section). `None` for a paginated document.
+    pub format: Option<String>,
+    /// `-- @paper <name>` (#1479): a typeset document's paper (`a4`,
+    /// `us-letter`, …, Typst's names); `None` for the default.
+    pub paper: Option<String>,
 }
 
 /// One `-- @tour <id> [title]` block: an id (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`,
@@ -1601,6 +1607,14 @@ pub fn parse_dashboard_meta(id: &str, script: &str) -> DashboardMeta {
                     None => r.to_string(),
                 });
             }
+        } else if let Some(r) = header_value(l, "format") {
+            m.format = (r.eq_ignore_ascii_case("slides")).then(|| "slides".to_string());
+        } else if let Some(r) = header_value(l, "paper") {
+            m.paper = Some(r.to_ascii_lowercase()).filter(|p| {
+                !p.is_empty()
+                    && p.len() <= 32
+                    && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            });
         } else if let Some(r) = header_value(l, "date") {
             m.date = Some(r.to_string()).filter(|d| !d.is_empty());
         } else if let Some(r) = header_value(l, "abstract") {

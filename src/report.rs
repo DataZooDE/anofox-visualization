@@ -21,8 +21,9 @@
 //!
 //! Front matter is a small YAML subset: `key: value` (quoted or not),
 //! `key: [a, b]`, `key:` with `- item` lines or a `|` block, and one nested
-//! level of `key: value` lines (`params:`, `format:`). `format` is read by
-//! the renderers (R3+), not here.
+//! level of `key: value` lines (`params:`, `format:`). `format: slides`
+//! (or `slides: true` under `format:`) makes the document slides, a
+//! `paper:` under `format:` (or at the top) its paper (#1479 P4).
 
 use std::collections::BTreeMap;
 
@@ -425,6 +426,30 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
     if let Some(d) = get("description").or_else(|| get("subtitle")) {
         out.push(format!("-- @description {}", d.replace('\n', " ")));
     }
+    // #1479 P4: slides and the paper, as header lines the renderers read
+    let fmt = meta.get("format");
+    let slides = match fmt {
+        Some(Meta::Text(t)) => t.trim().eq_ignore_ascii_case("slides"),
+        Some(Meta::Map(m)) => {
+            m.get("slides")
+                .is_some_and(|v| matches!(v, Meta::Text(t) if t != "false"))
+                || m.get("type")
+                    .and_then(Meta::text)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("slides"))
+        }
+        _ => false,
+    };
+    if slides {
+        out.push("-- @format slides".into());
+    }
+    let paper = match fmt {
+        Some(Meta::Map(m)) => m.get("paper").and_then(Meta::text),
+        _ => None,
+    }
+    .or_else(|| get("paper"));
+    if let Some(p) = paper {
+        out.push(format!("-- @paper {}", p.trim()));
+    }
     for k in ["group", "tags", "owner"] {
         if let Some(v) = get(k) {
             out.push(format!("-- @{k} {v}"));
@@ -694,6 +719,21 @@ Unknown @fig-nope here.
         assert!(!md_to_dashboard("No notes [^ x] here.")
             .sql
             .contains("Notes"));
+    }
+
+    /// #1479 P4: `format: slides` and a paper become header lines.
+    #[test]
+    fn slides_and_paper() {
+        let c = md_to_dashboard("---\ntitle: T\nformat: slides\n---\n# A\n");
+        assert!(c.sql.contains("-- @format slides\n"), "{}", c.sql);
+        let c = md_to_dashboard("---\ntitle: T\nformat:\n  paper: us-letter\n---\n# A\n");
+        assert!(
+            c.sql.contains("-- @paper us-letter\n") && !c.sql.contains("@format"),
+            "{}",
+            c.sql
+        );
+        let c = md_to_dashboard("---\ntitle: T\nformat:\n  slides: true\n---\n# A\n");
+        assert!(c.sql.contains("-- @format slides\n"), "{}", c.sql);
     }
 
     #[test]

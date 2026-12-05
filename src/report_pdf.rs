@@ -56,6 +56,9 @@ pub struct Doc {
     pub lang: String,
     /// Typst's paper name (`a4`, `us-letter`, …); empty is `a4`.
     pub paper: String,
+    /// Slides (#1479 P4): 16:9 pages, a title slide, a slide per part and
+    /// section.
+    pub slides: bool,
     pub blocks: Vec<Block>,
 }
 
@@ -109,6 +112,7 @@ impl Doc {
             "title": self.title, "description": self.description, "author": self.author,
             "date": self.date, "abstract": paras, "lang": self.lang,
             "paper": if self.paper.is_empty() { "a4" } else { &self.paper },
+            "slides": self.slides,
             "parts": blocks.iter().filter(|b| b["t"] == "part").count(),
             "blocks": blocks,
         })
@@ -691,6 +695,20 @@ mod tests {
         let pdf = pdf(&doc).expect("typesets");
         assert!(pdf.starts_with(b"%PDF-"), "not a PDF");
         assert!(pdf.len() > 10_000, "{} bytes", pdf.len());
+        // #1479 P4: the same document as slides — 16:9 pages, more of them
+        let slides = Doc {
+            slides: true,
+            ..doc.clone()
+        };
+        let sp = svg_pages(&slides).expect("slides");
+        assert!(
+            sp.len() > 2 && sp[0].contains("viewBox=\"0 0 841.88"),
+            "{}",
+            &sp[0][..120]
+        );
+        assert!(super::pdf(&slides)
+            .expect("slide PDF")
+            .starts_with(b"%PDF-"));
         // the same layout as pages of SVG (#1479): the long table breaks
         let pages = svg_pages(&doc).expect("pages");
         assert!(
