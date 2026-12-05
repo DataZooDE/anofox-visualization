@@ -23,7 +23,8 @@ updates:
       crates:
         patterns: ["*"]
     # #784: held. bindgen 0.73 doesn't build here (its syn requirement);
-    # resvg/usvg must stay on the usvg that svg2pdf uses (0.13 → usvg 0.45).
+    # resvg/usvg stay on the usvg Typst uses (typst 0.15 → usvg 0.47), so the
+    # extension carries one usvg (#1468); bump them with Typst.
     ignore:
       - dependency-name: bindgen
         update-types: ["version-update:semver-minor"]

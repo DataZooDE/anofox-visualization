@@ -53,7 +53,7 @@ With `default-features = false` the crate depends only on `ggplot-rs`,
 - the HTTP server or TLS (`tiny_http`, `rustls`, `ureq`);
 - auth (`jsonwebtoken`, `aws-lc-rs`);
 - the plugin runtime (`wasmi`);
-- raster or PDF export (`resvg`, `svg2pdf`, `png`);
+- raster export (`resvg`, `png`) or PDF reports (`typst`, `typst-pdf`);
 - the browser glue (`wasm-bindgen`).
 
-PNG and PDF export live in the DuckDB extension crate (`duckext/`), not here.
+PNG export lives in the DuckDB extension crate (`duckext/`); PDF reports are the core's `pdf` feature (the CLI and the extension turn it on).

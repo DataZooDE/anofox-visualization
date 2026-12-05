@@ -279,6 +279,218 @@ pub fn render_dashboard(
     render_inner(script, provider, opts)
 }
 
+/// A script as a document to typeset (#1468 R3): run as
+/// [`render_dashboard`] runs it (`opts.only`, the theme), then read in
+/// order — `::TAB` / `::SUBTAB` / `::SECTION` as parts and sections,
+/// `::MARKDOWN` as prose, a `'caption'` text under the chart before it,
+/// KPI tiles, `::TABLE`s as text, every other panel drawn at
+/// [`crate::report_pdf::PDF_PX`]. The header gives the title block; what
+/// the inputs were set to is a note at the top. The CLI's `out.pdf`, the
+/// server's `/api/export/<d>.pdf` and scheduled reports use it.
+pub fn render_dashboard_doc(
+    script: &str,
+    provider: &mut dyn DataProvider,
+    opts: &DashboardOptions,
+) -> Result<crate::report_pdf::Doc, String> {
+    use crate::report_pdf::{html_nodes, Block, Doc, KPI_PX, PDF_PX};
+    let (steps, chrome, filters) = execute(script, provider, opts.only.as_deref());
+    let compact = compact_flags(&steps);
+    let set = chrome.resolve_over(opts.theme_set.as_deref(), opts.theme.as_deref())?;
+    let theme = set.pick(opts.variant).clone();
+    let tag = theme.locale.clone().unwrap_or_else(|| "en".into());
+    let ropts = RenderOptions {
+        brand: opts.brand,
+        locale: Locale::from_tag(&tag).unwrap_or_default(),
+        theme: Arc::new(theme),
+        asset_root: opts.asset_root.clone(),
+        basemap: opts.basemap.clone(),
+        ..RenderOptions::default()
+    };
+    let meta = crate::host::serving::parse_dashboard_meta("", script);
+    let head = crate::page::StoryHead::of(&meta);
+    let mut doc = Doc {
+        title: meta.title.trim().to_string(),
+        description: meta.description.clone(),
+        author: head.author,
+        date: head.date,
+        r#abstract: head.r#abstract,
+        lang: tag
+            .split(['-', '_'])
+            .next()
+            .unwrap_or("en")
+            .to_ascii_lowercase(),
+        ..Default::default()
+    };
+    if !filters.is_empty() {
+        let text: Vec<String> = filters.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+        doc.blocks
+            .push(Block::Note(format!("Filtered: {}", text.join(" · "))));
+    }
+    let mut si = 0;
+    while si < steps.len() {
+        let step = &steps[si];
+        si += 1;
+        let (panel, roles) = (&step.panel, &step.panel.roles);
+        let has = |f: &dyn Fn(&Role) -> bool| roles.iter().any(|(_, r)| f(r));
+        let Ok(rows) = &step.rows else { continue };
+        // a ::FIGURE (#661): its cells up to its ::ENDFIGURE, one picture
+        if has(&|r| matches!(r, Role::FigureStart)) {
+            let mut cells = Vec::new();
+            while let Some(st) = steps.get(si) {
+                let r = &st.panel.roles;
+                if r.iter().any(|(_, r)| *r == Role::FigureStart) {
+                    break;
+                }
+                si += 1;
+                if r.iter().any(|(_, r)| *r == Role::FigureEnd) {
+                    break;
+                }
+                if roles::is_directive_panel(r) {
+                    continue;
+                }
+                cells.push(crate::figure::Cell {
+                    name: st.panel.name.clone(),
+                    zoom: None,
+                    cols: st
+                        .rows
+                        .as_ref()
+                        .map(|rows| columns_from_result(rows, r))
+                        .unwrap_or_default(),
+                    raw: st.rows.as_ref().ok().map(|rows| crate::figure::CellRows {
+                        rows: rows.clone(),
+                        roles: r.clone(),
+                        names: st.panel.names.clone(),
+                    }),
+                });
+            }
+            let svg = crate::figure::render_with_title(
+                &columns_from_result(rows, roles),
+                &cells,
+                PDF_PX,
+                PDF_PX * 3 / 4,
+                &ropts,
+            )
+            .unwrap_or_else(|e| error_svg_at(Place::Doc, &e.to_string(), PDF_PX));
+            doc.blocks.push(Block::Figure {
+                svg,
+                caption: Vec::new(),
+                name: panel.name.clone(),
+                kpi: false,
+            });
+            continue;
+        }
+        if roles::is_directive_panel(roles)
+            && !has(&|r| matches!(r, Role::Tab | Role::SubTab | Role::Section | Role::Label))
+        {
+            continue;
+        }
+        // a contract plot call: one figure per result row
+        if let Some(cp) = &panel.contract {
+            for (_, r) in contract_call::render_rows_opts(cp, &json_rows(rows), PDF_PX, 300, &ropts)
+            {
+                if let Ok(svg) = r {
+                    doc.blocks.push(Block::Figure {
+                        svg,
+                        caption: Vec::new(),
+                        name: None,
+                        kpi: false,
+                    });
+                }
+            }
+            continue;
+        }
+        let tab = roles
+            .iter()
+            .find(|(_, r)| matches!(r, Role::Tab | Role::SubTab))
+            .and_then(|(i, r)| Some((*r, value_str(column_at(rows, *i)?.1.first()?))));
+        match tab {
+            Some((Role::Tab, t)) => {
+                doc.blocks.push(Block::Part(t));
+                continue;
+            }
+            Some((_, t)) => {
+                doc.blocks.push(Block::Section(t));
+                continue;
+            }
+            None => {}
+        }
+        if has(&|r| matches!(r, Role::Section)) || (roles.len() == 1 && roles[0].1 == Role::Label) {
+            doc.blocks
+                .push(Block::Section(first_text(rows).unwrap_or_default()));
+            continue;
+        }
+        if crate::track::is_track(roles) {
+            continue;
+        }
+        if let Some(md) = markdown_text(rows, roles) {
+            let html = markdown_html(&md, rows, &ropts);
+            // a caption goes under the chart right before it
+            let prev_chart = si >= 2
+                && steps[si - 2]
+                    .rows
+                    .as_ref()
+                    .is_ok_and(|r| is_chart(r, &steps[si - 2].panel.roles, &ropts));
+            if caption_text(rows, roles).is_some() && prev_chart {
+                if let Some(Block::Figure { caption, .. }) = doc.blocks.last_mut() {
+                    caption.extend(html_nodes(&html));
+                    continue;
+                }
+            }
+            doc.blocks
+                .push(Block::Prose(title_of(rows, roles), html_nodes(&html)));
+            continue;
+        }
+        if has(&|r| matches!(r, Role::Table | Role::PagedTable)) {
+            doc.blocks.push(Block::Table {
+                text: table_text(rows, roles, &ropts),
+                name: panel.name.clone(),
+            });
+            continue;
+        }
+        // the ::TRACKs right after a chart, under it
+        let mut tracks = Vec::new();
+        while let Some(st) = steps
+            .get(si)
+            .filter(|st| crate::track::is_track(&st.panel.roles))
+        {
+            if let Ok(r) = &st.rows {
+                tracks.push((columns_from_result(r, &st.panel.roles), 0));
+            }
+            si += 1;
+        }
+        let cols = columns_from_result(rows, roles);
+        let at = si - 1 - tracks.len();
+        let tile =
+            crate::kpi::Kpi::from_columns(&cols, &ropts.for_panel(&cols).locale, compact[at])
+                .filter(|k| !k.text_card);
+        // a tile as tall as its wrapped label needs, as the poster sizes it
+        let (w, h) = match &tile {
+            Some(k) => (KPI_PX.0, (k.height_in(KPI_PX.0 as f64).max(96.0)) as u32),
+            None => (PDF_PX, 300),
+        };
+        let kpi = tile.is_some();
+        let svg = render_panel_doc_svg(
+            rows,
+            roles,
+            &panel.names,
+            w as f64,
+            h as f64,
+            &ropts,
+            false,
+            &tracks,
+            TableDirectives::default(),
+            compact[at],
+        );
+        doc.blocks.push(Block::Figure {
+            svg,
+            caption: Vec::new(),
+            name: panel.name.clone(),
+            kpi,
+        });
+    }
+    Ok(doc)
+}
+
 /// #1063: `(name, value)` of an input default's `SET VARIABLE "name" = …`,
 /// for the "Filtered:" line of a static render (quotes stripped).
 fn filter_of(set: &str) -> Option<(String, String)> {
@@ -2417,8 +2629,12 @@ pub struct TableText {
     pub totals: Option<Vec<String>>,
 }
 
+/// The most rows a [`TableText`] keeps (#1468: a server's PDF export stays
+/// bounded); the rest is a last row "… n more rows".
+pub const TABLE_TEXT_MAX_ROWS: usize = 2000;
+
 /// [`TableText`] of a `::TABLE` result (`rows` by name, as
-/// [`render_panel_doc_svg`] takes them).
+/// [`render_panel_doc_svg`] takes them), at most [`TABLE_TEXT_MAX_ROWS`].
 pub fn table_text(
     rows: &[(String, Vec<Value>)],
     roles: &[(usize, Role)],
@@ -2429,8 +2645,15 @@ pub fn table_text(
     TableText {
         heads: p.cols.iter().map(|c| c.p.head.clone()).collect(),
         numeric: p.cols.iter().map(|c| c.p.numeric && !c.p.label).collect(),
-        rows: (0..p.nrow)
+        rows: (0..p.nrow.min(TABLE_TEXT_MAX_ROWS))
             .map(|r| p.cols.iter().map(|c| p.text(c, r, l)).collect())
+            .chain((p.nrow > TABLE_TEXT_MAX_ROWS).then(|| {
+                let mut more = vec![String::new(); p.cols.len()];
+                if let Some(first) = more.first_mut() {
+                    *first = format!("… {} more rows", p.nrow - TABLE_TEXT_MAX_ROWS);
+                }
+                more
+            }))
             .collect(),
         totals: p.show_totals.then(|| {
             p.totals

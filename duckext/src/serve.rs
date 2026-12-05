@@ -9913,11 +9913,27 @@ fn export_dashboard(
             }),
         ..Default::default()
     };
-    let svg = dashboard::render_dashboard_svg(&dash.sql, &mut data, &opts);
-    if let Some(f) = data.fatal.take() {
-        return Err(f);
-    }
-    let svg = svg.map_err(|e| (400, e))?;
+    // #1468 R3b: a PDF is the dashboard typeset as a document (Typst):
+    // its parts, prose, charts, real tables; PNG and SVG are the picture
+    let bytes = if ext == "pdf" {
+        let doc = dashboard::render_dashboard_doc(&dash.sql, &mut data, &opts);
+        if let Some(f) = data.fatal.take() {
+            return Err(f);
+        }
+        let doc = doc.map_err(|e| (400, e))?;
+        anofox_visualization::report_pdf::pdf(&doc).map_err(|e| (500, e))?
+    } else {
+        let svg = dashboard::render_dashboard_svg(&dash.sql, &mut data, &opts);
+        if let Some(f) = data.fatal.take() {
+            return Err(f);
+        }
+        let svg = svg.map_err(|e| (400, e))?;
+        // #764: PNG from the same SVG, with the bundled font
+        match ext {
+            "png" => crate::raster::png(&svg, look.scale).map_err(|e| (413, e))?,
+            _ => svg.into_bytes(),
+        }
+    };
     // The ::ASOF text (the page's "data as of" line).
     let as_of = plan
         .iter()
@@ -9928,12 +9944,6 @@ fn export_dashboard(
                     .any(|(_, r)| matches!(r, anofox_visualization::Role::AsOf))
         })
         .and_then(|j| data.run(j).ok().and_then(first_text));
-    // #764: PNG / PDF from the same SVG, with the bundled font.
-    let bytes = match ext {
-        "png" => crate::raster::png(&svg, look.scale).map_err(|e| (413, e))?,
-        "pdf" => crate::raster::pdf(&svg).map_err(|e| (400, e))?,
-        _ => svg.into_bytes(),
-    };
     Ok((bytes, as_of))
 }
 

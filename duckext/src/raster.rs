@@ -1,5 +1,5 @@
-//! PNG and PDF exports (#764): the server's own dashboard SVG, rasterised
-//! (resvg) or turned into a PDF (svg2pdf), with bundled fonts — Hanken
+//! PNG exports (#764): the server's own dashboard SVG, rasterised (resvg),
+//! with bundled fonts — Hanken
 //! Grotesk, the default theme's (`duckext/fonts/`, SIL Open Font License),
 //! and for the glyphs it lacks (Greek, arrows, math, ▲ ▼ ✓ ✗ ⚠ …) a subset
 //! of DejaVu Sans 2.37 (`DejaVu-LICENSE.txt`, #814) — so the output is the
@@ -80,17 +80,6 @@ pub fn png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
     pixmap.encode_png().map_err(|e| e.to_string())
 }
 
-/// The dashboard as a one-page PDF (vector; the text stays text).
-pub fn pdf(svg: &str) -> Result<Vec<u8>, String> {
-    let t = tree(svg)?;
-    svg2pdf::to_pdf(
-        &t,
-        svg2pdf::ConversionOptions::default(),
-        svg2pdf::PageOptions::default(),
-    )
-    .map_err(|e| format!("could not make the PDF: {e}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,17 +96,6 @@ mod tests {
         // the text drew: some pixels are not white
         let img = tiny_skia::Pixmap::decode_png(&b).unwrap();
         assert!(img.pixels().iter().any(|p| p.red() < 128), "no text drawn");
-    }
-
-    #[test]
-    fn pdf_is_a_pdf_with_the_font() {
-        let b = pdf(SVG).unwrap();
-        assert!(b.starts_with(b"%PDF-"));
-        let s = String::from_utf8_lossy(&b);
-        assert!(
-            s.contains("HankenGrotesk") || s.contains("Hanken"),
-            "font not embedded"
-        );
     }
 
     /// `text` drawn alone, as RGBA pixels.

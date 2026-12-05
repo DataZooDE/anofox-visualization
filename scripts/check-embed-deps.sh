@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 tree=$(cargo tree --locked -p anofox-visualization --no-default-features -e normal --prefix none \
   | sed 's/ v[0-9].*//' | sort -u)
 bad=""
-for d in svg2pdf resvg usvg tiny-skia rustybuzz ttf-parser png tiny_http rustls ureq aws-lc-rs \
+for d in svg2pdf typst typst-pdf resvg usvg tiny-skia rustybuzz ttf-parser png tiny_http rustls ureq aws-lc-rs \
          jsonwebtoken wasmi wasm-bindgen include_dir open; do
   if grep -qx "$d" <<<"$tree"; then bad="$bad $d"; fi
 done
