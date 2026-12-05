@@ -92,10 +92,12 @@ pub struct StoryHead {
 }
 
 impl StoryHead {
-    /// From the dashboard's header; `today` as a date is the day drawn.
+    /// From the dashboard's header; `today` as a date is the day drawn
+    /// (in the browser, where the clock is the page's, it stays `today`
+    /// for the caller to fill in).
     pub fn of(m: &crate::host::serving::DashboardMeta) -> Self {
         let date = m.date.as_ref().map(|d| {
-            if d.eq_ignore_ascii_case("today") {
+            if d.eq_ignore_ascii_case("today") && cfg!(not(target_arch = "wasm32")) {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs());

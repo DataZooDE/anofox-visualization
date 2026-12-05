@@ -29,6 +29,8 @@ rm -rf "$STAGE"; mkdir -p "$(dirname "$STAGE")"
 cp -R "$ROOT/web" "$STAGE"
 echo "== bundled plugins (modules/, plugins.json, #1218) =="
 "$ROOT/scripts/web-plugins.sh" "$STAGE"
+echo "== the on-demand PDF typesetter (pkg-typeset/, #1479) =="
+"$ROOT/scripts/build-typeset-pkg.sh" "$STAGE"
 # … and each on its own, for `dashboard`/`serve --plugin` and the
 # extension's options.plugins
 for f in "$STAGE"/modules/*/plugin.wasm; do

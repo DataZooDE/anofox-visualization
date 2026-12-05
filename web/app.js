@@ -3167,6 +3167,17 @@ async function boot() {
     $("views").disabled = false;
   }
   $("dlhtml").onclick = downloadHtml;
+  $("dlpdf").onclick = downloadPdf;
+  // a locked server exports its own PDF (/api/export/<d>.pdf); its viewers
+  // can't run the statements this button runs
+  if (servedMode) $("dlpdf").hidden = true;
+  // the typesetter ships with the site (Pages, a release's web build), not
+  // in the builders the extension and `serve` embed: no file, no button
+  else
+    fetch("./pkg-typeset/anofox_viz_typeset_bg.wasm", { method: "HEAD" }).then(
+      (r) => r.ok || ($("dlpdf").hidden = true),
+      () => ($("dlpdf").hidden = true),
+    );
   syncDlhtmlDisabled();
   // #401: the "Charts as tables" toggle lives in the toolbar's ⋯ menu so a
   // screen-reader / keyboard viewer can turn it on even on a dashboard whose
@@ -4901,6 +4912,12 @@ function syncDlhtmlDisabled() {
   const previewing = !!previewToolbarPrev;
   btn.disabled = dpExporting || previewing;
   btn.title = previewing ? "Apply or discard the preview first" : btn._dpOrigTitle;
+  const pdf = document.getElementById("dlpdf");
+  if (pdf) {
+    if (pdf._dpOrigTitle === undefined) pdf._dpOrigTitle = pdf.title;
+    pdf.disabled = dpExporting || previewing;
+    pdf.title = previewing ? "Apply or discard the preview first" : pdf._dpOrigTitle;
+  }
 }
 // The grid while a preview was applied without running ("Apply, don't run").
 function notRunCard() {
@@ -21290,6 +21307,69 @@ async function inlineExportedImage(img) {
 // while rendering", the export was already async). The button itself is
 // that progress state (disabled + aria-busy + "Preparing…"); the actual
 // work stays in downloadHtmlInner() so a thrown error still restores it.
+// ⤓ PDF (#1479 P1): the dashboard or report as a typeset document, the
+// same as `dashboard x.sql out.pdf`. The page hands the results its panels
+// drew from (the inputs as set now) to the typesetter — a separate wasm the
+// page fetches on the first PDF only (web/pkg-typeset) — which builds the
+// document as the CLI does and lays it out with Typst.
+let typesetMod = null;
+async function loadTypesetter() {
+  typesetMod ??= import("./pkg-typeset/anofox_viz_typeset.js").then(async (m) => (await m.default(), m));
+  try {
+    return await typesetMod;
+  } catch (e) {
+    typesetMod = null; // a failed fetch is tried again next time
+    throw e;
+  }
+}
+async function downloadPdf() {
+  const btn = $("dlpdf");
+  const was = btn.textContent;
+  if (applyHold) return status("Run or discard the applied SQL first.");
+  dpExporting = true;
+  syncDlhtmlDisabled();
+  btn.setAttribute("aria-busy", "true");
+  btn.textContent = "Preparing…";
+  try {
+    const script = scriptOf($("sql").value);
+    // every part drawn, every deferred setup run: then the panels' own
+    // (cached) results are what the page shows
+    await lazyFlushAll();
+    const results = {};
+    const stmts = JSON.parse(plan(script));
+    for (const [i, st] of stmts.entries()) {
+      if (st.setup || results[st.sql.trim()]) continue;
+      try {
+        const rows = await panelSql(st.sql, i, null);
+        results[st.sql.trim()] = typeof rows === "string" ? JSON.parse(rows) : rows;
+      } catch (_) {
+        /* a failed statement is left out of the document, as on the page */
+      }
+    }
+    const lang = document.documentElement.lang || undefined;
+    const today = new Date().toLocaleDateString(lang, { year: "numeric", month: "long", day: "numeric" });
+    btn.textContent = typesetMod ? "Typesetting…" : "Loading the typesetter…";
+    const ts = await loadTypesetter();
+    btn.textContent = "Typesetting…";
+    const bytes = ts.typeset(script, JSON.stringify(results), today);
+    const name = ($("dash-name").value.trim() || JSON.parse(dashboard_meta(script)).title || "report").replace(/[\\/:*?"<>|]+/g, "").slice(0, 120);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    a.download = `${name}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    status(`PDF ready: ${Math.ceil(bytes.length / 1024)} KB`);
+  } catch (e) {
+    status(`No PDF: ${String(e?.message || e)}`);
+  } finally {
+    dpExporting = false;
+    syncDlhtmlDisabled();
+    btn.removeAttribute("aria-busy");
+    btn.textContent = was;
+  }
+}
 async function downloadHtml() {
   const btn = document.getElementById("dlhtml");
   const was = btn && btn.textContent;

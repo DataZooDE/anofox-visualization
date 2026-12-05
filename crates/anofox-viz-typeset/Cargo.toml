@@ -1,0 +1,16 @@
+[package]
+name = "anofox-viz-typeset"
+version.workspace = true
+edition = "2021"
+license = "BUSL-1.1"
+description = "The builder's on-demand PDF typesetter (#1468): Typst compiled to WebAssembly, loaded on the first ⭳ PDF click"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Only the core's typesetting (report_pdf::pdf_json): no renderer entry
+# points, no browser glue of the main module.
+anofox-visualization = { path = "../..", default-features = false, features = ["pdf"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+wasm-bindgen = "0.2"
