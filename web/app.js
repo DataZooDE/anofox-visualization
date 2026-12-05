@@ -3097,6 +3097,9 @@ async function boot() {
     if (i >= 0) liveJumpToPart(i + 1);
   });
   $("side-explore").onclick = () => setMode(bodyMode() === "explore" ? "edit" : "explore");
+  $("side-reports").onclick = () => setMode(bodyMode() === "reports" ? "edit" : "reports");
+  if (servedMode) $("side-reports").hidden = true;
+  wireReports();
   wireExplore();
   wireImport();
   // URL params — for embedding / theming:
@@ -3159,7 +3162,7 @@ async function boot() {
   if (["0", "1"].includes(params.get("fit"))) dpFitParam = params.get("fit");
   // Start on the dashboard (View); ✎ Edit — or ?mode=edit — opens the editor.
   if (params.get("mode") === "split") splitPref(true);
-  setMode(["edit", "split"].includes(params.get("mode")) ? "edit" : "view");
+  setMode(["edit", "split"].includes(params.get("mode")) ? "edit" : params.get("mode") === "reports" ? "reports" : "view");
   const servedSql = served && typeof served.sql === "string" ? served.sql : null;
   const hashSql = decodeHashSql();
   const wantDash = params.get("dashboard");
@@ -5773,7 +5776,7 @@ function wireImport() {
 // ---- Edit / View / Explore modes ----
 function bodyMode() {
   const c = document.body.classList;
-  return c.contains("mode-explore") ? "explore" : c.contains("mode-view") ? "view" : "edit";
+  return c.contains("mode-reports") ? "reports" : c.contains("mode-explore") ? "explore" : c.contains("mode-view") ? "view" : "edit";
 }
 function setMode(m) {
   if (m === "explore" && servedMode) m = "view"; // a locked server never exposes Explore (no SQL endpoint)
@@ -5782,16 +5785,21 @@ function setMode(m) {
   // (bodyMode() stays "edit"); editing opens the way it was left
   if (m === "edit" && splitPref()) m = "split";
   if (m === "split" && servedMode) m = "edit";
-  document.body.classList.remove("mode-view", "mode-explore", "mode-split");
+  if (m === "reports" && servedMode) m = "view"; // #1479: it runs SQL, as Explore does
+  document.body.classList.remove("mode-view", "mode-explore", "mode-split", "mode-reports");
   if (m === "view") document.body.classList.add("mode-view");
   else if (m === "explore") document.body.classList.add("mode-explore");
   else if (m === "split") document.body.classList.add("mode-split");
+  else if (m === "reports") document.body.classList.add("mode-reports");
+  $("reports").hidden = m !== "reports";
+  $("side-reports").classList.toggle("active", m === "reports");
   $("mode-edit").classList.toggle("active", m === "edit");
   $("mode-split").classList.toggle("active", m === "split");
   $("mode-view").classList.toggle("active", m === "view");
   $("side-explore").classList.toggle("active", m === "explore");
   document.querySelectorAll(".dash .dp-title[data-title]").forEach(paintHeadTitle);
   if (m === "explore") loadCatalog();
+  if (m === "reports") rpOpen();
   assistUiSync();
 }
 
@@ -5897,6 +5905,237 @@ function liveScrollToCaret() {
   liveScrollToCaret.last = n;
   const part = document.querySelector(`.dash.dp-story #part-${n}`);
   if (part) part.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+// ---- Reports (#1479): a report's Markdown beside its pages, typeset live ----
+// The page of its own (📄 Reports, ?mode=reports): the source on the left,
+// the document's real pages on the right — the PDF's layout, page breaks and
+// all — typeset again after a pause in typing. Its SQL runs in the page's
+// database: setup only when the setup statements changed, each query once
+// per setup (its result kept), so editing the text re-lays out without
+// querying. The typesetter is the ⤓ PDF one (web/pkg-typeset), fetched when
+// the page first opens.
+const rp = { tok: 0, timer: null, setupKey: null, results: new Map(), cur: null, shown: [] };
+// the reports there are: the examples that are reports, then the saved ones
+function rpList() {
+  const ex = EXAMPLES.filter((e) => isReport(e.sql)).map((e) => ({ key: "ex:" + e.id, name: e.name || e.title || e.id, sql: e.sql }));
+  const mine = dashDB
+    .list()
+    .filter((d) => isReport(d.sql))
+    .map((d) => ({ key: "my:" + d.id, id: d.id, name: d.name, sql: d.sql }));
+  return [...mine, ...ex];
+}
+function rpFillPick() {
+  const pick = $("rp-pick");
+  const list = rpList();
+  pick.replaceChildren(
+    ...list.map((r) => {
+      const o = document.createElement("option");
+      o.value = r.key;
+      o.textContent = r.key.startsWith("my:") ? r.name : `${r.name} (example)`;
+      return o;
+    }),
+  );
+  if (rp.cur && !list.some((r) => r.key === rp.cur)) {
+    const o = document.createElement("option");
+    o.value = rp.cur;
+    o.textContent = "Unsaved report";
+    pick.prepend(o);
+  }
+  if (rp.cur) pick.value = rp.cur;
+}
+function rpLoad(key, md) {
+  rp.cur = key;
+  $("rp-src").value = md;
+  rpHL();
+  rpFillPick();
+  rpRenderSoon(0);
+}
+// Entering the page: the report the builder holds, else the one shown last,
+// else the first there is. The page's database may have been used by a
+// dashboard since: run the setup again.
+function rpOpen() {
+  rp.setupKey = null;
+  rp.results.clear();
+  const ed = $("sql").value;
+  if (isReport(ed) && !$("rp-src").value) return rpLoad(curDash || "draft", ed);
+  if ($("rp-src").value) return rpFillPick(), rpRenderSoon(0);
+  const first = rpList()[0];
+  rpLoad(first ? first.key : "draft", first ? first.sql : REPORT_TEMPLATE);
+}
+function rpHL() {
+  $("rp-hl").innerHTML = highlightReport($("rp-src").value);
+  $("rp-hl").scrollTop = $("rp-src").scrollTop;
+}
+function rpRenderSoon(ms = 500) {
+  clearTimeout(rp.timer);
+  rp.timer = setTimeout(rpRender, ms);
+}
+const rpRows = (r) => (typeof r === "string" ? JSON.parse(r) : r);
+const rpToday = () => new Date().toLocaleDateString(document.documentElement.lang || undefined, { year: "numeric", month: "long", day: "numeric" });
+// the results of the report's statements, run as needed → {sql: rows}
+async function rpResults(stmts, tok, errors) {
+  const setup = stmts.filter((s) => s.setup).map((s) => s.sql);
+  const key = setup.join("\n;\n");
+  if (key !== rp.setupKey) {
+    rp.results.clear();
+    for (const sql of setup) {
+      try {
+        await runSql(sql, undefined, undefined, true);
+      } catch (e) {
+        errors.push(`${String(e?.message || e)}\n  in: ${sql.slice(0, 160)}`);
+      }
+      if (tok !== rp.tok) return null;
+    }
+    rp.setupKey = key;
+  }
+  const out = {};
+  for (const st of stmts) {
+    if (st.setup) continue;
+    const k = st.sql.trim();
+    if (!rp.results.has(k)) {
+      try {
+        rp.results.set(k, rpRows(await runSql(st.sql)));
+      } catch (e) {
+        rp.results.set(k, e);
+      }
+      if (tok !== rp.tok) return null;
+    }
+    const r = rp.results.get(k);
+    if (r instanceof Error || (r && r.message && !Array.isArray(r))) errors.push(`${String(r.message || r)}\n  in: ${k.slice(0, 160)}`);
+    else out[k] = r;
+  }
+  return out;
+}
+async function rpRender() {
+  const tok = ++rp.tok;
+  const md = $("rp-src").value;
+  const view = document.querySelector(".rp-view");
+  view.classList.add("stale");
+  let script, stmts;
+  try {
+    script = scriptOf(md);
+    stmts = JSON.parse(plan(script));
+  } catch (e) {
+    return rpSay(`not typeset: ${String(e?.message || e)}`);
+  }
+  const errors = [];
+  rpSay(rp.setupKey === null ? "running the SQL…" : "");
+  const results = await rpResults(stmts, tok, errors);
+  if (!results) return;
+  let ts;
+  try {
+    if (!typesetMod) rpSay("loading the typesetter…");
+    ts = await loadTypesetter();
+  } catch (e) {
+    return rpSay(`the typesetter didn't load: ${String(e?.message || e)}`);
+  }
+  if (tok !== rp.tok) return;
+  const t0 = performance.now();
+  let pages;
+  try {
+    pages = JSON.parse(ts.pages(script, JSON.stringify(results), rpToday()));
+  } catch (e) {
+    // the last pages stay; say why these didn't come
+    view.classList.remove("stale");
+    return rpSay(`not typeset: ${String(e?.message || e)}`);
+  }
+  rpShow(pages);
+  rpErrors(errors);
+  view.classList.remove("stale");
+  rpSay(`typeset in ${Math.round(performance.now() - t0)} ms`);
+  rp.last = { script, results };
+}
+// swap in only the pages that changed (no flicker while typing)
+function rpShow(pages) {
+  const box = $("rp-pages");
+  pages.forEach((svg, i) => {
+    let el = box.children[i];
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "rp-page";
+      box.appendChild(el);
+    }
+    el.dataset.n = String(i + 1);
+    if (rp.shown[i] !== svg) el.innerHTML = svg;
+  });
+  while (box.children.length > pages.length) box.lastElementChild.remove();
+  rp.shown = pages;
+  $("rp-count").textContent = `${pages.length} page${pages.length === 1 ? "" : "s"} · A4`;
+}
+function rpErrors(errors) {
+  const ul = $("rp-errors");
+  ul.replaceChildren(
+    ...errors.map((t) => {
+      const li = document.createElement("li");
+      li.textContent = t;
+      return li;
+    }),
+  );
+  ul.hidden = !errors.length;
+}
+function rpSay(t) {
+  $("rp-status").textContent = t;
+}
+async function rpPdf() {
+  if (!rp.last) return;
+  const btn = $("rp-pdf");
+  const was = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Preparing…";
+  try {
+    const ts = await loadTypesetter();
+    const bytes = ts.typeset(rp.last.script, JSON.stringify(rp.last.results), rpToday());
+    let name = "report";
+    try {
+      name = JSON.parse(dashboard_meta(rp.last.script)).title || name;
+    } catch (_) {}
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    a.download = `${name.replace(/[\\/:*?"<>|]+/g, "").slice(0, 120)}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  } catch (e) {
+    rpSay(`No PDF: ${String(e?.message || e)}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = was;
+  }
+}
+// saved as the builder saves: in this browser, under the report's title
+function rpSave() {
+  const md = $("rp-src").value;
+  let name = "";
+  try {
+    name = JSON.parse(dashboard_meta(scriptOf(md))).title || "";
+  } catch (_) {}
+  name = name.trim() || "Untitled report";
+  const mine = rp.cur?.startsWith("my:") ? rp.cur.slice(3) : null;
+  const id = dashDB.put({ id: mine && dashDB.get(mine) ? mine : undefined, name, sql: md });
+  rp.cur = "my:" + id;
+  rpFillPick();
+  renderSidebar();
+  rpSay(`saved as “${name}” ✓`);
+}
+function wireReports() {
+  const ta = $("rp-src");
+  ta.addEventListener("input", () => {
+    rpHL();
+    rpRenderSoon();
+  });
+  ta.addEventListener("scroll", () => {
+    $("rp-hl").scrollTop = ta.scrollTop;
+    $("rp-hl").scrollLeft = ta.scrollLeft;
+  });
+  $("rp-pick").onchange = () => {
+    const r = rpList().find((x) => x.key === $("rp-pick").value);
+    if (r) rpLoad(r.key, r.sql);
+  };
+  $("rp-new").onclick = () => rpLoad("draft", REPORT_TEMPLATE);
+  $("rp-save").onclick = rpSave;
+  $("rp-pdf").onclick = rpPdf;
 }
 
 // ---- Explore data (#97): catalog, column cards, charts, starter dashboards ----

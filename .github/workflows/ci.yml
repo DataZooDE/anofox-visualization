@@ -750,6 +750,12 @@ jobs:
         timeout-minutes: 5
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/pdf-builder-e2e.mjs --url http://127.0.0.1:8947/
 
+      # scripts/reports-e2e.mjs (#1479 P2): 📄 Reports — live pages, the page
+      # break moving as you type, problems listed, Download, Save.
+      - name: Reports page e2e (#1479)
+        timeout-minutes: 5
+        run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/reports-e2e.mjs --url http://127.0.0.1:8947/
+
       # scripts/examples-e2e.mjs (#891): every sidebar example, every tab and
       # sub-tab — no error card, no page error, no chart whose data marks are
       # all uninked (#872, #874 slipped through before). ~2.5 min.
