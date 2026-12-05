@@ -229,6 +229,8 @@ body.mode-explore .workspace{display:none}
    scrolls it (a story scrolls the page, not its pane) */
 @media(min-width:821px){body.mode-split .ed-col,body.mode-split .splitter{position:sticky;top:57px;align-self:start;height:calc(100vh - 57px)}
 body.mode-split .dash.dp-story h2.story-h{cursor:pointer}}
+/* a phone has no room beside the editor: Edit and View only */
+@media(max-width:820px){#mode-split{display:none}}
 body.mode-explore .explore{display:flex}
 body.mode-explore #run,body.mode-explore #save,body.mode-explore #cols,body.mode-explore .dash-name,body.mode-explore .mode-toggle{display:none}
 .editor{border-right:1px solid var(--ui-line);background:var(--ui-glass4);display:flex;flex-direction:column;backdrop-filter:blur(6px);min-height:0}

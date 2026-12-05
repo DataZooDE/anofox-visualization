@@ -5751,9 +5751,11 @@ let liveSetup = null; // the setup statements the last live run executed
 // After a pause in typing, run the editor's text. Never while a proposal is
 // previewed or held (the assistant's text runs only on Run, #244): run()
 // refuses a held text by itself, this doesn't even ask.
+// A phone (no ⫼ Split button there) renders on Run, as in Edit.
+const splitWide = () => !matchMedia("(max-width: 820px)").matches;
 function liveRunSoon(ms = 600) {
   clearTimeout(liveTimer);
-  if (!document.body.classList.contains("mode-split")) return;
+  if (!document.body.classList.contains("mode-split") || !splitWide()) return;
   liveTimer = setTimeout(liveRun, ms);
 }
 function liveRun() {
