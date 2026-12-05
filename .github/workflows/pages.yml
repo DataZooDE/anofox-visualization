@@ -67,6 +67,10 @@ jobs:
       - name: Bundled plugins (→ web/modules, web/plugins.json)
         run: scripts/web-plugins.sh web
 
+      # #1479: ⤓ PDF's typesetter (Typst as wasm), fetched on the first PDF
+      - name: On-demand PDF typesetter (→ web/pkg-typeset)
+        run: scripts/build-typeset-pkg.sh web
+
       # The anofox DuckDB-Wasm extensions, served same-origin from
       # web/localext/ (get.erpl.io has no CORS + needs a signature fix, #192).
       # Pinned (scripts/wasm-extensions.lock, #235), so this is now the same

@@ -513,6 +513,18 @@ jobs:
       - name: The bundled plugins (web/modules, web/plugins.json)
         run: scripts/web-plugins.sh web
 
+      # #1479: ⤓ PDF's typesetter (Typst as wasm, loaded on the first PDF);
+      # its own artifact, for the browser e2e only
+      - name: The on-demand PDF typesetter (web/pkg-typeset)
+        run: scripts/build-typeset-pkg.sh web
+
+      - name: Upload web/pkg-typeset
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-typeset
+          path: web/pkg-typeset
+          retention-days: 1
+
       - name: Upload web/pkg, web/localext, the dashboard CLI and the build describe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -679,6 +691,12 @@ jobs:
         with:
           name: web-build
 
+      - name: Download web/pkg-typeset (#1479)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-typeset
+          path: web/pkg-typeset
+
       - name: Dashboard CLI is executable
         run: chmod +x target/debug/dashboard
 
@@ -725,6 +743,12 @@ jobs:
       - name: Split editor e2e (#1471)
         timeout-minutes: 5
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/split-editor-e2e.mjs --url http://127.0.0.1:8947/
+
+      # scripts/pdf-builder-e2e.mjs (#1479): ⤓ PDF fetches the typesetter on
+      # the first click only, and downloads a PDF of a report and a dashboard.
+      - name: PDF from the builder e2e (#1479)
+        timeout-minutes: 5
+        run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/pdf-builder-e2e.mjs --url http://127.0.0.1:8947/
 
       # scripts/examples-e2e.mjs (#891): every sidebar example, every tab and
       # sub-tab — no error card, no page error, no chart whose data marks are
@@ -1274,7 +1298,8 @@ jobs:
       - name: Build the native extension with the real UI embedded (#590)
         run: |
           # the servers list their own plugins (--plugin); web/ embeds none
-          rm -rf web/plugins.json web/modules
+          # nor the PDF typesetter: an embedded builder hides ⤓ PDF (#1479)
+          rm -rf web/plugins.json web/modules web/pkg-typeset
           touch duckext/src/serve.rs   # force include_dir! to re-embed the downloaded web/pkg
           SKIP_WASM=1 OUT="$RUNNER_TEMP/anofox_visualization.duckdb_extension" duckext/scripts/build-native.sh
 

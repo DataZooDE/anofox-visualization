@@ -65,9 +65,13 @@ impl Doc {
     pub fn json(&self) -> Value {
         let mut fig = 0;
         let mut blocks: Vec<Value> = Vec::new();
+        // without parts (a dashboard with no ::TAB) its headings are the
+        // top level, numbered 1, 2, … — not 0.1, 0.2
+        let parts = self.blocks.iter().any(|b| matches!(b, Block::Part(_)));
         for b in &self.blocks {
             let v = match b {
                 Block::Part(t) => json!({"t": "part", "text": t}),
+                Block::Section(t) if !parts => json!({"t": "part", "text": t}),
                 Block::Section(t) => json!({"t": "section", "text": t}),
                 Block::Prose(title, nodes) => json!({"t": "prose", "title": title, "c": nodes}),
                 Block::Figure {
@@ -105,7 +109,7 @@ impl Doc {
             "title": self.title, "description": self.description, "author": self.author,
             "date": self.date, "abstract": paras, "lang": self.lang,
             "paper": if self.paper.is_empty() { "a4" } else { &self.paper },
-            "parts": self.blocks.iter().filter(|b| matches!(b, Block::Part(_))).count(),
+            "parts": blocks.iter().filter(|b| b["t"] == "part").count(),
             "blocks": blocks,
         })
     }
@@ -374,6 +378,14 @@ const TEMPLATE: &str = include_str!("report.typ");
 /// Typeset `doc` as a PDF, in-process; the error lists Typst's messages.
 #[cfg(feature = "pdf")]
 pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
+    pdf_json(&doc.json(), &doc.figures())
+}
+
+/// [`pdf`] from a document already as data: [`Doc::json`] and
+/// [`Doc::figures`] (#1468: the builder builds them, and a separately
+/// loaded wasm module typesets them).
+#[cfg(feature = "pdf")]
+pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
     use typst::diag::{FileError, FileResult};
     use typst::foundations::{Bytes, Datetime, Duration};
     use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -433,9 +445,12 @@ pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
         .copied()
         .flat_map(|data| Font::iter(Bytes::new(data)))
         .collect();
-    let mut files = vec![(id("/doc.json"), Bytes::from_string(doc.json().to_string()))];
-    for (k, svg) in doc.figures().into_iter().enumerate() {
-        files.push((id(&format!("/fig-{}.svg", k + 1)), Bytes::from_string(svg)));
+    let mut files = vec![(id("/doc.json"), Bytes::from_string(doc.to_string()))];
+    for (k, svg) in figures.iter().enumerate() {
+        files.push((
+            id(&format!("/fig-{}.svg", k + 1)),
+            Bytes::from_string(svg.clone()),
+        ));
     }
     let world = W {
         library: LazyHash::new(Library::default()),
@@ -516,6 +531,28 @@ mod tests {
             "<svg width=\"1\"></svg>"
         );
         assert!(one_svg("<pre>error: x &lt; y</pre>").contains(">error: x &lt; y</text>"));
+    }
+
+    /// Without a part, a dashboard's headings are the top level.
+    #[test]
+    fn sections_without_parts_are_parts() {
+        let doc = |blocks| {
+            Doc {
+                blocks,
+                ..Default::default()
+            }
+            .json()
+        };
+        let j = doc(vec![Block::Section("A".into()), Block::Section("B".into())]);
+        assert_eq!(
+            (j["blocks"][0]["t"].as_str(), j["parts"].as_u64()),
+            (Some("part"), Some(2))
+        );
+        let j = doc(vec![Block::Part("P".into()), Block::Section("A".into())]);
+        assert_eq!(
+            (j["blocks"][1]["t"].as_str(), j["parts"].as_u64()),
+            (Some("section"), Some(1))
+        );
     }
 
     #[test]

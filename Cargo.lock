@@ -75,6 +75,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anofox-viz-typeset"
+version = "2026.12.3"
+dependencies = [
+ "anofox-visualization",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "anofox_viz_ffi"
 version = "2026.12.3"
 dependencies = [
