@@ -73,7 +73,8 @@ try {
   await p.goto(base + "?dashboard=where-do-our-sessions-come-from&mode=edit");
   await p.waitForSelector(".dash .panel svg", { timeout: 120000 });
   await p.click("#to-report");
-  check(await until(() => document.body.classList.contains("mode-reports") && document.querySelector("#rp-src").value.startsWith("---\ntitle: Where do our sessions come from?")), "→ Report turns the dashboard into a report's Markdown");
+  check(await until(() => document.body.classList.contains("reports-app") && document.querySelector("#rp-src").value.startsWith("---\ntitle: Where do our sessions come from?"), null, 120000), "→ Report opens the Reports page with the dashboard as a report");
+  check(await p.evaluate(() => getComputedStyle(document.querySelector(".sidebar")).display === "none" && !document.querySelector("#to-dashboards").hidden), "… on its own: no dashboard sidebar, a link back to Dashboards");
   check(await until(() => document.querySelectorAll("#rp-pages .rp-page").length >= 1), "… typeset as pages");
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (e) {

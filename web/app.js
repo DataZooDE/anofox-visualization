@@ -3110,7 +3110,9 @@ async function boot() {
     if (i >= 0) liveJumpToPart(i + 1);
   });
   $("side-explore").onclick = () => setMode(bodyMode() === "explore" ? "edit" : "explore");
-  $("side-reports").onclick = () => setMode(bodyMode() === "reports" ? "edit" : "reports");
+  // 📄 Reports opens the Reports page; a report the editor holds (or one
+  // just made with → Report) goes along, unsaved, for this tab only
+  $("side-reports").onclick = () => rpGo(isReport($("sql").value) ? $("sql").value : null);
   if (servedMode) $("side-reports").hidden = true;
   wireReports();
   wireExplore();
@@ -3175,7 +3177,15 @@ async function boot() {
   if (["0", "1"].includes(params.get("fit"))) dpFitParam = params.get("fit");
   // Start on the dashboard (View); ✎ Edit — or ?mode=edit — opens the editor.
   if (params.get("mode") === "split") splitPref(true);
-  setMode(["edit", "split"].includes(params.get("mode")) ? "edit" : params.get("mode") === "reports" ? "reports" : "view");
+  // #1479: reports.html → ?app=reports, the Reports page on its own
+  const reportsApp = params.get("app") === "reports" && !servedMode;
+  if (reportsApp) {
+    document.body.classList.add("reports-app");
+    $("app-tag").textContent = "Reports";
+    $("to-dashboards").hidden = false;
+    document.title = "Reports — anofox-visualization";
+  }
+  setMode(reportsApp || params.get("mode") === "reports" ? "reports" : ["edit", "split"].includes(params.get("mode")) ? "edit" : "view");
   const servedSql = served && typeof served.sql === "string" ? served.sql : null;
   const hashSql = decodeHashSql();
   const wantDash = params.get("dashboard");
@@ -3377,7 +3387,8 @@ async function boot() {
   });
 
   status(backend === "live" ? "live DuckDB · ready" : "DuckDB-Wasm · ready");
-  run();
+  // the Reports page (reports.html) draws no dashboard
+  if (!document.body.classList.contains("reports-app")) run();
   finishAssistBoot(); // #244: after run() has started — never delays the first render
 }
 // R1: assistConfig(appAssistBlock, assistFlags()) — called exactly once,
@@ -5970,11 +5981,31 @@ function rpLoad(key, md) {
 function rpOpen() {
   rp.setupKey = null;
   rp.results.clear();
+  // a report handed over by the builder (rpGo)
+  let handed = null;
+  try {
+    handed = JSON.parse(sessionStorage.getItem(RP_HANDOVER) || "null");
+    sessionStorage.removeItem(RP_HANDOVER);
+  } catch (_) {}
+  if (handed?.md) {
+    rpLoad("draft", handed.md);
+    if (handed.say) rpSay(handed.say);
+    return;
+  }
   const ed = $("sql").value;
   if (isReport(ed) && !$("rp-src").value) return rpLoad(curDash || "draft", ed);
   if ($("rp-src").value) return rpFillPick(), rpRenderSoon(0);
   const first = rpList()[0];
   rpLoad(first ? first.key : "draft", first ? first.sql : REPORT_TEMPLATE);
+}
+// The builder's way to the Reports page (reports.html), with `md` (a report
+// to open, unsaved) and a line to say there.
+const RP_HANDOVER = "dp_rp_handover";
+function rpGo(md, say) {
+  try {
+    if (md) sessionStorage.setItem(RP_HANDOVER, JSON.stringify({ md, say: say || "" }));
+  } catch (_) {}
+  location.href = "./reports.html";
 }
 function rpHL() {
   $("rp-hl").innerHTML = highlightReport($("rp-src").value);
@@ -6155,12 +6186,7 @@ function wireReports() {
   $("rp-new").onclick = () => rpLoad("draft", REPORT_TEMPLATE);
   // → Report (#1479): the builder's dashboard as a new report, unsaved; the
   // dashboard stays as it is (one way: a report doesn't turn back)
-  $("to-report").onclick = () => {
-    const md = dashboard_to_report($("sql").value);
-    setMode("reports");
-    rpLoad("draft", md);
-    rpSay("made from the dashboard — not saved yet (Ctrl/⌘+S)");
-  };
+  $("to-report").onclick = () => rpGo(dashboard_to_report($("sql").value), "made from the dashboard — not saved yet (Ctrl/⌘+S)");
   $("rp-save").onclick = rpSave;
   $("rp-pdf").onclick = rpPdf;
 }
