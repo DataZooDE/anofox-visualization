@@ -9,7 +9,8 @@
 // `#` part appears in the contents; a statement that fails shows its error in
 // its own panel while the rest still renders; a click on a part's heading puts
 // the cursor at its `#` line; the editor stays in view while the page scrolls;
-// ✎ Edit turns live rendering off (typing changes nothing until Run).
+// ✎ Edit turns live rendering off (typing changes nothing until Run); the
+// editor is labelled Markdown / SQL and ＋ Report starts from a template.
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
@@ -98,6 +99,16 @@ try {
   await typeAt(s3.indexOf("in 2026") + "in 2026".length, " (not live)");
   await p.waitForTimeout(2000);
   check((await p.textContent(".dash .story-title")) === title, "✎ Edit renders only on Run");
+  // the editor says what it holds; ＋ Report starts a report from a template
+  check((await p.textContent("#src-kind")) === "Markdown", "the editor is labelled Markdown for a report");
+  await p.click("#side-new-report");
+  check(
+    await until(() => document.querySelector(".dash .story-title")?.textContent === "Untitled report"),
+    "＋ Report opens a report template that renders",
+  );
+  check((await p.inputValue("#sql")).startsWith("---\ntitle: Untitled report"), "… with its Markdown in the editor");
+  await p.click("#side-new");
+  check(await until(() => document.querySelector("#src-kind")?.textContent === "SQL"), "＋ Dashboard: the editor is labelled SQL");
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (e) {
   fail(String(e));
