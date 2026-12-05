@@ -3068,6 +3068,17 @@ async function boot() {
     $("sql").focus();
   };
   $("save").onclick = saveDash;
+  // Ctrl/⌘+S saves what you are editing — the report on 📄 Reports, else
+  // the dashboard — instead of the browser saving the page. Not on a locked
+  // server (nothing to save there) nor in Explore.
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "s") return;
+    if (servedMode || document.body.classList.contains("embed") || bodyMode() === "explore") return;
+    if (document.querySelector(".dp-dialog")) return; // a dialog (e.g. "replace?") answers first
+    e.preventDefault();
+    if (bodyMode() === "reports") rpSave();
+    else void saveDash();
+  });
   // One name: renaming in the toolbar renames the page title (::DASHBOARD_TITLE,
   // when the SQL has one); saving keeps the two together too.
   $("dash-name").addEventListener("change", () => {

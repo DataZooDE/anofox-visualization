@@ -67,8 +67,8 @@ try {
   await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");
   check(await until(() => /slides · 16:9/.test(document.querySelector("#rp-count").textContent)), "format: slides turns the pages into 16:9 slides");
 
-  await p.click("#rp-save");
-  check(await until(() => document.querySelector("#rp-pick").selectedOptions[0]?.textContent === "How did the regions do this year?"), "Save keeps it, listed as yours");
+  await p.keyboard.press("Control+s"); // Ctrl/⌘+S saves, as the button does
+  check(await until(() => document.querySelector("#rp-pick").selectedOptions[0]?.textContent === "How did the regions do this year?"), "Ctrl+S saves it, listed as yours");
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (e) {
   check(false, String(e));
