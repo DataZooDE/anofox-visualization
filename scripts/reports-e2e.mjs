@@ -61,6 +61,18 @@ try {
   const end0 = (await p.inputValue("#rp-src")).length;
   await typeAt(end0, "\n```{=typst}\n#pagebreak()\n```\n\nAfter the break.\n");
   check(await until((n) => document.querySelectorAll("#rp-pages .rp-page").length === n + 1, before), "a ```{=typst} block with #pagebreak() adds a page");
+  // #1479 P5: a raw Typst block that fails is listed at its line; the pages stay
+  const bad = (await p.inputValue("#rp-src")).length;
+  await typeAt(bad, "\n```{=typst}\n#no-such-thing\n```\n");
+  check(await until(() => [...document.querySelectorAll("#rp-errors li")].some((li) => /raw Typst block 2/.test(li.textContent) && li.querySelector(".rp-line"))), "a failing ```{=typst} block is listed at its line");
+  check((await pages()) === before + 1, "… and the last pages stay");
+  await p.evaluate((n) => {
+    const t = document.querySelector("#rp-src");
+    t.focus();
+    t.setSelectionRange(n, t.value.length);
+  }, bad);
+  await p.keyboard.press("Delete");
+  check(await until(() => document.querySelector("#rp-errors").hidden), "… gone once the block is");
 
   const end = (await p.inputValue("#rp-src")).length;
   await typeAt(end, "\n```{sql}\nSELECT nope::METRIC FROM no_such_table\n```\n");
@@ -127,6 +139,10 @@ try {
   check(await until(() => document.body.classList.contains("reports-app") && document.querySelector("#rp-src").value.startsWith("---\ntitle: Where do our sessions come from?"), null, 120000), "→ Report opens the Reports page with the dashboard as a report");
   check(await p.evaluate(() => getComputedStyle(document.querySelector(".sidebar")).display === "none" && !document.querySelector("#to-dashboards, #rp-builder")), "… on its own: no dashboard sidebar, no link to the builder");
   check(await until(() => document.querySelectorAll("#rp-pages .rp-page").length >= 1), "… typeset as pages");
+  // a phone: the pages under the editor, as wide as the screen
+  await p.setViewportSize({ width: 390, height: 844 });
+  const phone = await p.evaluate(() => ({ w: document.querySelector("#rp-pages .rp-page").getBoundingClientRect().width, over: document.documentElement.scrollWidth - innerWidth }));
+  check(phone.w > 330 && phone.over <= 0, `on a phone the pages fill the width (${Math.round(phone.w)} px, overflow ${phone.over})`);
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (e) {
   check(false, String(e));

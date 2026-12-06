@@ -263,7 +263,7 @@ body.mode-reports #run,body.mode-reports #save,body.mode-reports #cols,body.mode
 .rp-paper{padding:.2rem .3rem;border-radius:6px;font-size:.82rem}
 .rp-page{cursor:text}
 .rp-view.stale .rp-pages{opacity:.65;transition:opacity .2s}
-@media(max-width:820px){.reports{grid-template-columns:1fr}.rp-ed{position:static;height:auto}.rp-ed .code{flex:none;height:clamp(240px,45vh,420px)}.rp-page::after{display:none}}
+@media(max-width:820px){.reports,body.reports-app .reports{grid-template-columns:1fr}.rp-ed{position:static;height:auto}.rp-ed .code{flex:none;height:clamp(240px,45vh,420px)}.rp-page::after{display:none}}
 /* #1471 ⫼ Split: the editor stays beside the document while the page
    scrolls it (a story scrolls the page, not its pane) */
 @media(min-width:821px){body.mode-split .ed-col,body.mode-split .splitter{position:sticky;top:57px;align-self:start;height:calc(100vh - 57px)}

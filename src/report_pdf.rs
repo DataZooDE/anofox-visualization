@@ -514,10 +514,45 @@ fn shared() -> &'static Shared {
     })
 }
 
+/// Lay the document out ([`typeset_once`]); when that fails and the report
+/// has raw Typst blocks, each is laid out alone and the first that fails
+/// is named — `typesetting: raw Typst block 2: …` — as Typst's own
+/// position is in `eval`'s text, not the report's (#1479 P5).
+#[cfg(feature = "pdf")]
+fn typeset(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDocument, String> {
+    typeset_once(doc, figures).map_err(|e| {
+        let mut raws = Vec::new();
+        raw_blocks(&doc["blocks"], &mut raws);
+        for (k, node) in raws.into_iter().enumerate() {
+            let mut alone = doc.clone();
+            alone["blocks"] = json!([{"t": "prose", "title": null, "c": [node]}]);
+            alone["parts"] = json!(0);
+            if let Err(m) = typeset_once(&alone, &[]) {
+                let m = m.trim_start_matches("typesetting: ");
+                return format!("typesetting: raw Typst block {}: {m}", k + 1);
+            }
+        }
+        e
+    })
+}
+
+/// The ```` ```{=typst} ```` nodes under `v`, in order.
+#[cfg(feature = "pdf")]
+fn raw_blocks(v: &Value, out: &mut Vec<Value>) {
+    match v {
+        Value::Object(m) if m.get("raw").and_then(Value::as_str) == Some("typst") => {
+            out.push(v.clone())
+        }
+        Value::Object(m) => m.values().for_each(|x| raw_blocks(x, out)),
+        Value::Array(a) => a.iter().for_each(|x| raw_blocks(x, out)),
+        _ => {}
+    }
+}
+
 /// Lay the document out: the template, `/doc.json` and `/fig-N.svg`, nothing
 /// else (no file system, no network, no system fonts).
 #[cfg(feature = "pdf")]
-fn typeset(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDocument, String> {
+fn typeset_once(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDocument, String> {
     use typst::diag::{FileError, FileResult};
     use typst::foundations::{Bytes, Datetime, Duration};
     use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -778,6 +813,14 @@ mod tests {
             .expect("slide PDF")
             .starts_with(b"%PDF-"));
         // the same layout as pages of SVG (#1479): the long table breaks
+        // #1479 P5: a raw Typst block that fails is named by its number
+        let mut bad = doc.clone();
+        bad.blocks.push(Block::Prose(
+            None,
+            html_nodes("<pre data-raw=\"typst\" hidden><code>#no-such-thing\n</code></pre>"),
+        ));
+        let err = svg_pages(&bad).expect_err("an unknown variable");
+        assert!(err.starts_with("typesetting: raw Typst block 2: "), "{err}");
         let out = svg_pages(&doc).expect("pages");
         let pages = &out.svgs;
         assert!(

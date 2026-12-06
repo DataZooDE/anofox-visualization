@@ -6136,9 +6136,14 @@ async function rpRender() {
   try {
     out = JSON.parse(ts.pages(script, JSON.stringify(results), rpToday()));
   } catch (e) {
-    // the last pages stay; say why these didn't come
+    // the last pages stay; say why these didn't come — a raw Typst block's
+    // error at that block's line
     view.classList.remove("stale");
-    return rpSay(`not typeset: ${String(e?.message || e)}`);
+    const text = String(e?.message || e);
+    const k = Number((/raw Typst block (\d+):/.exec(text) || [])[1] || 0);
+    const fence = k ? [...md.matchAll(/^```\{=typst\}/gm)][k - 1] : null;
+    rpErrors([...errors.map((x) => rpLocate(md, x)), fence ? { text, at: fence.index, line: md.slice(0, fence.index).split("\n").length } : { text, at: -1 }]);
+    return rpSay("not typeset — see the problem above the pages");
   }
   rpShow(out.pages, script);
   rp.marks = rpPair(rpHeadings(md), out.marks || []);
@@ -6280,6 +6285,8 @@ function rpPair(heads, marks) {
 // The cursor's heading: its place on the pages scrolls into view (once per
 // heading: typing under it doesn't pull the pages back).
 function rpScrollToCaret() {
+  // on a phone the pages are under the editor: typing stays where it is
+  if (matchMedia("(max-width: 820px)").matches) return;
   const marks = rp.marks || [];
   const pos = $("rp-src").selectionStart;
   let k = -1;
