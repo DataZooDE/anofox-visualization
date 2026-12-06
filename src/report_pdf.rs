@@ -70,6 +70,21 @@ pub struct Doc {
     /// section.
     pub slides: bool,
     pub blocks: Vec<Block>,
+    /// The theme's colours and font (#1506: PowerPoint's built-in look).
+    pub look: Look,
+}
+
+/// A theme's colours as `RRGGBB` and its font family (#1506).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Look {
+    pub bg: String,
+    pub ink: String,
+    pub muted: String,
+    pub line: String,
+    pub heading: String,
+    pub accent: String,
+    pub card: String,
+    pub font: String,
 }
 
 impl Doc {

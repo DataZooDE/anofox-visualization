@@ -92,3 +92,10 @@ pub fn report_warnings(md: &str) -> String {
 pub fn docx(script: &str, results: &str, today: &str) -> Result<Vec<u8>, JsValue> {
     guarded(|| anofox_visualization::report_docx::docx(&doc_of(script, results, today)?))
 }
+
+/// The same document as PowerPoint slides, a `.pptx` (#1506: the Reports
+/// page's ⤓ PowerPoint).
+#[wasm_bindgen]
+pub fn pptx(script: &str, results: &str, today: &str) -> Result<Vec<u8>, JsValue> {
+    guarded(|| anofox_visualization::report_pptx::pptx(&doc_of(script, results, today)?))
+}

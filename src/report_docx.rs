@@ -155,7 +155,7 @@ fn run(text: &str, f: Fmt) -> String {
 }
 
 /// XML text: `& < > "` escaped, characters XML 1.0 forbids dropped.
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -663,7 +663,7 @@ fn cell_xml(runs: &str, align: &str, head: bool, total: bool) -> String {
 
 /// A chart's SVG as PNG at twice its size, with the PDF's fonts; and its
 /// size in SVG pixels.
-fn rasterize(svg: &str) -> Result<(Vec<u8>, f64, f64), String> {
+pub(crate) fn rasterize(svg: &str) -> Result<(Vec<u8>, f64, f64), String> {
     use resvg::{tiny_skia, usvg};
     use std::sync::{Arc, OnceLock};
     static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
@@ -711,7 +711,7 @@ fn rasterize(svg: &str) -> Result<(Vec<u8>, f64, f64), String> {
 }
 
 /// A zip of `files` (deflated), as Word reads it.
-fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+pub(crate) fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     use std::io::Write;
     let mut out = Vec::new();
     let mut central = Vec::new();

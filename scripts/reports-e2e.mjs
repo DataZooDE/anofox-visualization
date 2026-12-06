@@ -135,6 +135,11 @@ try {
   const wb = readFileSync(await wd.path());
   check(wb.subarray(0, 4).toString("latin1") === "PK\x03\x04" && wb.includes("word/document.xml") && /\.docx$/.test(wd.suggestedFilename()), `⤓ Word gives a .docx (${wd.suggestedFilename()}, ${wb.length} B)`);
 
+  // #1506: ⤓ PowerPoint gives a .pptx (a zip with ppt/presentation.xml)
+  const [pd] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.click("#rp-pptx")]);
+  const pb = readFileSync(await pd.path());
+  check(pb.subarray(0, 4).toString("latin1") === "PK\x03\x04" && pb.includes("ppt/presentation.xml") && /\.pptx$/.test(pd.suggestedFilename()), `⤓ PowerPoint gives a .pptx (${pd.suggestedFilename()}, ${pb.length} B)`);
+
   // format: slides → the same report as 16:9 slides
   const s2 = await p.inputValue("#rp-src");
   await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");

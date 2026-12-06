@@ -61,6 +61,8 @@ pub mod report;
 #[cfg(feature = "pdf")]
 pub mod report_docx;
 pub mod report_pdf;
+#[cfg(feature = "pdf")]
+pub mod report_pptx;
 pub mod roles;
 pub mod sql;
 #[doc(hidden)]
