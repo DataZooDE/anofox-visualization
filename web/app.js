@@ -6427,7 +6427,65 @@ function rpSave() {
   renderSidebar();
   rpSay(`saved as “${name}” ✓`);
 }
+// #1501: the editor's width, dragged on the boundary (or ←/→ on it, Home to
+// reset), remembered in this browser
+const RP_EDITOR_W = "dp_rp_editor_w";
+function rpWireSplitter() {
+  const bar = $("rp-splitter");
+  const box = $("reports");
+  let w = 0;
+  try {
+    w = parseInt(localStorage.getItem(RP_EDITOR_W) || "0", 10) || 0;
+  } catch (_) {}
+  const set = (px, keep) => {
+    if (!px) {
+      document.documentElement.style.removeProperty("--rp-editor-w");
+      w = 0;
+    } else {
+      // the room there is (the window's, when the page isn't laid out yet)
+      const max = Math.max(320, (box.getBoundingClientRect().width || innerWidth) - 360);
+      w = Math.round(Math.max(280, Math.min(max, px)));
+      document.documentElement.style.setProperty("--rp-editor-w", w + "px");
+    }
+    bar.setAttribute("aria-valuenow", String(w || Math.round($("rp-src").closest(".rp-ed").getBoundingClientRect().width)));
+    if (keep) {
+      try {
+        if (w) localStorage.setItem(RP_EDITOR_W, String(w));
+        else localStorage.removeItem(RP_EDITOR_W);
+      } catch (_) {}
+    }
+  };
+  if (w) set(w, false);
+  bar.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add("dragging");
+    const startX = e.clientX;
+    const startW = $("rp-src").closest(".rp-ed").getBoundingClientRect().width;
+    const move = (ev) => set(startW + ev.clientX - startX, false);
+    const up = () => {
+      bar.classList.remove("dragging");
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", up);
+      bar.removeEventListener("pointercancel", up);
+      set(w, true);
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", up);
+    bar.addEventListener("pointercancel", up);
+  });
+  bar.addEventListener("keydown", (e) => {
+    const now = $("rp-src").closest(".rp-ed").getBoundingClientRect().width;
+    const step = e.shiftKey ? 80 : 20;
+    if (e.key === "ArrowLeft") set(now - step, true);
+    else if (e.key === "ArrowRight") set(now + step, true);
+    else if (e.key === "Home") set(0, true);
+    else return;
+    e.preventDefault();
+  });
+}
 function wireReports() {
+  rpWireSplitter();
   const ta = $("rp-src");
   ta.addEventListener("input", () => {
     rpHL();
