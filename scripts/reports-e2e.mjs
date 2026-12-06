@@ -149,6 +149,23 @@ try {
   await p.selectOption('#rp-params select[data-param="region"]', "West");
   check(await until(() => /picked West/.test(document.querySelector("#rp-errors").textContent)), "choosing a value re-runs it (region = West)");
 
+  // #1468 R8: the use case as a report — anofox_statistics in the browser,
+  // every part typeset, References and the appendix last, no problems
+  const opts = await p.$$eval("#rp-pick option", (o) => o.map((x) => [x.value, x.textContent]));
+  const churn = opts.find((o) => /onboarding call keep customers/i.test(o[1]));
+  check(!!churn, "the churn use case is a report example");
+  if (churn) {
+    await p.selectOption("#rp-pick", churn[0]);
+    check(await until(() => /\|References\|Notes\|Appendix A: How the data was made$/.test(document.querySelector("#rp-pages").dataset.parts || "") && /typeset in/.test(document.querySelector("#rp-status").textContent), null, 180000), "… typesets with its References, Notes and appendix last");
+    check(await p.evaluate(() => document.querySelector("#rp-errors").hidden), `… with no problems${await p.evaluate(() => document.querySelector("#rp-errors").hidden ? "" : ": " + document.querySelector("#rp-errors").textContent.slice(0, 300))}`);
+  }
+
+  // ?report=<id> opens that report
+  if (churn) {
+    await p.goto(base + "reports.html?report=" + churn[0].slice(3));
+    check(await until((v) => document.querySelector("#rp-pick").value === v, churn[0], 60000), "reports.html?report=<id> opens that report");
+  }
+
   // → Report: the builder's dashboard becomes a new report, typeset
   await p.goto(base + "?dashboard=where-do-our-sessions-come-from&mode=edit");
   await p.waitForSelector(".dash .panel svg", { timeout: 120000 });

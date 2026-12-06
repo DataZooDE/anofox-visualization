@@ -81,4 +81,4 @@ SELECT unnest(cox_survival(m.adj, [1.0, 0.0, 0.0], range(0, 25)::DOUBLE[]), recu
 FROM ch_models m;                                                                   -- one customer's curve
 ```
 
-The customers come from [`scripts/data/churn-onboarding.py`](https://github.com/DataZooDE/anofox-visualization/blob/master/scripts/data/churn-onboarding.py), with the call's true effect planted. [Open the dashboard ↗](../../app/?dashboard=does-the-onboarding-call-keep-customers-longer) · [What anofox-statistics draws](../../gallery/statistics/)
+The customers come from [`scripts/data/churn-onboarding.py`](https://github.com/DataZooDE/anofox-visualization/blob/master/scripts/data/churn-onboarding.py), with the call's true effect planted. [Open the dashboard ↗](../../app/?dashboard=does-the-onboarding-call-keep-customers-longer) · [The same case as a report ↗](../../app/reports.html?report=churn-review-does-the-onboarding-call-keep-customers-longer) — Markdown with SQL chunks, as a PDF or Word file ([Reports and documents](../../build/reports/)) · [What anofox-statistics draws](../../gallery/statistics/)
