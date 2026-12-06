@@ -53,6 +53,12 @@ try {
   await typeAt(src.indexOf("\n", src.indexOf("has the totals")), "\n\n" + "A paragraph typed live, long enough to move the page break. ".repeat(14));
   check(await until(() => document.querySelectorAll("#rp-pages .rp-page").length === 2), "typing moves the page break: two pages");
 
+  // ```{=typst}: raw Typst reaches the layout — a page break adds a page
+  const before = await pages();
+  const end0 = (await p.inputValue("#rp-src")).length;
+  await typeAt(end0, "\n```{=typst}\n#pagebreak()\n```\n\nAfter the break.\n");
+  check(await until((n) => document.querySelectorAll("#rp-pages .rp-page").length === n + 1, before), "a ```{=typst} block with #pagebreak() adds a page");
+
   const end = (await p.inputValue("#rp-src")).length;
   await typeAt(end, "\n```{sql}\nSELECT nope::METRIC FROM no_such_table\n```\n");
   check(await until(() => !document.querySelector("#rp-errors").hidden && /no_such_table/.test(document.querySelector("#rp-errors").textContent)), "a failing chunk is listed under the pages");

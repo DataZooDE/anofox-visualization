@@ -84,6 +84,9 @@ pub fn render(src: &str, o: &mut Opts) -> String {
         }
         if line.starts_with("```") {
             close_list(&mut html, &mut list);
+            // #1479 P3: ```{=typst} is raw Typst for a typeset document
+            // (PDF, the Reports page): kept, but never shown in a page
+            let raw = line.trim_start_matches('`').trim() == "{=typst}";
             i += 1;
             let mut code = String::new();
             while i < lines.len() && !lines[i].starts_with("```") {
@@ -92,7 +95,13 @@ pub fn render(src: &str, o: &mut Opts) -> String {
                 i += 1;
             }
             i += 1;
-            html.push_str(&format!("<pre><code>{code}</code></pre>"));
+            if raw {
+                html.push_str(&format!(
+                    "<pre class=\"md-raw\" data-raw=\"typst\" hidden><code>{code}</code></pre>"
+                ));
+            } else {
+                html.push_str(&format!("<pre><code>{code}</code></pre>"));
+            }
             continue;
         }
         if let Some((n, text)) = heading(line) {

@@ -20378,11 +20378,14 @@ function renderMarkdown(src, opts) {
     }
     if (/^```/.test(line)) {
       closeList();
+      // #1479 P3: ```{=typst} is raw Typst for a typeset document — kept,
+      // never shown in a page (src/markdown_html.rs, the same rule)
+      const raw = line.replace(/^`+/, "").trim() === "{=typst}";
       i++;
       let code = "";
       while (i < lines.length && !/^```/.test(lines[i])) code += esc(lines[i++]) + "\n";
       i++;
-      html += `<pre><code>${code}</code></pre>`;
+      html += raw ? `<pre class="md-raw" data-raw="typst" hidden><code>${code}</code></pre>` : `<pre><code>${code}</code></pre>`;
       continue;
     }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
