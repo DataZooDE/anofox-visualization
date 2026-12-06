@@ -1263,10 +1263,11 @@ function exampleAreas(examples) {
       return { area, items: subs.flatMap((s) => items.filter((i) => i.sub === s)) };
     });
 }
-async function loadFileSamples() {
+async function loadFileSamples(withReports = true) {
   // Fetch in parallel, register in FILE_SAMPLES order (stable sidebar order).
   const texts = await Promise.all(
     FILE_SAMPLES.map(async (url) => {
+      if (!withReports && /\.q?md$/i.test(url)) return null; // #1479: reports off
       try {
         const r = await fetch(url);
         if (!r.ok) return null;
@@ -1919,6 +1920,11 @@ let assistantRememberOptIn = false;
 // explicit choice (see dpAsTablesExplicit) — applyChartsAsTablesInstallDefault()
 // below is where that's enforced.
 let installChartsAsTables = false;
+// #1479: report features in the dashboard builder (＋ Report, report
+// examples, → Report) — off unless the installation turns them on
+// (app-config.json's/window.__anofoxApp's `reports: true`). The Reports
+// page (reports.html) is its own tool and always has them.
+let installReports = false;
 // #244: the assistant's own state. `assistCfg` is assistConfig()'s result
 // (boot() sets it once, after appBrandReady resolves — assistFlags());
 // `appAssistBlock` is read only inside appBrandLoad() (G2); `assistUi` is
@@ -3048,7 +3054,14 @@ async function boot() {
   // the server's own: the bundled examples aren't fetched (an embedded page
   // has no credential for them).
   INLINE_SAMPLES.forEach((sql, i) => addExample(sql, `Example ${i + 1}`));
-  if (!window.__served) await loadFileSamples();
+  // #1479: dashboards and reports are separate tools — in the builder the
+  // report features stay off unless the installation turns them on
+  try {
+    if (appBrandReady) await appBrandReady;
+  } catch (_) {}
+  const reportsOn = installReports || new URLSearchParams(location.search).get("app") === "reports";
+  if (!reportsOn) document.body.classList.add("no-reports");
+  if (!window.__served) await loadFileSamples(reportsOn);
   renderSidebar();
   // #244 §5.4: with the assistant on, ＋ New dashboard opens straight into
   // the "Describe the dashboard you want…" start card instead of a blank
@@ -3112,8 +3125,6 @@ async function boot() {
   $("side-explore").onclick = () => setMode(bodyMode() === "explore" ? "edit" : "explore");
   // 📄 Reports opens the Reports page; a report the editor holds (or one
   // just made with → Report) goes along, unsaved, for this tab only
-  $("side-reports").onclick = () => rpGo(isReport($("sql").value) ? $("sql").value : null);
-  if (servedMode) $("side-reports").hidden = true;
   wireReports();
   wireExplore();
   wireImport();
@@ -3182,7 +3193,6 @@ async function boot() {
   if (reportsApp) {
     document.body.classList.add("reports-app");
     $("app-tag").textContent = "Reports";
-    $("to-dashboards").hidden = false;
     document.title = "Reports — anofox-visualization";
   }
   setMode(reportsApp || params.get("mode") === "reports" ? "reports" : ["edit", "split"].includes(params.get("mode")) ? "edit" : "view");
@@ -3193,16 +3203,7 @@ async function boot() {
   const linked = resolveDash(wantDash, EXAMPLES, myDash);
   // no link: what this browser had open last (then its first saved dashboard)
   const found = linked || (hashSql ? null : startDash(lastDash(), EXAMPLES, myDash));
-  // a report handed over by the Reports page's "Open in builder" (#1479)
-  let handed = null;
-  try {
-    handed = JSON.parse(sessionStorage.getItem("dp_builder_handover") || "null");
-    sessionStorage.removeItem("dp_builder_handover");
-  } catch (_) {}
-  if (handed?.md && servedSql == null) {
-    $("sql").value = handed.md;
-    $("dash-name").value = "";
-  } else if (servedSql != null) {
+  if (servedSql != null) {
     $("sql").value = servedSql;
     $("dash-name").value = served.title || "Dashboard";
   } else if (hashSql) {
@@ -5818,14 +5819,13 @@ function setMode(m) {
   // (bodyMode() stays "edit"); editing opens the way it was left
   if (m === "edit" && splitPref()) m = "split";
   if (m === "split" && servedMode) m = "edit";
-  if (m === "reports" && servedMode) m = "view"; // #1479: it runs SQL, as Explore does
+  if (m === "reports" && (servedMode || document.body.classList.contains("no-reports"))) m = "view"; // #1479: it runs SQL, as Explore does; off with reports off
   document.body.classList.remove("mode-view", "mode-explore", "mode-split", "mode-reports");
   if (m === "view") document.body.classList.add("mode-view");
   else if (m === "explore") document.body.classList.add("mode-explore");
   else if (m === "split") document.body.classList.add("mode-split");
   else if (m === "reports") document.body.classList.add("mode-reports");
   $("reports").hidden = m !== "reports";
-  $("side-reports").classList.toggle("active", m === "reports");
   $("mode-edit").classList.toggle("active", m === "edit");
   $("mode-split").classList.toggle("active", m === "split");
   $("mode-view").classList.toggle("active", m === "view");
@@ -6238,13 +6238,6 @@ function wireReports() {
   // dashboard stays as it is (one way: a report doesn't turn back)
   $("to-report").onclick = () => rpGo(dashboard_to_report($("sql").value), "made from the dashboard — not saved yet (Ctrl/⌘+S)");
   $("rp-save").onclick = rpSave;
-  // the report in the builder, unsaved (this tab only)
-  $("rp-builder").onclick = () => {
-    try {
-      sessionStorage.setItem("dp_builder_handover", JSON.stringify({ md: $("rp-src").value }));
-    } catch (_) {}
-    location.href = "./?mode=edit";
-  };
   $("rp-pdf").onclick = rpPdf;
 }
 
@@ -19979,6 +19972,7 @@ async function appBrandLoad() {
   // assistantRememberOptIn, but `charts_as_tables` sits at the top level
   // (it rides the app bar's own config objects, not a nested block).
   installChartsAsTables = (ownAppBool(window.__anofoxApp, ["charts_as_tables"]) ?? ownAppBool(file, ["charts_as_tables"])) === true;
+  installReports = (ownAppBool(window.__anofoxApp, ["reports"]) ?? ownAppBool(file, ["reports"])) === true;
   // #1236: the operator's extra localext/ extensions (own property, the
   // serving process's list wins when it has one)
   extraExtensions = new Set(extensionList(ownAppBool(window.__anofoxApp, ["extensions"]) ?? ownAppBool(file, ["extensions"])));

@@ -28,6 +28,8 @@ const check = (cond, m) => {
 
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+// the installation's switch for the builder's report features (#1479)
+await p.addInitScript(() => (window.__anofoxApp = { ...(window.__anofoxApp || {}), reports: true }));
 const errors = [];
 p.on("pageerror", (e) => errors.push(String(e)));
 const gets = [];

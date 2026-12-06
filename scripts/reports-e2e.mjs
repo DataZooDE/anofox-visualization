@@ -4,7 +4,7 @@
 //
 //   node scripts/reports-e2e.mjs [--url http://127.0.0.1:8947/]
 //
-// Checks: ?mode=reports opens a report with its pages; typing a long
+// Checks: reports.html opens a report with its pages; typing a long
 // paragraph moves the page break (one page → two); a failing chunk is listed
 // under Problems while the pages stay; Download gives a PDF; Save keeps the
 // report (it is listed as yours); `format: slides` makes 16:9 slides.
@@ -30,6 +30,8 @@ const check = (cond, m) => {
 
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+// the installation's switch for the builder's report features (#1479)
+await p.addInitScript(() => (window.__anofoxApp = { ...(window.__anofoxApp || {}), reports: true }));
 const errors = [];
 p.on("pageerror", (e) => errors.push(String(e)));
 const pages = () => p.$$eval("#rp-pages .rp-page", (x) => x.length);
@@ -44,9 +46,9 @@ const typeAt = async (at, text) => {
 };
 
 try {
-  await p.goto(base + "?mode=reports");
+  await p.goto(base + "reports.html");
   await p.waitForSelector("#rp-pages .rp-page svg", { timeout: 120000 });
-  check((await p.inputValue("#rp-src")).startsWith("---"), "?mode=reports opens a report's Markdown");
+  check((await p.inputValue("#rp-src")).startsWith("---"), "reports.html opens a report's Markdown");
   check((await pages()) === 1, `… and its pages (${await pages()})`);
 
   const src = await p.inputValue("#rp-src");
@@ -82,16 +84,12 @@ try {
   await p.selectOption('#rp-params select[data-param="region"]', "West");
   check(await until(() => /picked West/.test(document.querySelector("#rp-errors").textContent)), "choosing a value re-runs it (region = West)");
 
-  // Open in builder: the report goes along, unsaved
-  await p.click("#rp-builder");
-  check(await until(() => document.querySelector("#sql")?.value.includes("picked ' || getvariable('region')"), null, 120000), "Open in builder takes the report along");
-
   // → Report: the builder's dashboard becomes a new report, typeset
   await p.goto(base + "?dashboard=where-do-our-sessions-come-from&mode=edit");
   await p.waitForSelector(".dash .panel svg", { timeout: 120000 });
   await p.click("#to-report");
   check(await until(() => document.body.classList.contains("reports-app") && document.querySelector("#rp-src").value.startsWith("---\ntitle: Where do our sessions come from?"), null, 120000), "→ Report opens the Reports page with the dashboard as a report");
-  check(await p.evaluate(() => getComputedStyle(document.querySelector(".sidebar")).display === "none" && !document.querySelector("#to-dashboards").hidden), "… on its own: no dashboard sidebar, a link back to Dashboards");
+  check(await p.evaluate(() => getComputedStyle(document.querySelector(".sidebar")).display === "none" && !document.querySelector("#to-dashboards, #rp-builder")), "… on its own: no dashboard sidebar, no link to the builder");
   check(await until(() => document.querySelectorAll("#rp-pages .rp-page").length >= 1), "… typeset as pages");
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (e) {
