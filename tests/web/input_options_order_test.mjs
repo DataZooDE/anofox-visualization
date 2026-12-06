@@ -31,7 +31,7 @@ const line = (name) => {
   return m[0];
 };
 const { inputsToPreset, inputCandidateLiteral } = new Function(
-  `${line("INPUTS")}\n${line("role")}\n${line("inputKind")}\n${line("inputVarName")}\n${fn("toggleValue")}\n${fn("isIsoDate")}\n${fn("validSeed")}\n${fn("inputCandidateLiteral")}\n${fn("inputsToPreset")}\nreturn { inputsToPreset, inputCandidateLiteral };`
+  `${line("INPUTS")}\n${line("role")}\n${line("inputKind")}\n${line("inputVarName")}\n${fn("toggleValue")}\n${fn("isIsoDate")}\n${fn("validSeed")}\n${fn("inputCandidateLiteral")}\n${fn("sqlVar")}\n${fn("inputsToPreset")}\nreturn { inputsToPreset, inputCandidateLiteral };`
 )();
 
 // A plan statement: `setup`, `roles` (as the wasm plan() JSON gives them —
@@ -45,7 +45,7 @@ const setup = (sql = "") => ({ setup: true, sql, roles: [] });
 {
   const stmts = [input("DROPDOWN", "extension"), input("TEXT", "q")];
   const out = inputsToPreset(stmts, { q: "ano" }, {});
-  assert.deepEqual(out, [{ varname: "q", sql: "SET VARIABLE q = 'ano'" }]);
+  assert.deepEqual(out, [{ varname: "q", sql: "SET VARIABLE \"q\" = 'ano'" }]);
 }
 
 // 2. A URL seed, not yet a dpVars pick (first load with ?v.q=... in the
@@ -53,7 +53,7 @@ const setup = (sql = "") => ({ setup: true, sql, roles: [] });
 {
   const stmts = [input("DROPDOWN", "extension"), input("TEXT", "q")];
   const out = inputsToPreset(stmts, {}, { q: ["ano"] });
-  assert.deepEqual(out, [{ varname: "q", sql: "SET VARIABLE q = 'ano'" }]);
+  assert.deepEqual(out, [{ varname: "q", sql: "SET VARIABLE \"q\" = 'ano'" }]);
 }
 
 // 3. Neither a pick nor a seed: nothing to preset (the input's own turn,
@@ -75,11 +75,11 @@ const setup = (sql = "") => ({ setup: true, sql, roles: [] });
   const vars = { n: "42", on_off: "yes", ms: ["a", "b"], d: "2026-01-01", t: "it's fine" };
   const out = inputsToPreset(stmts, vars, {});
   assert.deepEqual(out, [
-    { varname: "n", sql: "SET VARIABLE n = 42" },
-    { varname: "on_off", sql: "SET VARIABLE on_off = TRUE" },
-    { varname: "ms", sql: "SET VARIABLE ms = ['a','b']" },
-    { varname: "d", sql: "SET VARIABLE d = '2026-01-01'" },
-    { varname: "t", sql: "SET VARIABLE t = 'it''s fine'" },
+    { varname: "n", sql: "SET VARIABLE \"n\" = 42" },
+    { varname: "on_off", sql: "SET VARIABLE \"on_off\" = TRUE" },
+    { varname: "ms", sql: "SET VARIABLE \"ms\" = ['a','b']" },
+    { varname: "d", sql: "SET VARIABLE \"d\" = '2026-01-01'" },
+    { varname: "t", sql: "SET VARIABLE \"t\" = 'it''s fine'" },
   ]);
 }
 
@@ -87,7 +87,7 @@ const setup = (sql = "") => ({ setup: true, sql, roles: [] });
 {
   const stmts = [input("MULTISELECT", "ms")];
   const out = inputsToPreset(stmts, {}, { ms: ["a", "b", "c"] });
-  assert.deepEqual(out, [{ varname: "ms", sql: "SET VARIABLE ms = ['a','b','c']" }]);
+  assert.deepEqual(out, [{ varname: "ms", sql: "SET VARIABLE \"ms\" = ['a','b','c']" }]);
 }
 
 // 6. PERIOD and DATERANGE are left to their own turn (neither narrows from
@@ -110,20 +110,20 @@ const setup = (sql = "") => ({ setup: true, sql, roles: [] });
 // absent from dpUrlSeed entirely, case 3 above).
 {
   const stmts = [input("TEXT", "q")];
-  assert.deepEqual(inputsToPreset(stmts, {}, { q: [""] }), [{ varname: "q", sql: "SET VARIABLE q = ''" }]);
+  assert.deepEqual(inputsToPreset(stmts, {}, { q: [""] }), [{ varname: "q", sql: "SET VARIABLE \"q\" = ''" }]);
 }
 
 // 9. Security (PR #436 review): a NUMBER's URL seed is UNVALIDATED at this
 // point (seedInputFromUrl's own validSeed() call hasn't run yet) — the one
 // unquoted literal, so anything that isn't actually a number must never
-// reach `SET VARIABLE n = <here>` as text, or it's arbitrary SQL. Neither
+// reach `SET VARIABLE \"n\" = <here>` as text, or it's arbitrary SQL. Neither
 // payload produces a preset at all (validSeed rejects both, same as
 // seedInputFromUrl already does on master); a genuinely valid number does.
 {
   const stmts = [input("NUMBER", "n")];
   assert.deepEqual(inputsToPreset(stmts, {}, { n: ["1; SELECT 42"] }), []);
   assert.deepEqual(inputsToPreset(stmts, {}, { n: ["1) OR (1=1"] }), []);
-  assert.deepEqual(inputsToPreset(stmts, {}, { n: ["12.5"] }), [{ varname: "n", sql: "SET VARIABLE n = 12.5" }]);
+  assert.deepEqual(inputsToPreset(stmts, {}, { n: ["12.5"] }), [{ varname: "n", sql: "SET VARIABLE \"n\" = 12.5" }]);
 }
 
 // 10. Security: inputCandidateLiteral itself (defense in depth) never emits
@@ -142,14 +142,14 @@ const setup = (sql = "") => ({ setup: true, sql, roles: [] });
   // Same payload, but already a `vars` (dpVars) pick, not a URL seed —
   // inputsToPreset doesn't re-validate that path (case 9 covers the seed
   // path); inputCandidateLiteral's own check (case 10) is what catches it.
-  assert.deepEqual(inputsToPreset(stmts, { n: "1; SELECT 42" }, {}), [{ varname: "n", sql: "SET VARIABLE n = NULL" }]);
+  assert.deepEqual(inputsToPreset(stmts, { n: "1; SELECT 42" }, {}), [{ varname: "n", sql: "SET VARIABLE \"n\" = NULL" }]);
 }
 
 // 11. Security: a TEXT seed containing a quote is still escaped (the
 // seed-validation path, case 9, doesn't change the existing quoting).
 {
   const stmts = [input("TEXT", "t")];
-  assert.deepEqual(inputsToPreset(stmts, {}, { t: ["a ' b"] }), [{ varname: "t", sql: "SET VARIABLE t = 'a '' b'" }]);
+  assert.deepEqual(inputsToPreset(stmts, {}, { t: ["a ' b"] }), [{ varname: "t", sql: "SET VARIABLE \"t\" = 'a '' b'" }]);
 }
 
 // 12. Security: a DROPDOWN/BUTTONS/MULTISELECT seed can't be checked
@@ -159,7 +159,7 @@ const setup = (sql = "") => ({ setup: true, sql, roles: [] });
 {
   const stmts = [input("DROPDOWN", "extension")];
   assert.deepEqual(inputsToPreset(stmts, {}, { extension: ["a'); DROP TABLE t; --"] }), [
-    { varname: "extension", sql: "SET VARIABLE extension = 'a''); DROP TABLE t; --'" },
+    { varname: "extension", sql: "SET VARIABLE \"extension\" = 'a''); DROP TABLE t; --'" },
   ]);
 }
 

@@ -798,7 +798,7 @@ fn execute(
             let n = step_n.entry(s.group).or_insert(0);
             *n += 1;
             provider
-                .execute(&format!("SET VARIABLE {} = {n}", s.var))
+                .execute(&crate::host::serving::set_variable(&s.var, &n.to_string()))
                 .ok();
         }
         let has = |f: &dyn Fn(&Role) -> bool| panel.roles.iter().any(|(_, r)| f(r));

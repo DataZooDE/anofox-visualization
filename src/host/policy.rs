@@ -1608,7 +1608,7 @@ impl Enforcer {
                         }
                         let (q, used, cols) =
                             self.rewrite_query(duck, &format!("SELECT {expr}"), &temps)?;
-                        Ok((format!("SET VARIABLE {name} = ({q})"), used, cols))
+                        Ok((crate::host::serving::set_variable(&name, &format!("({q})")), used, cols))
                     }
                     // a body would run outside the per-request views
                     Setup::Macro { name, .. } => Err(format!(

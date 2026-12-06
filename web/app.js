@@ -1617,15 +1617,15 @@ async function askReadNow(stmts, req) {
   const saved = over.map(([k]) => [k, Object.hasOwn(dpVarNow, k) ? dpVarNow[k] : undefined]);
   const q = (s) => runSql(s, undefined, undefined, true, undefined, null);
   try {
-    for (const [k, v] of over) await q(`SET VARIABLE ${k} = ${askLiteral(v)}`);
+    for (const [k, v] of over) await q(`SET VARIABLE ${sqlVar(k)} = ${askLiteral(v)}`);
     for (const d of derived) await q(d.sql);
     return await runSql(sql, undefined, undefined, undefined, req.panel, null);
   } finally {
     for (const [k, lit] of saved) {
       if (lit === undefined) {
-        await q(`RESET VARIABLE ${k}`).catch(() => {});
+        await q(`RESET VARIABLE ${sqlVar(k)}`).catch(() => {});
         delete dpVarNow[k];
-      } else await q(`SET VARIABLE ${k} = ${lit}`).catch(() => {});
+      } else await q(`SET VARIABLE ${sqlVar(k)} = ${lit}`).catch(() => {});
     }
     for (const d of derived) await q(d.sql).catch(() => {});
   }
@@ -2560,8 +2560,18 @@ async function runSql(sql, page, kind, setup, at, pv) {
     performance.measure("dp:sql", { start: t0, detail: String(sql).slice(0, 120) });
   }
 }
+// #1485: a variable's name in SQL, quoted as an identifier, so any name
+// getvariable() reads works (a ::ROWSELECT column called "Table", "order").
+function sqlVar(name) {
+  return '"' + String(name).replace(/"/g, '""') + '"';
+}
+// `SET VARIABLE <name> = <lit>` → [_, name, lit] (the name bare or quoted)
+function setVarOf(sql) {
+  const m = /^\s*SET\s+VARIABLE\s+(?:"((?:[^"]|"")+)"|([A-Za-z_]\w*))\s*=\s*([\s\S]+?);?\s*$/i.exec(sql);
+  return m ? [m[0], m[1] != null ? m[1].replace(/""/g, '"') : m[2], m[3]] : null;
+}
 async function runSqlInner(sql, page, kind, setup, at, pv) {
-  const setv = /^\s*SET\s+VARIABLE\s+([A-Za-z_]\w*)\s*=\s*([\s\S]+?);?\s*$/i.exec(sql);
+  const setv = setVarOf(sql);
   if (setv) {
     dpVarNow[setv[1]] = setv[2]; // what changed since the last run (markPending)
     // #416: every caller except runSetup (the dashboard's OWN setup
@@ -6078,7 +6088,7 @@ function rpParamBar(params) {
 }
 // the results of the report's statements, run as needed → {sql: rows}
 async function rpResults(stmts, tok, errors, params = []) {
-  const sets = params.map((p) => `SET VARIABLE ${p.name} = '${p.value.replace(/'/g, "''")}'`);
+  const sets = params.map((p) => `SET VARIABLE ${sqlVar(p.name)} = '${p.value.replace(/'/g, "''")}'`);
   const setup = [...sets, ...stmts.filter((s) => s.setup).map((s) => s.sql)];
   const key = setup.join("\n;\n");
   if (key !== rp.setupKey) {
@@ -9545,7 +9555,7 @@ function inputsToPreset(stmts, vars, urlSeed) {
       v = listed ? (kind === "MULTISELECT" ? seed : seed[0]) : validSeed(kind, seed, null);
       if (v === undefined) continue;
     }
-    out.push({ varname, sql: `SET VARIABLE ${varname} = ${inputCandidateLiteral(kind, v)}` });
+    out.push({ varname, sql: `SET VARIABLE ${sqlVar(varname)} = ${inputCandidateLiteral(kind, v)}` });
   }
   return out;
 }
@@ -9622,11 +9632,11 @@ async function setSelectionVars() {
       if (URL_VAR_RE.test(k)) {
         // a multi-select table keeps a list: getvariable('<column>') is VARCHAR[]
         const lit = Array.isArray(v) ? (v.length ? `[${v.map(q).join(", ")}]` : "[]::VARCHAR[]") : q(v);
-        await runSql(`SET VARIABLE ${k} = ${lit}`);
+        await runSql(`SET VARIABLE ${sqlVar(k)} = ${lit}`);
       }
     }
     // #1276: the evidence before the last change
-    for (const [k, v] of Object.entries(dpEvPrev)) if (URL_VAR_RE.test(k + "_prev")) await runSql(`SET VARIABLE ${k}_prev = ${q(v)}`);
+    for (const [k, v] of Object.entries(dpEvPrev)) if (URL_VAR_RE.test(k + "_prev")) await runSql(`SET VARIABLE ${sqlVar(k + "_prev")} = ${q(v)}`);
   } catch (e) {
     /* ignore */
   }
@@ -9863,10 +9873,10 @@ async function setDrillVars() {
     const { prefix, levels } = ia.drill;
     const path = dpDrill[prefix] || [];
     try {
-      await runSql(`SET VARIABLE ${prefix}_level = ${q(levels[path.length])}`);
-      await runSql(`SET VARIABLE ${prefix}_depth = ${path.length}`);
-      await runSql(`SET VARIABLE ${prefix}_path = ${path.length ? `[${path.map(q).join(", ")}]` : "[]::VARCHAR[]"}`);
-      for (let j = 0; j < levels.length; j++) await runSql(`SET VARIABLE ${levels[j]} = ${q(j < path.length ? path[j] : "")}`);
+      await runSql(`SET VARIABLE ${sqlVar(prefix + "_level")} = ${q(levels[path.length])}`);
+      await runSql(`SET VARIABLE ${sqlVar(prefix + "_depth")} = ${path.length}`);
+      await runSql(`SET VARIABLE ${sqlVar(prefix + "_path")} = ${path.length ? `[${path.map(q).join(", ")}]` : "[]::VARCHAR[]"}`);
+      for (let j = 0; j < levels.length; j++) await runSql(`SET VARIABLE ${sqlVar(levels[j])} = ${q(j < path.length ? path[j] : "")}`);
     } catch (_) {}
   }
 }
@@ -10214,11 +10224,11 @@ async function setRangeVars() {
   for (const [name, r] of Object.entries(dpRange)) {
     const lit = (v) => (v == null ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
     try {
-      await runSql(`SET VARIABLE ${name}_from = ${lit(r && r.from)}`);
-      await runSql(`SET VARIABLE ${name}_to = ${lit(r && r.to)}`);
+      await runSql(`SET VARIABLE ${sqlVar(name + "_from")} = ${lit(r && r.from)}`);
+      await runSql(`SET VARIABLE ${sqlVar(name + "_to")} = ${lit(r && r.to)}`);
       // #886: a scatter's box brush also bounds y
-      await runSql(`SET VARIABLE ${name}_yfrom = ${lit(r && r.yfrom)}`);
-      await runSql(`SET VARIABLE ${name}_yto = ${lit(r && r.yto)}`);
+      await runSql(`SET VARIABLE ${sqlVar(name + "_yfrom")} = ${lit(r && r.yfrom)}`);
+      await runSql(`SET VARIABLE ${sqlVar(name + "_yto")} = ${lit(r && r.yto)}`);
     } catch (_) {}
   }
 }
@@ -10465,7 +10475,9 @@ const varsOf = (sql) => ((own, pick) => (pick && !own.some((v) => v.toLowerCase(
 // forward pass — the same single stmts[..panel] replay the server does. A
 // statement that reads none of them (including a running total that only
 // reads its own prior value) is left out, so nothing is ever applied twice.
-const SETVAR_RE = /^\s*SET\s+VARIABLE\s+([A-Za-z_]\w*)\s*=/i;
+// a `SET VARIABLE <name> = …`'s name: bare or quoted (#1485)
+const SETVAR_RE = /^\s*SET\s+VARIABLE\s+(?:"((?:[^"]|"")+)"|([A-Za-z_]\w*))\s*=/i;
+const setVarName = (m) => (m[1] != null ? m[1].replace(/""/g, '"') : m[2]);
 function setVarsToReplay(stmts, viewerVars) {
   const known = new Set(viewerVars);
   const out = [];
@@ -10474,7 +10486,7 @@ function setVarsToReplay(stmts, viewerVars) {
     const m = SETVAR_RE.exec(sqlCode(s.sql));
     if (!m || !varsOf(s.sql).some((v) => known.has(v.toLowerCase()))) continue;
     out.push(s);
-    known.add(m[1].toLowerCase());
+    known.add(setVarName(m).toLowerCase());
   }
   return out;
 }
@@ -10678,7 +10690,7 @@ function renderDropdownPicker(np) {
     // `path_vars`) before the server ever accepts it: safe to interpolate
     // as an identifier here. Only the value needs literal escaping, same as
     // every other control (makeControl).
-    await runSql(`SET VARIABLE ${np.var} = '${v.replace(/'/g, "''")}'`);
+    await runSql(`SET VARIABLE ${sqlVar(np.var)} = '${v.replace(/'/g, "''")}'`);
     run(false);
   };
   wrap.append(cap, sel);
@@ -10741,8 +10753,8 @@ function renderDateRangePicker(np) {
     // same fix `clamp_daterange_values`, duckext/src/serve.rs, applies
     // server-side for a served page — this is the local/`--site` path).
     const lit = (v) => (v == null ? "NULL::VARCHAR" : `'${v.replace(/'/g, "''")}'`);
-    await runSql(`SET VARIABLE ${fromVar} = ${lit(f)}`);
-    await runSql(`SET VARIABLE ${toVar} = ${lit(t)}`);
+    await runSql(`SET VARIABLE ${sqlVar(fromVar)} = ${lit(f)}`);
+    await runSql(`SET VARIABLE ${sqlVar(toVar)} = ${lit(t)}`);
     run(false);
   };
   const apply = document.createElement("button");
@@ -11811,8 +11823,8 @@ async function runOnce(fresh = true, pv = preview) {
           if (dpVars[fk] === undefined) dpVars[fk] = String(rows[0][fk] ?? "");
           if (dpVars[tk] === undefined) dpVars[tk] = String(rows[0][tk] ?? "");
           dd[i] = { kind, varnames: [fk, tk], caption };
-          await runSql(`SET VARIABLE ${fk} = '${String(dpVars[fk]).replace(/'/g, "''")}'`);
-          await runSql(`SET VARIABLE ${tk} = '${String(dpVars[tk]).replace(/'/g, "''")}'`);
+          await runSql(`SET VARIABLE ${sqlVar(fk)} = '${String(dpVars[fk]).replace(/'/g, "''")}'`);
+          await runSql(`SET VARIABLE ${sqlVar(tk)} = '${String(dpVars[tk]).replace(/'/g, "''")}'`);
           continue;
         }
         if (kind === "FORM") {
@@ -11852,7 +11864,7 @@ async function runOnce(fresh = true, pv = preview) {
             subtitle: roleCell("SUBTITLE"),
             layout: FORM_LAYOUTS.includes(layout) ? layout : "list",
           };
-          await runSql(`SET VARIABLE ${varname} = '${dpVars[varname].replace(/'/g, "''")}'`);
+          await runSql(`SET VARIABLE ${sqlVar(varname)} = '${dpVars[varname].replace(/'/g, "''")}'`);
           continue;
         }
         const varname = Object.keys(rows[0])[0];
@@ -11889,7 +11901,7 @@ async function runOnce(fresh = true, pv = preview) {
           const v = String(dpVars[varname]);
           lit = kind === "NUMBER" ? v || "0" : `'${v.replace(/'/g, "''")}'`; // number unquoted
         }
-        await runSql(`SET VARIABLE ${varname} = ${lit}`);
+        await runSql(`SET VARIABLE ${sqlVar(varname)} = ${lit}`);
       } else if (role(s, "DIAGRAM") && role(s, "DIAGRAM_MODE")) {
         // 'edit'::DIAGRAM_MODE (#682): bind the edited graph's variable before
         // any panel runs (every panel reading it sees the edits), from the
@@ -11905,7 +11917,7 @@ async function runOnce(fresh = true, pv = preview) {
           delete dpUrlSeed[v];
           dpVars[v] = diagramEditValue(v, base, seed && seed.length === 1 ? seed[0] : undefined);
           dpEdit[i] = { varname: v, base, palette: await diagramPaletteFor(stmts, i, pv) };
-          await runSql(`SET VARIABLE ${v} = '${dpVars[v].replace(/'/g, "''")}'`);
+          await runSql(`SET VARIABLE ${sqlVar(v)} = '${dpVars[v].replace(/'/g, "''")}'`);
         } else delete dpEdit[i];
       } else if (s.step && s.step.marker && s.step.index === 0) {
         // `::GUIDE_STEP` (#516): the group's first marker seeds its step
@@ -11927,7 +11939,7 @@ async function runOnce(fresh = true, pv = preview) {
         // VARIABLE` literal. `Number.isFinite` catches it, same as NaN.
         const rawN = Math.trunc(Number(dpVars[gvar]));
         const gn = Number.isFinite(rawN) ? Math.max(1, rawN) : 1;
-        await runSql(`SET VARIABLE ${gvar} = ${gn}`);
+        await runSql(`SET VARIABLE ${sqlVar(gvar)} = ${gn}`);
       }
     } catch (e) {
       if (isOptionalMissing(s, e)) console.info(`skipped (optional input missing): ${requiresText(reqsOf(s))}`);
@@ -11946,7 +11958,7 @@ async function runOnce(fresh = true, pv = preview) {
   for (const s of setVarsToReplay(stmts, dpViewerVars)) {
     try {
       await runSetup(s.sql, pv);
-      dpViewerVars.add(SETVAR_RE.exec(sqlCode(s.sql))[1].toLowerCase());
+      dpViewerVars.add(setVarName(SETVAR_RE.exec(sqlCode(s.sql))).toLowerCase());
     } catch (e) {
       if (!isOptionalMissing(s, e)) console.error(e);
     }
@@ -15952,7 +15964,7 @@ function periodResolve(spec, column, state) {
 // served mode captures them by that shape; NULL without a comparison).
 function periodSets(prefix, vars) {
   return Object.entries(vars).map(
-    ([k, v]) => `SET VARIABLE ${prefix}_${k} = ${v == null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`}`
+    ([k, v]) => `SET VARIABLE ${sqlVar(`${prefix}_${k}`)} = ${v == null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`}`
   );
 }
 function makePeriodControl(meta, bar) {

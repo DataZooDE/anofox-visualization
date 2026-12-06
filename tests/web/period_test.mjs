@@ -14,18 +14,19 @@ const grab = (name) => {
   return m[0];
 };
 
-// periodSets: unquoted names (the served mode captures `SET VARIABLE name = lit`),
+// periodSets: quoted names (#1485; the served mode captures `SET VARIABLE \"name\" = lit`),
 // quotes doubled, NULL for a missing comparison.
-const { periodSets } = new Function(`${grab("periodSets")}\nreturn { periodSets };`)();
+const { periodSets } = new Function(`${grab("sqlVar")}\n${grab("periodSets")}\nreturn { periodSets };`)();
 assert.deepEqual(periodSets("p", { from: "2026-09-01", prev_from: null, label: "it's" }), [
-  "SET VARIABLE p_from = '2026-09-01'",
-  "SET VARIABLE p_prev_from = NULL",
-  "SET VARIABLE p_label = 'it''s'",
+  "SET VARIABLE \"p_from\" = '2026-09-01'",
+  "SET VARIABLE \"p_prev_from\" = NULL",
+  "SET VARIABLE \"p_label\" = 'it''s'",
 ]);
-// …and the served-mode capture regex in runSql accepts every one of them.
-const capture = /^\s*SET\s+VARIABLE\s+([A-Za-z_]\w*)\s*=\s*([\s\S]+?);?\s*$/i;
+// …and the served-mode capture in runSql (setVarOf) reads every one of them.
+const { setVarOf } = new Function(`${grab("setVarOf")}\nreturn { setVarOf };`)();
 for (const q of periodSets("period", { from: "2026-09-01", prev_to: null, prev_label: "vs Aug 2 – 31, 2026" }))
-  assert.ok(capture.test(q), q);
+  assert.ok(setVarOf(q)?.[1].startsWith("period_"), q);
+assert.deepEqual(setVarOf(`SET VARIABLE "Table" = 'lips'`).slice(1), ["Table", "'lips'"]); // #1485
 
 
 // The URL state (#25): a ::PERIOD's choice as `v.<prefix>` (preset or

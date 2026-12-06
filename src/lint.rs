@@ -10907,22 +10907,22 @@ mod design_tests {
         // call made, not specifically the last one.
         assert!(
             seen.iter()
-                .any(|q| q.contains("SET VARIABLE week = []::VARCHAR[];")),
+                .any(|q| q.contains("SET VARIABLE \"week\" = []::VARCHAR[];")),
             "{seen:?}"
         );
         assert!(
             seen.iter()
-                .any(|q| q.contains("SET VARIABLE week_from = NULL;")),
+                .any(|q| q.contains("SET VARIABLE \"week_from\" = NULL;")),
             "{seen:?}"
         );
         assert_eq!(
             sql::vars::select_as_prelude("region").unwrap(),
-            "SET VARIABLE region = '';\nSET VARIABLE region_from = NULL;\nSET VARIABLE region_to = NULL;\n"
+            "SET VARIABLE \"region\" = '';\nSET VARIABLE \"region_from\" = NULL;\nSET VARIABLE \"region_to\" = NULL;\n"
         );
         // #1276: a Bayesian network's evidence, as JSON text, and the one before
         assert_eq!(
             sql::vars::select_as_prelude("ev evidence").unwrap(),
-            "SET VARIABLE ev = '[]';\nSET VARIABLE ev_prev = '[]';\n"
+            "SET VARIABLE \"ev\" = '[]';\nSET VARIABLE \"ev_prev\" = '[]';\n"
         );
         for bad in ["", "1x", "a b c", "region many", "x; DROP"] {
             assert!(sql::vars::select_as_prelude(bad).is_err(), "{bad}");
@@ -10951,13 +10951,13 @@ mod design_tests {
     fn drill_primes_its_variables_and_links_are_checked() {
         assert_eq!(
             sql::vars::drill_prelude("geo: region > country").unwrap(),
-            "SET VARIABLE geo_level = 'region';\nSET VARIABLE geo_depth = 0;\n\
-             SET VARIABLE geo_path = []::VARCHAR[];\nSET VARIABLE region = '';\n\
-             SET VARIABLE country = '';\n"
+            "SET VARIABLE \"geo_level\" = 'region';\nSET VARIABLE \"geo_depth\" = 0;\n\
+             SET VARIABLE \"geo_path\" = []::VARCHAR[];\nSET VARIABLE \"region\" = '';\n\
+             SET VARIABLE \"country\" = '';\n"
         );
         assert!(sql::vars::drill_prelude("region > country > city")
             .unwrap()
-            .starts_with("SET VARIABLE drill_level = 'region';"));
+            .starts_with("SET VARIABLE \"drill_level\" = 'region';"));
         for bad in ["region", "a > ", "a > b c", "x y: a > b", "a > b; DROP"] {
             assert!(sql::vars::drill_prelude(bad).is_err(), "{bad}");
         }
