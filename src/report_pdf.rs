@@ -401,19 +401,75 @@ pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
     Ok(pdf)
 }
 
-/// The document's pages as SVG, one per page as the PDF lays them out
-/// (#1479: the Reports page's live preview).
+/// The document's pages as SVG, one per page as the PDF lays them out, and
+/// where its headings landed (#1479: the Reports page's live preview).
 #[cfg(feature = "pdf")]
-pub fn svg_pages(doc: &Doc) -> Result<Vec<String>, String> {
+pub fn svg_pages(doc: &Doc) -> Result<Pages, String> {
+    use typst::foundations::{Label, Selector};
+    use typst::introspection::{Introspector, MetadataElem};
     let out = typeset(&doc.json(), &doc.figures())?;
     let opts = typst_svg::SvgOptions::default();
-    let pages = out
+    let svgs = out
         .pages()
         .iter()
         .map(|p| typst_svg::svg(p, &opts))
         .collect();
+    let intro = out.introspector();
+    let marks = Label::new(typst::utils::PicoStr::intern("rp-mark"))
+        .map(|l| intro.query(&Selector::Label(l)))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            let pos = intro.position(c.location()?)?;
+            let page = pos.page.get();
+            let h = out.pages().get(page - 1)?.frame.height().to_pt();
+            let text = match &c.to_packed::<MetadataElem>()?.value {
+                typst::foundations::Value::Str(s) => s.to_string(),
+                _ => String::new(),
+            };
+            Some(Mark {
+                page,
+                y: if h > 0.0 {
+                    pos.point.y.to_pt() / h
+                } else {
+                    0.0
+                },
+                text,
+            })
+        })
+        .collect();
     forget_old();
-    Ok(pages)
+    Ok(Pages { svgs, marks })
+}
+
+/// A typeset document's pages ([`svg_pages`]).
+#[derive(Debug, Clone, Default)]
+pub struct Pages {
+    /// Each page as an SVG document.
+    pub svgs: Vec<String>,
+    /// The parts' and sections' headings in order.
+    pub marks: Vec<Mark>,
+}
+
+/// Where a heading landed: its page (from 1), how far down it (0 the top,
+/// 1 the bottom) and its text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub page: usize,
+    pub y: f64,
+    pub text: String,
+}
+
+impl Pages {
+    /// `{"pages": ["<svg…>", …], "marks": [{"page", "y", "text"}, …]}`
+    pub fn json(&self) -> Value {
+        let marks: Vec<Value> = self
+            .marks
+            .iter()
+            .map(|m| json!({"page": m.page, "y": m.y, "text": m.text}))
+            .collect();
+        json!({"pages": self.svgs, "marks": marks})
+    }
 }
 
 /// The compiler's memo cache: what the last few documents needed stays
@@ -712,7 +768,7 @@ mod tests {
             slides: true,
             ..doc.clone()
         };
-        let sp = svg_pages(&slides).expect("slides");
+        let sp = svg_pages(&slides).expect("slides").svgs;
         assert!(
             sp.len() > 2 && sp[0].contains("viewBox=\"0 0 841.88"),
             "{}",
@@ -722,11 +778,30 @@ mod tests {
             .expect("slide PDF")
             .starts_with(b"%PDF-"));
         // the same layout as pages of SVG (#1479): the long table breaks
-        let pages = svg_pages(&doc).expect("pages");
+        let out = svg_pages(&doc).expect("pages");
+        let pages = &out.svgs;
         assert!(
             pages.len() >= 2 && pages.iter().all(|p| p.starts_with("<svg")),
             "{} pages",
             pages.len()
+        );
+        // #1479 P5: each part's and section's heading, where it landed
+        let marks: Vec<(&str, usize)> = out
+            .marks
+            .iter()
+            .map(|m| (m.text.as_str(), m.page))
+            .collect();
+        assert_eq!(marks.len(), 3, "{marks:?}");
+        assert_eq!(marks[0].0, "Results");
+        // the raw Typst page break puts "Detail" on a later page
+        assert!(
+            marks[1] == ("Detail", marks[2].1) && marks[1].1 > marks[0].1,
+            "{marks:?}"
+        );
+        assert!(
+            out.marks.iter().all(|m| (0.0..1.0).contains(&m.y)),
+            "{:?}",
+            out.marks
         );
     }
 }

@@ -822,6 +822,13 @@ pub fn report_to_dashboard(md: &str) -> String {
     crate::report::md_to_dashboard(md).sql
 }
 
+/// What in a report didn't resolve (#1479 P5: the Reports page lists them
+/// at their line), JSON `["report/unknown-ref: @fig-x names no labelled chunk", …]`.
+#[wasm_bindgen]
+pub fn report_warnings(md: &str) -> String {
+    serde_json::to_string(&crate::report::md_to_dashboard(md).warnings).unwrap_or_default()
+}
+
 /// A dashboard's header comments as `{"title","nav","group","tags","refresh",
 /// "description","owner","certified","astables","markdown_style","layout","terms","tours",
 /// "tour_autostart","author","date","abstract"}`, read by the parser the servers use
