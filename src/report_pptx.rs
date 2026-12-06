@@ -296,6 +296,7 @@ impl Deck {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn text_shape(
         &mut self,
         x: f64,
