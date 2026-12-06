@@ -623,13 +623,21 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
     out.push(String::new());
 
     let mut appendices = 0u8;
+    // #1468 R7: appendices go after the References and Notes, as in Quarto:
+    // what an appendix part compiled to is cut out here and put back last
+    let mut app_from: Option<usize> = None;
+    let mut app: Vec<String> = Vec::new();
     for b in blocks {
         match b {
             Block::Heading(1, t) => {
                 // #1468 R5: `# Data {.appendix}` → "Appendix A: Data", a part
                 // the typeset document doesn't number
                 let (t, appendix) = heading_attrs(&t);
+                if let Some(from) = app_from.take() {
+                    app.extend(out.drain(from..));
+                }
                 if appendix {
+                    app_from = Some(out.len());
                     let letter = (b'A' + appendices % 26) as char;
                     appendices += 1;
                     out.push("-- @appendix".into());
@@ -724,6 +732,9 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             }
         }
     }
+    if let Some(from) = app_from.take() {
+        app.extend(out.drain(from..));
+    }
     // the notes' text may cite too: marked before the citations are formatted
     let note_list: Vec<String> = note_order
         .iter()
@@ -764,6 +775,7 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             sql_text(&note_list.join("\n"))
         ));
     }
+    out.extend(app);
     if !cites.is_empty() {
         for line in out.iter_mut() {
             if line.contains('\u{E000}') {
@@ -1285,6 +1297,20 @@ Unknown @fig-nope here.
             .map(|p| p.appendix)
             .collect();
         assert_eq!(tabs, [false, true, true]);
+        // R7: appendices last, after the Notes (a part after one comes before)
+        let c2 = md_to_dashboard("# A\nx[^n]\n\n[^n]: note\n\n# Data {.appendix}\nRaw.\n# B\ny\n");
+        let at = |s: &str| c2.sql.find(s).unwrap();
+        assert!(
+            at("'B'::TAB") < at("'Notes'::TAB")
+                && at("'Notes'::TAB") < at("'Appendix A: Data'::TAB"),
+            "{}",
+            c2.sql
+        );
+        assert!(
+            c2.sql.trim_end().ends_with("SELECT 'Raw.'::MARKDOWN;"),
+            "{}",
+            c2.sql
+        );
     }
 
     /// #1479 P4: `format: slides` and a paper become header lines.

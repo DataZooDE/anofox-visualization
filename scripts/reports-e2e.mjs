@@ -130,6 +130,11 @@ try {
   const bytes = readFileSync(await dl.path());
   check(bytes.subarray(0, 5).toString() === "%PDF-" && bytes.length > 10000, `Download gives the PDF (${dl.suggestedFilename()}, ${bytes.length} B)`);
 
+  // #1468 R7: ⤓ Word gives a .docx (a zip with word/document.xml)
+  const [wd] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.click("#rp-docx")]);
+  const wb = readFileSync(await wd.path());
+  check(wb.subarray(0, 4).toString("latin1") === "PK\x03\x04" && wb.includes("word/document.xml") && /\.docx$/.test(wd.suggestedFilename()), `⤓ Word gives a .docx (${wd.suggestedFilename()}, ${wb.length} B)`);
+
   // format: slides → the same report as 16:9 slides
   const s2 = await p.inputValue("#rp-src");
   await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");

@@ -643,7 +643,7 @@ fn typeset_once(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDo
 /// (OFL), DejaVu Sans Mono for code and DejaVu Sans Symbols for the signs
 /// the others lack.
 #[cfg(feature = "pdf")]
-const FONTS: &[&[u8]] = &[
+pub(crate) const FONTS: &[&[u8]] = &[
     include_bytes!("../duckext/fonts/LibertinusSerif-Regular.otf"),
     include_bytes!("../duckext/fonts/LibertinusSerif-Bold.otf"),
     include_bytes!("../duckext/fonts/LibertinusSerif-Italic.otf"),
