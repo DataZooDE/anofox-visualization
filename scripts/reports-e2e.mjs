@@ -69,6 +69,17 @@ try {
 
   await p.keyboard.press("Control+s"); // Ctrl/⌘+S saves, as the button does
   check(await until(() => document.querySelector("#rp-pick").selectedOptions[0]?.textContent === "How did the regions do this year?"), "Ctrl+S saves it, listed as yours");
+  // params: a choice in the bar, set as a variable before the SQL runs
+  const s3 = await p.inputValue("#rp-src");
+  await typeAt(s3.length, "\n```{sql}\nSELECT error('picked ' || getvariable('region'))::METRIC\n```\n");
+  check(await until(() => /picked All/.test(document.querySelector("#rp-errors").textContent)), "a parameter's default reaches the SQL (region = All)");
+  await p.selectOption('#rp-params select[data-param="region"]', "West");
+  check(await until(() => /picked West/.test(document.querySelector("#rp-errors").textContent)), "choosing a value re-runs it (region = West)");
+
+  // Open in builder: the report goes along, unsaved
+  await p.click("#rp-builder");
+  check(await until(() => document.querySelector("#sql")?.value.includes("picked ' || getvariable('region')"), null, 120000), "Open in builder takes the report along");
+
   // → Report: the builder's dashboard becomes a new report, typeset
   await p.goto(base + "?dashboard=where-do-our-sessions-come-from&mode=edit");
   await p.waitForSelector(".dash .panel svg", { timeout: 120000 });
