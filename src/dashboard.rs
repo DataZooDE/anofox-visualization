@@ -308,7 +308,33 @@ pub fn render_dashboard_doc(
     };
     let meta = crate::host::serving::parse_dashboard_meta("", script);
     let head = crate::page::StoryHead::of(&meta);
+    let c = &ropts.theme.colors;
+    let hx = |r| {
+        crate::theme::hex(r)
+            .trim_start_matches('#')
+            .to_ascii_uppercase()
+    };
+    let look = crate::report_pdf::Look {
+        bg: hx(c.bg),
+        ink: hx(c.ink),
+        muted: hx(c.muted),
+        line: hx(c.line),
+        heading: hx(c.heading),
+        accent: hx(c.accent),
+        card: hx(c.card),
+        font: ropts
+            .theme
+            .font
+            .family
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(['\'', '"'])
+            .to_string(),
+    };
     let mut doc = Doc {
+        look,
         title: meta.title.trim().to_string(),
         description: meta.description.clone(),
         author: head.author,

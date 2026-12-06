@@ -6348,29 +6348,35 @@ function rpSay(t) {
   $("rp-status").textContent = t;
 }
 // ⤓ PDF, and ⤓ Word (#1468 R7): the same document, typeset or as a .docx
+// ⤓ PowerPoint (#1506): `word` is false (PDF), true (Word) or "pptx"
 async function rpPdf(word = false) {
   if (!rp.last) return;
-  const btn = $(word ? "rp-docx" : "rp-pdf");
+  const ppt = word === "pptx";
+  const btn = $(ppt ? "rp-pptx" : word ? "rp-docx" : "rp-pdf");
   const was = btn.textContent;
   btn.disabled = true;
   btn.textContent = "Preparing…";
   try {
     const ts = await loadTypesetter();
-    const bytes = (word ? ts.docx : ts.typeset)(rp.last.script, JSON.stringify(rp.last.results), rpToday());
+    const bytes = (ppt ? ts.pptx : word ? ts.docx : ts.typeset)(rp.last.script, JSON.stringify(rp.last.results), rpToday());
     let name = "report";
     try {
       name = JSON.parse(dashboard_meta(rp.last.script)).title || name;
     } catch (_) {}
     const a = document.createElement("a");
-    const type = word ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf";
+    const type = ppt
+      ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      : word
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : "application/pdf";
     a.href = URL.createObjectURL(new Blob([bytes], { type }));
-    a.download = `${name.replace(/[\\/:*?"<>|]+/g, "").slice(0, 120)}.${word ? "docx" : "pdf"}`;
+    a.download = `${name.replace(/[\\/:*?"<>|]+/g, "").slice(0, 120)}.${ppt ? "pptx" : word ? "docx" : "pdf"}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   } catch (e) {
-    rpSay(`No ${word ? "Word file" : "PDF"}: ${String(e?.message || e)}`);
+    rpSay(`No ${ppt ? "PowerPoint file" : word ? "Word file" : "PDF"}: ${String(e?.message || e)}`);
   } finally {
     btn.disabled = false;
     btn.textContent = was;
@@ -6509,6 +6515,7 @@ function wireReports() {
   $("rp-save").onclick = rpSave;
   $("rp-pdf").onclick = () => rpPdf(false);
   $("rp-docx").onclick = () => rpPdf(true);
+  $("rp-pptx").onclick = () => rpPdf("pptx");
 }
 
 // ---- Explore data (#97): catalog, column cards, charts, starter dashboards ----

@@ -69,6 +69,7 @@ How the table was built.
 | **PDF** | `dashboard report.md report.pdf` (`--paper us-letter`), or **⤓ PDF** on the Reports page |
 | **Word** | `dashboard report.md report.docx`, or **⤓ Word**: the same document — charts as pictures, tables as Word tables, a contents list Word fills in |
 | **HTML** | `dashboard report.md report.html`: one self-contained page, a single reading column with its contents |
+| **PowerPoint** | `dashboard report.md deck.pptx`, or **⤓ PowerPoint**: a title slide, a slide per part and section, charts as pictures, real tables, the colours and font of the report's `::THEME` |
 | **Slides** | `format: slides` in the front matter: the PDF becomes 16:9 slides, the HTML a slide deck (→ / ← / F, `#/3`, print a slide a page) |
 
 `-P region=South` renders it for another value of a parameter; each render uses the defaults otherwise. The [dashboard CLI](../../deploy/cli/) needs a build with PDF support (the release binaries have it).

@@ -54,6 +54,8 @@ const USAGE: &str = "usage:\n  \
      dashboard <file.sql|report.md> out.pdf [--paper P] [--theme T] [--data <dir>] [-P name=value]\n  \
                                              a story or report as a paginated PDF, typeset\n  \
                                              in-process (P: a4, us-letter, a5, …; default a4)\n  \
+     dashboard <file.sql|report.md> deck.pptx [-P name=value]\n  \
+                                             the same document as PowerPoint slides\n  \
      dashboard <file.sql|report.md> out.docx [--paper P] [--data <dir>] [-P name=value]\n  \
                                              the same document for Word (charts as\n  \
                                              pictures, tables as Word tables)\n  \
@@ -735,7 +737,7 @@ fn cmd_render(args: &[String]) {
     // #1468 R3: `out.pdf` typesets it as a paginated document; R7:
     // `out.docx` writes the same document for Word
     let lower = out.to_ascii_lowercase();
-    if lower.ends_with(".pdf") || lower.ends_with(".docx") {
+    if lower.ends_with(".pdf") || lower.ends_with(".docx") || lower.ends_with(".pptx") {
         let o = dashboard::DashboardOptions {
             theme: theme_arg,
             variant,
@@ -788,7 +790,10 @@ fn cmd_render(args: &[String]) {
 /// (#1468 R7); its size in bytes.
 #[cfg(feature = "pdf")]
 fn write_doc(doc: &crate::report_pdf::Doc, out: &str) -> Result<usize, String> {
-    let bytes = if out.to_ascii_lowercase().ends_with(".docx") {
+    let lower = out.to_ascii_lowercase();
+    let bytes = if lower.ends_with(".pptx") {
+        crate::report_pptx::pptx(doc)?
+    } else if lower.ends_with(".docx") {
         crate::report_docx::docx(doc)?
     } else {
         crate::report_pdf::pdf(doc)?

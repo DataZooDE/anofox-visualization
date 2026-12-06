@@ -24,7 +24,7 @@ A report compiles to a story dashboard: each `{sql}` chunk is the same annotated
 
 1. **Write the source** (shape below): front matter, a `#` part per question the reader has, prose that states each finding before the chart that shows it, one `{sql}` chunk per figure or table, labelled when the prose refers to it.
 2. **Check it**: `dashboard --check report.md` until it prints `clean — every panel plans, runs, and renders`. The report's own warnings (an `@fig-x` with no chunk, an unknown chunk option, a footnote without its definition, a citation key in no bibliography) appear on the Reports page under the pages, each at its line.
-3. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
+3. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, `deck.pptx` (PowerPoint, its look from the report's `::THEME`), or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
 
 ## The source
 
