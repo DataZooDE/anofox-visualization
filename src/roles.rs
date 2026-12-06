@@ -1077,6 +1077,7 @@ mod tests {
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-serving/SKILL.md"),
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-access-control/SKILL.md"),
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-statistics-plots/SKILL.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-reports/SKILL.md"),
         ]
         .concat();
         let named = |n: &str| {

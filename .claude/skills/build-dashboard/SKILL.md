@@ -25,3 +25,6 @@ Related skills of the same plugin, in `plugins/anofox-visualization/skills/`:
   options, refresh and deployment for handing a dashboard to others;
 - `anofox-visualization-access-control` — login (proxy, JWT, OIDC, embed links,
   API keys), claims and row / column policies on a locked server.
+- `anofox-visualization-reports` — a `report.md` (Markdown + `{sql}` chunks)
+  rendered to PDF, Word, HTML or slides, with cross-references, citations,
+  callouts and appendices.

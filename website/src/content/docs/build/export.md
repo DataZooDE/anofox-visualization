@@ -1,6 +1,6 @@
 ---
 title: Export and share
-description: Get a dashboard out as PNG, SVG, PDF, CSV, JSON or a standalone HTML file — from the page, the CLI or a locked server's export API — and share a view by link.
+description: Get a dashboard out as PNG, SVG, PDF, Word, CSV, JSON or a standalone HTML file — from the page, the CLI or a locked server's export API — and share a view by link.
 ---
 
 A dashboard leaves the page in four ways: a viewer downloads a chart or the whole page, a link carries the exact view, the CLI renders it without a browser, and a locked server exports it by URL.
@@ -20,10 +20,12 @@ A dashboard leaves the page in four ways: a viewer downloads a chart or the whol
 ```sh
 dashboard sales.sql sales.html            # interactive HTML, one file
 dashboard --svg sales.sql sales.svg --width 1200 [--dark] [--theme T]
+dashboard report.md report.pdf            # a report or story, paginated (--paper, -P name=value)
+dashboard report.md report.docx           # the same document for Word
 dashboard --site dashboards/ public/      # a whole folder as a static site
 ```
 
-`--svg` draws every panel headless into one SVG, the same picture a locked server exports. See [CLI, HTML and CI](../../deploy/cli/) and [A static website](../../deploy/static-site/).
+`--svg` draws every panel headless into one SVG, the same picture a locked server exports. A report (`report.md`) or a story also renders as a PDF, a Word file or slides — see [Reports and documents](../reports/). See [CLI, HTML and CI](../../deploy/cli/) and [A static website](../../deploy/static-site/).
 
 ## From a locked server
 

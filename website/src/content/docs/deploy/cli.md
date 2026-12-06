@@ -8,12 +8,14 @@ The `dashboard` CLI ships with every release.
 ```sh
 dashboard sales.sql out.html            # a standalone, interactive HTML page
 dashboard --svg sales.sql sales.svg      # one SVG of the whole dashboard (reports, e-mail)
+dashboard report.md report.pdf          # a report or story as a PDF (-P name=value, --paper)
+dashboard report.md report.docx         # the same document for Word
 dashboard --check sales.sql              # structure, SQL and design checks (--strict: warnings fail)
 dashboard --describe 'orders.parquet'    # columns, types, ranges: what to chart
 dashboard --roles                        # every ::ROLE
 ```
 
-Queries run through the `duckdb` CLI on your `PATH` (`--data <dir>` points relative paths at a folder).
+Queries run through the `duckdb` CLI on your `PATH` (`--data <dir>` points relative paths at a folder). Reports: see [Reports and documents](../../build/reports/).
 
 ## In CI
 

@@ -104,6 +104,7 @@ export default defineConfig({
           { label: "Models and forecasts", slug: "build/model-output" },
           { label: "Themes and branding", slug: "build/theming" },
           { label: "Export and share", slug: "build/export" },
+          { label: "Reports and documents", slug: "build/reports" },
           { label: "Design guide", slug: "build/design" },
         ] },
         { label: "Connect", items: [
