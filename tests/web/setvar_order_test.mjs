@@ -27,7 +27,7 @@ const constLine = (name) => {
   return m[0];
 };
 const { setVarsToReplay } = new Function(
-  `${constLine("varsOf")}\n${constLine("SETVAR_RE")}\n${fn("sqlCode")}\n${fn("setVarsToReplay")}\nreturn { setVarsToReplay };`
+  `${constLine("varsOf")}\n${constLine("SETVAR_RE")}\n${constLine("setVarName")}\n${fn("sqlCode")}\n${fn("setVarsToReplay")}\nreturn { setVarsToReplay };`
 )();
 
 // A plan index (`setup`/`sql`) is all setVarsToReplay reads.

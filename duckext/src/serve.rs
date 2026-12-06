@@ -3732,8 +3732,7 @@ fn check_save_under_policy(
     let c = gen.snap.db.connect().map_err(failed)?;
     c.exec(&gen.snap.enter).map_err(failed)?;
     for (name, lit) in claims.variables() {
-        c.exec(&format!("SET VARIABLE {name} = {lit}"))
-            .map_err(failed)?;
+        c.exec(&sv::set_variable(&name, &lit)).map_err(failed)?;
     }
     let (_, folded) = w.snapshot();
     for (t, i, op, rows) in row_checks {
@@ -3849,7 +3848,7 @@ fn approver_only_refusal(
         let c = gen.snap.db.connect()?;
         c.exec(&gen.snap.enter)?;
         for (name, lit) in claims.variables() {
-            c.exec(&format!("SET VARIABLE {name} = {lit}"))?;
+            c.exec(&sv::set_variable(&name, &lit))?;
         }
         let under: BTreeMap<String, String> = [(t.clone(), STORED.to_string())].into();
         seed_writeback(&c, &w.opts, &folded, std::slice::from_ref(&t), &under)?;
@@ -11690,10 +11689,10 @@ fn request_sets_named(
     let mut out: Vec<(String, String)> = r
         .vars
         .iter()
-        .map(|(name, lit)| (name.clone(), format!("SET VARIABLE {name} = {lit}")))
+        .map(|(name, lit)| (name.clone(), sv::set_variable(name, lit)))
         .collect();
     for (name, lit) in claims.map(Claims::variables).unwrap_or_default() {
-        out.push((name.to_string(), format!("SET VARIABLE {name} = {lit}")));
+        out.push((name.to_string(), sv::set_variable(&name, &lit)));
     }
     if let Some(data) = data {
         out.push((
@@ -11711,10 +11710,10 @@ fn request_sets(r: &sv::PanelRequest, claims: Option<&Claims>, data: Option<&Pat
     let mut out: Vec<String> = r
         .vars
         .iter()
-        .map(|(name, lit)| format!("SET VARIABLE {name} = {lit}"))
+        .map(|(name, lit)| sv::set_variable(name, lit))
         .collect();
     for (name, lit) in claims.map(Claims::variables).unwrap_or_default() {
-        out.push(format!("SET VARIABLE {name} = {lit}"));
+        out.push(sv::set_variable(&name, &lit));
     }
     if let Some(data) = data {
         out.push(format!(
@@ -14351,7 +14350,7 @@ fn run_panel(
                 .iter()
                 .filter(|n| !sets.iter().any(|(m, _)| m.eq_ignore_ascii_case(n)))
             {
-                c.exec(&format!("RESET VARIABLE {name}"))?;
+                c.exec(&format!("RESET VARIABLE {}", sv::quote_ident(name)))?;
             }
             for (_, set) in &sets {
                 c.exec(set)?;
@@ -15721,6 +15720,26 @@ mod tests {
         assert_eq!((out.unwrap().as_str(), how), ("bob", Served::Executed));
     }
 
+    /// #1485: a viewer's variable named like a SQL keyword (a ::ROWSELECT
+    /// table whose first column is "Table") is set with its name quoted —
+    /// unquoted, `SET VARIABLE Table = …` failed every panel.
+    #[test]
+    fn a_variable_named_like_a_keyword_is_quoted() {
+        let r = sv::parse_panel_request(
+            r#"{"dashboard":"d","panel":1,"vars":{"Table":"lips","selected":"lips"}}"#,
+        )
+        .unwrap();
+        let sets = request_sets(&r, None, None);
+        assert!(
+            sets.contains(&"SET VARIABLE \"Table\" = 'lips'".to_string()),
+            "{sets:?}"
+        );
+        assert!(
+            sets.contains(&"SET VARIABLE \"selected\" = 'lips'".to_string()),
+            "{sets:?}"
+        );
+    }
+
     /// Security review of #210/#222 (M1): `locked_panel` must execute exactly
     /// what the key records, so a variable outside the panel's deps (which a
     /// viewer could set to make its own `SET VARIABLE` fail: a reserved word,
@@ -16632,8 +16651,8 @@ mod tests {
         let sets = request_sets(&r, Some(&claims), None);
         let pos = |needle: &str| sets.iter().position(|s| s.contains(needle)).unwrap();
         assert!(!sets.iter().any(|s| s.contains("'US'")), "{sets:?}");
-        assert!(pos("q =") < pos("REGION = 'EU'"));
-        assert!(pos("REGION = 'EU'") < pos("__claim_user"));
+        assert!(pos("\"q\" =") < pos("\"REGION\" = 'EU'"));
+        assert!(pos("\"REGION\" = 'EU'") < pos("__claim_user"));
     }
 
     /// Security review of #210/#222 (M2): two embed links with the same
@@ -16745,16 +16764,16 @@ mod tests {
         assert_eq!(
             sets,
             vec![
-                "SET VARIABLE region = 'EU'".to_string(),
-                "SET VARIABLE __claim_user = 'alice'".to_string(),
-                "SET VARIABLE __claim_groups = ['hr']".to_string(),
-                "SET VARIABLE __claim_tenant = NULL::VARCHAR".to_string(),
+                "SET VARIABLE \"region\" = 'EU'".to_string(),
+                "SET VARIABLE \"__claim_user\" = 'alice'".to_string(),
+                "SET VARIABLE \"__claim_groups\" = ['hr']".to_string(),
+                "SET VARIABLE \"__claim_tenant\" = NULL::VARCHAR".to_string(),
                 "SET VARIABLE anofox_data = '/srv/data'".to_string(),
             ]
         );
         // without a login: no claims (they read as NULL), never a default user
         let sets = request_sets(&r, None, None);
-        assert_eq!(sets, vec!["SET VARIABLE region = 'EU'".to_string()]);
+        assert_eq!(sets, vec!["SET VARIABLE \"region\" = 'EU'".to_string()]);
         // a viewer can't get a reserved name into the list at all
         for v in ["__claim_user", "anofox_data", "ANOFOX_DATA"] {
             let body = format!(r#"{{"dashboard":"d","panel":1,"vars":{{"{v}":"x"}}}}"#);
@@ -16821,7 +16840,7 @@ mod tests {
                             let sets = request_sets(&r, Some(&claims), None);
                             let who = sets
                                 .iter()
-                                .find_map(|s| s.strip_prefix("SET VARIABLE __claim_user = "))
+                                .find_map(|s| s.strip_prefix("SET VARIABLE \"__claim_user\" = "))
                                 .map(|l| l.trim_matches('\'').to_string())
                                 .unwrap_or_default();
                             *executions

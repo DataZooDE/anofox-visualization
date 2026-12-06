@@ -216,8 +216,8 @@ const view = { tab: null, vars: { region: "EU" }, hidden: [] };
 {
   const app = read("web/app.js");
   const fn = app.slice(app.indexOf("async function askReadNow("), app.indexOf("// Where the builder's questions go"));
-  assert.ok(fn.includes("await q(`SET VARIABLE ${k} = ${askLiteral(v)}`);"), "vars through SET VARIABLE");
-  assert.ok(fn.includes("RESET VARIABLE ${k}") && fn.includes("await q(`SET VARIABLE ${k} = ${lit}`)"), "vars put back");
+  assert.ok(fn.includes("await q(`SET VARIABLE ${sqlVar(k)} = ${askLiteral(v)}`);"), "vars through SET VARIABLE");
+  assert.ok(fn.includes("RESET VARIABLE ${sqlVar(k)}") && fn.includes("await q(`SET VARIABLE ${sqlVar(k)} = ${lit}`)"), "vars put back");
   assert.ok(/classifyStatement\(st\.sql, \{ known: new Set\(pathsOf\(st\.sql\)\) \}\)\.cls !== 1/.test(fn), "read-only statements only");
   assert.ok(!/st\.sql\.replace|sql\.replace\(/.test(fn), "no textual substitution into the panel's SQL");
   assert.ok(fn.includes("/^[A-Za-z_]\\w*$/.test(k)"), "variable names are identifiers");

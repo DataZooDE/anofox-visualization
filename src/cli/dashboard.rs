@@ -831,9 +831,8 @@ fn header_setup(script: &str, chosen: &[(String, String)]) -> Result<Vec<String>
             None => p.default.clone(),
         };
         out.push(format!(
-            "SET VARIABLE {} = {};",
-            p.name,
-            sv::sql_string_literal(&value)
+            "{};",
+            sv::set_variable(&p.name, &sv::sql_string_literal(&value))
         ));
     }
     Ok(out)
@@ -1057,7 +1056,7 @@ fn render_dashboard_html(
             let s = p.step.as_ref().unwrap();
             let n = step_n.entry(s.group).or_insert(0);
             *n += 1;
-            let _ = exec(&format!("SET VARIABLE {} = {n};", s.var));
+            let _ = exec(&format!("{};", sv::set_variable(&s.var, &n.to_string())));
         }
         // `::SUBMIT` (#551): a static export can never POST `/api/submit`
         // (no script runs it), so this renders a disabled button naming
@@ -4761,12 +4760,12 @@ mod header_setup_tests {
     fn binds_the_defaults_and_a_chosen_value() {
         assert_eq!(
             header_setup(SCRIPT, &[]).unwrap(),
-            ["LOAD spatial;", "SET VARIABLE region = 'All';"]
+            ["LOAD spatial;", "SET VARIABLE \"region\" = 'All';"]
         );
         let chosen = [("region".to_string(), "O'Neil".to_string())];
         assert_eq!(
             header_setup(SCRIPT, &chosen).unwrap()[1],
-            "SET VARIABLE region = 'O''Neil';"
+            "SET VARIABLE \"region\" = 'O''Neil';"
         );
     }
 

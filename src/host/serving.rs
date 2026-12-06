@@ -606,6 +606,12 @@ pub fn sql_string_literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+/// `SET VARIABLE "name" = lit`: the name quoted as an identifier, so any
+/// name `getvariable()` reads works — `Table`, `order`, `my var` (#1485).
+pub fn set_variable(name: &str, lit: &str) -> String {
+    format!("SET VARIABLE {} = {lit}", quote_ident(name))
+}
+
 /// A double-quoted SQL identifier (`"` doubled).
 pub fn quote_ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
@@ -2185,6 +2191,13 @@ pub fn daterange_preset_bounds(preset: &str, min: i64, max: i64) -> Option<(i64,
 
 #[cfg(test)]
 mod tests {
+
+    /// #1485: a variable's name is quoted, so a keyword or an odd name works.
+    #[test]
+    fn set_variable_quotes_the_name() {
+        assert_eq!(set_variable("Table", "'x'"), "SET VARIABLE \"Table\" = 'x'");
+        assert_eq!(set_variable("a\"b", "1"), "SET VARIABLE \"a\"\"b\" = 1");
+    }
     #[test]
     fn csv_cells_quote_and_neutralise_formulas() {
         use super::csv_cell;

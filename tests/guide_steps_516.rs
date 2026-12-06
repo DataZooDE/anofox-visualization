@@ -29,7 +29,7 @@ impl DataProvider for Mock {
             .or_else(|| t.strip_prefix("SET VARIABLE"))
         {
             if let Some((name, val)) = rest.split_once('=') {
-                let name = name.trim().to_string();
+                let name = name.trim().trim_matches('"').to_string();
                 let val = val.trim().trim_end_matches(';').trim();
                 let v = if let Ok(n) = val.parse::<f64>() {
                     Value::Float(n)

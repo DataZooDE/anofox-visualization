@@ -25,7 +25,7 @@ use crate::host::ask::{self as askm, AskConfig};
 use crate::host::assist;
 use crate::host::auth::{self, apikey, audit::AuditLog, Auth, Identity, Scope};
 use crate::host::serving::{
-    self as sv, html_escape as esc, sql_string_literal, AuthoringGuard, RequestMeta,
+    self as sv, html_escape as esc, set_variable, sql_string_literal, AuthoringGuard, RequestMeta,
 };
 use crate::theme::DashboardChrome;
 use crate::{page, render_with_title, roles, sql, track, RenderOptions, Role};
@@ -2932,7 +2932,7 @@ fn page_rows(st: &ServeState, q: &str) -> Result<Rows, PageError> {
 fn append_locked_vars(prefix: &mut String, scope: Option<&Scope>) {
     if let Some(s) = scope {
         for (name, lit) in &s.vars {
-            prefix.push_str(&format!("SET VARIABLE {name} = {lit}; "));
+            prefix.push_str(&format!("{}; ", set_variable(name, lit)));
         }
     }
 }
@@ -2974,8 +2974,8 @@ fn render_dashboard_page(
     prefix.push_str("SET enable_external_access = false; SET lock_configuration = true; ");
     for (name, val) in resolved {
         prefix.push_str(&format!(
-            "SET VARIABLE {name} = {}; ",
-            sql_string_literal(val)
+            "{}; ",
+            set_variable(name, &sql_string_literal(val))
         ));
     }
     // An embed link's locked variables (typed literals), after the params.
@@ -2983,7 +2983,7 @@ fn render_dashboard_page(
     // The login's claims (a @param can't name them: parse_dashboard_meta
     // ignores `__claim_*` params).
     for (name, lit) in claims.map(Claims::variables).unwrap_or_default() {
-        prefix.push_str(&format!("SET VARIABLE {name} = {lit}; "));
+        prefix.push_str(&format!("{}; ", set_variable(&name, &lit)));
     }
     let mut selects = String::new();
     for p in &dash.meta.params {
@@ -3087,7 +3087,7 @@ fn render_dashboard_page(
                 // the last `SET` for a name wins
                 append_locked_vars(&mut prefix, scope);
                 for (name, lit) in claims.map(Claims::variables).unwrap_or_default() {
-                    prefix.push_str(&format!("SET VARIABLE {name} = {lit}; "));
+                    prefix.push_str(&format!("{}; ", set_variable(&name, &lit)));
                 }
             }
             continue;
@@ -3184,7 +3184,7 @@ fn render_dashboard_page(
             let n = step_n.entry(s.group).or_insert(0);
             *n += 1;
             if may_bind_default(&s.var, resolved, scope) {
-                prefix.push_str(&format!("SET VARIABLE {} = {n}; ", s.var));
+                prefix.push_str(&format!("{}; ", set_variable(&s.var, &n.to_string())));
             }
             // #540 belt and braces: reassert the locked variables right
             // after, so a locked name can't stick overridden.
@@ -3854,16 +3854,19 @@ mod tests {
         // skipped, and the lock is reasserted regardless.
         let mut prefix = String::new();
         if may_bind_default("region", &resolved, Some(&locked)) {
-            prefix.push_str("SET VARIABLE region = 2; ");
+            prefix.push_str("SET VARIABLE \"region\" = 2; ");
         }
         append_locked_vars(&mut prefix, Some(&locked));
-        assert!(!prefix.contains("SET VARIABLE region = 2"), "{prefix}");
-        assert!(prefix.contains("SET VARIABLE region = 'EU'"), "{prefix}");
+        assert!(!prefix.contains("SET VARIABLE \"region\" = 2"), "{prefix}");
+        assert!(
+            prefix.contains("SET VARIABLE \"region\" = 'EU'"),
+            "{prefix}"
+        );
 
         // A step aliased a reserved name: same skip, no lock to reassert.
         let mut reserved = String::new();
         if may_bind_default("__claim_tenant", &resolved, None) {
-            reserved.push_str("SET VARIABLE __claim_tenant = 2; ");
+            reserved.push_str("SET VARIABLE \"__claim_tenant\" = 2; ");
         }
         append_locked_vars(&mut reserved, None);
         assert!(
@@ -3874,10 +3877,13 @@ mod tests {
         // An ordinary step name binds normally, lock or not.
         let mut ordinary = String::new();
         if may_bind_default("lesson", &resolved, Some(&locked)) {
-            ordinary.push_str("SET VARIABLE lesson = 2; ");
+            ordinary.push_str("SET VARIABLE \"lesson\" = 2; ");
         }
         append_locked_vars(&mut ordinary, Some(&locked));
-        assert!(ordinary.contains("SET VARIABLE lesson = 2"), "{ordinary}");
+        assert!(
+            ordinary.contains("SET VARIABLE \"lesson\" = 2"),
+            "{ordinary}"
+        );
     }
 
     #[test]
@@ -4069,15 +4075,15 @@ mod tests {
         append_locked_vars(&mut prefix, Some(&locked));
         // Simulate a bind that `may_bind_default` should have refused, or a
         // future site that never calls it.
-        prefix.push_str("SET VARIABLE region = 'EU'; ");
+        prefix.push_str("SET VARIABLE \"region\" = 'EU'; ");
         append_locked_vars(&mut prefix, Some(&locked));
         let last = prefix
-            .rmatch_indices("SET VARIABLE region = ")
+            .rmatch_indices("SET VARIABLE \"region\" = ")
             .next()
             .map(|(i, _)| &prefix[i..])
             .expect("a SET VARIABLE for region");
         assert!(
-            last.starts_with("SET VARIABLE region = 'US';"),
+            last.starts_with("SET VARIABLE \"region\" = 'US';"),
             "the locked value must be the last SET for 'region': {prefix}"
         );
     }

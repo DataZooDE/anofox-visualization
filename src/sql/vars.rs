@@ -11,6 +11,7 @@
 //! rather than listing them here.
 
 use super::{lex, Panel};
+use crate::host::serving::set_variable;
 use crate::{InputKind, Role};
 
 /// Every variable name (lower case) this plan sets somewhere: input
@@ -128,8 +129,9 @@ pub(crate) fn select_as_prelude(v: &str) -> Result<String, String> {
     }
     if mode == "evidence" {
         return Ok(format!(
-            "SET VARIABLE {n} = '[]';\nSET VARIABLE {n}_prev = '[]';\n",
-            n = name
+            "{};\n{};\n",
+            set_variable(name, "'[]'"),
+            set_variable(&format!("{name}_prev"), "'[]'")
         ));
     }
     let sel = if mode == "multi" {
@@ -138,8 +140,10 @@ pub(crate) fn select_as_prelude(v: &str) -> Result<String, String> {
         "''"
     };
     Ok(format!(
-        "SET VARIABLE {n} = {sel};\nSET VARIABLE {n}_from = NULL;\nSET VARIABLE {n}_to = NULL;\n",
-        n = name
+        "{};\n{};\n{};\n",
+        set_variable(name, sel),
+        set_variable(&format!("{name}_from"), "NULL"),
+        set_variable(&format!("{name}_to"), "NULL")
     ))
 }
 
@@ -159,12 +163,13 @@ pub(crate) fn drill_prelude(v: &str) -> Result<String, String> {
         ));
     }
     let mut out = format!(
-        "SET VARIABLE {prefix}_level = '{}';\nSET VARIABLE {prefix}_depth = 0;\n\
-         SET VARIABLE {prefix}_path = []::VARCHAR[];\n",
-        levels[0]
+        "{};\n{};\n{};\n",
+        set_variable(&format!("{prefix}_level"), &format!("'{}'", levels[0])),
+        set_variable(&format!("{prefix}_depth"), "0"),
+        set_variable(&format!("{prefix}_path"), "[]::VARCHAR[]")
     );
     for l in &levels {
-        out.push_str(&format!("SET VARIABLE {l} = '';\n"));
+        out.push_str(&format!("{};\n", set_variable(l, "''")));
     }
     Ok(out)
 }
