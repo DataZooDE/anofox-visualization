@@ -75,7 +75,12 @@ fn a_report_renders_to_every_format() {
 
     // a parameter: -P picks one of its values; another value is refused
     let west = d.join("west.pdf");
-    ok(&dashboard(&[&md, &west, Path::new("-P"), Path::new("region=West")]));
+    ok(&dashboard(&[
+        &md,
+        &west,
+        Path::new("-P"),
+        Path::new("region=West"),
+    ]));
     let bad = dashboard(&[&md, &west, Path::new("-P"), Path::new("region=East")]);
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("not one of its values"));
