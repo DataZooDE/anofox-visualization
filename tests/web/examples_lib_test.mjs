@@ -137,7 +137,7 @@ for (const url of lib.FILE_SAMPLES) {
   add(/\.q?md$/i.test(url) ? wasm.report_to_dashboard(text) : text, f, f);
 }
 
-assert.equal(EXAMPLES.length, 52);
+assert.equal(EXAMPLES.length, 53);
 assert.ok(EXAMPLES.some((e) => e.name === "Where do our deliveries and customers cluster, and which regions are underserved?" && e.group === "Logistics & production"), "the delivery-coverage map showcase");
 assert.ok(EXAMPLES.some((e) => e.name === "Where does our revenue come from, from country down to district?" && e.group === "Sales & customers"), "the map drill-down (#954)");
 assert.equal(new Set(EXAMPLES.map((e) => e.id)).size, EXAMPLES.length, "example ids are unique");

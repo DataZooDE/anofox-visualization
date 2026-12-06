@@ -1115,6 +1115,7 @@ const FILE_SAMPLES = [
   "examples/statistics-churn-drivers.sql",
   "examples/statistics-churn-onboarding.sql",
   "examples/report-sales-review.md",
+  "examples/report-churn-onboarding.md",
   "examples/bayes-auto-eda.sql",
   "examples/bayes-causal.sql",
   "examples/bayes-production-scrap.sql",
@@ -6007,6 +6008,11 @@ function rpOpen() {
     if (handed.say) rpSay(handed.say);
     return;
   }
+  // ?report=<id>: that report (an example's id, or one saved here) — a link
+  // from the docs to a report
+  const want = new URLSearchParams(location.search).get("report");
+  const linked = want && rpList().find((r) => r.key === "ex:" + want || r.key === "my:" + want);
+  if (linked && !$("rp-src").value) return rpLoad(linked.key, linked.sql);
   const ed = $("sql").value;
   if (isReport(ed) && !$("rp-src").value) return rpLoad(curDash || "draft", ed);
   if ($("rp-src").value) return rpFillPick(), rpRenderSoon(0);

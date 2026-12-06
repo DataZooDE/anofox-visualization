@@ -4955,7 +4955,7 @@ The app opens in **View** (the dashboard); **✎ Edit** — or `?mode=edit` in t
 URL — shows the SQL editor, and makes the dashboard name and logo in the header
 editable in place (see *Themes, dark mode, branding and locale*).
 
-**Reports** (#1479) — `reports.html` — is a tool of its own, separate from the dashboard builder (no links between the two): the report's source and its pages, without the dashboard sidebar, toolbar or dashboard header buttons,
+**Reports** (#1479) — `reports.html` (`reports.html?report=<id>` opens that report: an example's id, as `churn-review-does-the-onboarding-call-keep-customers-longer`, or one saved in the browser) — is a tool of its own, separate from the dashboard builder (no links between the two): the report's source and its pages, without the dashboard sidebar, toolbar or dashboard header buttons,
 (`report.md`: Markdown with `{sql}` chunks): the source on the left and, on the
 right, the document's real pages as the PDF lays them out (page breaks, running
 header, page numbers), typeset again about half a second after you stop typing.
