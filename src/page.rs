@@ -89,6 +89,9 @@ pub struct StoryHead {
     pub author: Option<String>,
     pub date: Option<String>,
     pub r#abstract: Option<String>,
+    /// `-- @format slides` (#1468 R6): the page is a slide deck — a title
+    /// slide, then a slide per part and section ([`SLIDES_SCRIPT`]).
+    pub slides: bool,
 }
 
 impl StoryHead {
@@ -110,6 +113,7 @@ impl StoryHead {
             author: m.author.clone(),
             date,
             r#abstract: m.r#abstract.clone(),
+            slides: m.format.as_deref() == Some("slides"),
         }
     }
 
@@ -163,6 +167,59 @@ const STORY_CSS: &str = ".dp-story-static>.grid{display:block;max-width:742px;ma
 .dp-story-static .md-plain{padding-inline:0}.dp-story-static figure[id]{scroll-margin-top:1rem}\
 .dp-story-static .story-byline{margin:.6rem 0 0;font-weight:600}\
 .dp-story-static .story-abstract{margin:1rem 0 0;padding:.1rem 0 .1rem 1rem;border-left:3px solid var(--ax-line);line-height:1.6}";
+
+/// Slides (#1468 R6): the deck's look — a 1280 × 720 stage per slide,
+/// scaled to the window by [`SLIDES_SCRIPT`]; printed one slide a page.
+/// Only under `.dp-deck`, which the script makes: without it the page stays
+/// the story's reading column.
+const SLIDES_CSS: &str = "body.dp-slides-on{margin:0;padding:0;overflow:hidden;background:#111}body.dp-slides-on>.grid{display:none}\
+.dp-deck{position:fixed;inset:0;display:grid;place-items:center}\
+.dp-slide{display:none;width:1280px;height:720px;box-sizing:border-box;padding:56px 72px 52px;background:var(--ax-bg,#fff);color:var(--ax-ink,#111);overflow:hidden;transform-origin:center center;position:absolute}\
+.dp-slide.on{display:block}\
+.dp-slide-in{transform-origin:top left;font-size:24px;line-height:1.45}\
+.dp-slide-in>*{margin:0 0 18px}\
+.dp-slide h1,.dp-slide .dp-title{font-size:52px;line-height:1.15;margin:0 0 14px}\
+.dp-slide h2.dp-tab-title{font-size:40px;margin:0 0 22px}\
+.dp-slide h3.dp-subtab{font-size:32px;margin:0 0 20px}\
+.dp-slide .panel svg{max-width:100%;max-height:470px;width:auto;height:auto}\
+.dp-slide.dp-slide-title .dp-slide-in{position:absolute;top:50%;left:72px;right:72px;transform:translateY(-50%)}\
+.dp-deck-bar{position:fixed;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.15)}\
+.dp-deck-bar i{display:block;height:100%;background:var(--ax-accent,#2563eb);transition:width .2s}\
+.dp-deck-n{position:fixed;right:14px;bottom:10px;font:13px/1 system-ui,sans-serif;color:#bbb;font-variant-numeric:tabular-nums}\
+@media (prefers-reduced-motion:reduce){.dp-deck-bar i{transition:none}}\
+@media print{@page{size:1280px 720px;margin:0}html,body.dp-slides-on{margin:0;padding:0;overflow:visible;background:none}\
+.dp-deck{position:static;display:block}.dp-slide{display:block;position:relative;transform:none!important;break-after:page;break-inside:avoid}\
+.dp-slide:last-child{break-after:auto}body.dp-slides-on .dp-tip,.dp-deck-bar,.dp-deck-n{display:none}}";
+
+/// Slides (#1468 R6): the story's column split into slides — the title
+/// block first, then one at each part (`section.dp-tab`) and section
+/// (`h3.dp-subtab`). → / Space / PageDown next, ← / PageUp back, Home / End,
+/// F full screen; a click on the right two thirds goes on, on the left
+/// third back; `#/3` is the third slide. A slide too tall for its stage is
+/// shrunk to fit.
+const SLIDES_SCRIPT: &str = "(function(){var g=document.querySelector('.grid');if(!g)return;\
+var deck=document.createElement('div');deck.className='dp-deck';var slides=[],cur=null;\
+function slide(t){var s=document.createElement('section');s.className='dp-slide'+(t?' dp-slide-title':'');\
+var i=document.createElement('div');i.className='dp-slide-in';s.appendChild(i);deck.appendChild(s);slides.push(s);cur=i;return i}\
+slide(true);[].slice.call(g.children).forEach(function(c){\
+if(c.matches('section.dp-tab')){var kids=[].slice.call(c.children);slide(false);\
+kids.forEach(function(k){if(k.matches('h3.dp-subtab')&&cur.children.length>(cur.firstChild&&cur.firstChild.matches('h2')?1:0))slide(false);cur.appendChild(k)});}\
+else if(!c.matches('.dp-toc,.dp-src'))cur.appendChild(c)});\
+if(slides.length<2)return;document.body.appendChild(deck);document.body.classList.add('dp-slides-on');document.documentElement.style.fontSize='26px';\
+var bar=document.createElement('div');bar.className='dp-deck-bar';bar.innerHTML='<i></i>';\
+var num=document.createElement('div');num.className='dp-deck-n';num.setAttribute('aria-live','polite');document.body.appendChild(bar);document.body.appendChild(num);\
+var at=0;function fit(){var k=Math.min(innerWidth/1280,innerHeight/720);slides.forEach(function(s){s.style.transform='scale('+k+')'});\
+var s=slides[at],i=s.firstChild;i.style.transform='';var room=720-108,h=i.scrollHeight;if(h>room){var f=room/h;i.style.transform='scale('+f+')';i.style.width=(100/f)+'%'}}\
+function go(n){at=Math.max(0,Math.min(slides.length-1,n));slides.forEach(function(s,j){s.classList.toggle('on',j===at)});\
+num.textContent=(at+1)+' / '+slides.length;bar.firstChild.style.width=(100*(at+1)/slides.length)+'%';fit();\
+if(location.hash!=='#/'+(at+1))history.replaceState(null,'','#/'+(at+1))}\
+addEventListener('keydown',function(e){if(e.altKey||e.ctrlKey||e.metaKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;\
+var k=e.key;if(k==='ArrowRight'||k==='ArrowDown'||k==='PageDown'||k===' '||k==='Enter')go(at+1);\
+else if(k==='ArrowLeft'||k==='ArrowUp'||k==='PageUp'||k==='Backspace')go(at-1);else if(k==='Home')go(0);else if(k==='End')go(slides.length-1);\
+else if(k==='f'||k==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()}else return;e.preventDefault()});\
+deck.addEventListener('click',function(e){if(e.target.closest('a,button,input,select,summary'))return;go(e.clientX<innerWidth/3?at-1:at+1)});\
+addEventListener('resize',fit);addEventListener('hashchange',function(){var m=/^#\\/(\\d+)$/.exec(location.hash);if(m)go(+m[1]-1)});\
+var m=/^#\\/(\\d+)$/.exec(location.hash);go(m?+m[1]-1:0)})();";
 
 /// A story's parts (#1468): each `section.dp-tab` gets an id (`part-N`, as
 /// in the app) and a contents list links them, when there are two or more.
@@ -525,13 +582,17 @@ pub fn render(p: &StaticPage) -> String {
         Some(_) => story_parts(&p.panels_html),
         None => (p.panels_html.clone(), String::new()),
     };
-    sub.push_str(&toc);
+    // slides (#1468 R6): no contents list; the deck is the way through
+    let slides = p.story.as_ref().is_some_and(|h| h.slides);
+    if !slides {
+        sub.push_str(&toc);
+    }
     format!(
         "<!doctype html><html lang=\"{lang}\" data-theme=\"{name}\" data-variant=\"{variant}\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{head_extra}{favicon}<title>{title}</title>\
 <style>{css}{fit_css}{tabs_css}{story_css}</style></head>\
 <body class=\"dp-static{fit_class}{story_class}\"><div class=\"grid{spans}\">{header}{sub}{controls}{panels}</div>\
-<div id=\"dp-tip\" class=\"dp-tip\"></div><script>{HOVER_SCRIPT}{ASOF_SCRIPT}{CONTROLS_SCRIPT}{stepper}{nocase}{tabs}</script></body></html>",
+<div id=\"dp-tip\" class=\"dp-tip\"></div><script>{HOVER_SCRIPT}{ASOF_SCRIPT}{CONTROLS_SCRIPT}{stepper}{nocase}{tabs}{slides_js}</script></body></html>",
         lang = esc(t.locale.as_deref().unwrap_or("en")),
         name = esc(&t.name),
         variant = t.variant.as_str(),
@@ -543,7 +604,8 @@ pub fn render(p: &StaticPage) -> String {
         fit_css = if p.fit { FIT_CSS } else { "" },
         tabs_css = if tabs_on { TABS_CSS } else { "" },
         tabs = if tabs_on { TABS_SCRIPT } else { "" },
-        story_css = if p.story.is_some() { STORY_CSS } else { "" },
+        story_css = if slides { format!("{STORY_CSS}{SLIDES_CSS}") } else if p.story.is_some() { STORY_CSS.to_string() } else { String::new() },
+        slides_js = if slides { SLIDES_SCRIPT } else { "" },
         story_class = if p.story.is_some() { " dp-story-static" } else { "" },
         fit_class = if p.fit { " dp-fit" } else { "" },
         spans = if p.story.is_none() && panels_html.contains(" dp-span-") { " dp-spans" } else { "" },
@@ -946,6 +1008,7 @@ mod tests {
             author: Some("Ana <a>".into()),
             date: Some("2026-12-04".into()),
             r#abstract: Some("One.\n\nTwo.".into()),
+            slides: false,
         }));
         assert!(html.contains("dp-static dp-story-static"), "{html}");
         assert!(html.contains("<p class=\"story-byline\">Ana &lt;a&gt; · 2026-12-04</p>"));
@@ -959,6 +1022,17 @@ mod tests {
         let grid = page(None);
         assert!(
             grid.contains("tablist") && grid.contains("grid dp-spans") && !grid.contains("dp-toc")
+        );
+        assert!(!html.contains("dp-deck") && !grid.contains("dp-deck"));
+        // #1468 R6: slides — the deck's script and look, no contents list
+        let deck = page(Some(StoryHead {
+            slides: true,
+            ..Default::default()
+        }));
+        assert!(deck.contains("dp-story-static") && deck.contains(SLIDES_SCRIPT));
+        assert!(
+            deck.contains(".dp-slide{") && !deck.contains("class=\"dp-toc\""),
+            "{deck}"
         );
     }
 
