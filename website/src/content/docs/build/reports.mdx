@@ -1,0 +1,104 @@
+---
+title: Reports and documents
+description: Write a report as Markdown with SQL chunks and get a PDF, a Word file, an HTML page or slides — with numbered figures, cross-references, footnotes, citations, callouts and appendices.
+---
+
+import shotL from "../../../assets/showcase/reports-page-light.webp";
+import shotD from "../../../assets/showcase/reports-page-dark.webp";
+
+A **report** is one Markdown file, `report.md`, the way Quarto writes them — with SQL in place of R or Python. The prose carries the argument; each `{sql}` chunk is the same annotated SQL a dashboard uses, so every chart, table and KPI works in a report. From the one source you get a paginated **PDF**, a **Word** file, an **HTML** page and **slides**.
+
+<figure class="doc-shot">
+  <img class="lp-light" src={shotL.src} alt="The Reports page: the report's Markdown on the left, its typeset pages on the right" />
+  <img class="lp-dark" src={shotD.src} alt="" />
+  <figcaption>The Reports page: the source on the left, the real pages on the right, typeset as you type. <a href="../../app/reports.html">Open it ↗</a></figcaption>
+</figure>
+
+## A report
+
+````markdown
+---
+title: Does the onboarding call keep customers longer?
+author: Customer team
+date: today
+abstract: |
+  Customers who had the call cancel a third less often.
+params:
+  region: [All, North, South]
+bibliography: refs.bib
+---
+# Findings
+Churn fell after the call was introduced (@fig-churn) [@smith2020, p. 12].[^1]
+
+[^1]: Monthly churn, customers with at least one order.
+
+```{sql}
+#| include: false
+CREATE OR REPLACE TEMP TABLE c AS SELECT * FROM 'customers.parquet'
+WHERE getvariable('region') = 'All' OR region = getvariable('region');
+```
+
+```{sql}
+#| label: fig-churn
+#| fig-cap: Monthly churn rate, by onboarding call
+SELECT month ::XAXIS, churn ::LINECHART, arm ::CATEGORY FROM c ORDER BY month;
+```
+
+::: {.callout-warning title="Small sample"}
+Only 400 customers had the call before March.
+:::
+
+## By region
+```{sql}
+#| label: tbl-region
+#| tbl-cap: Customers and churn by region
+SELECT region ::TABLE, count(*) AS customers, 100 * avg(churned) AS churn ::PERCENT
+FROM c GROUP BY ALL ORDER BY 1;
+```
+
+# Data {.appendix}
+How the table was built.
+````
+
+`#` starts a numbered part, `##` a section in it. A chunk with a `label` is numbered — *Figure 1*, *Table 1* — and `@fig-churn` in the prose becomes a link to it.
+
+## Get it out
+
+| Format | How |
+|---|---|
+| **PDF** | `dashboard report.md report.pdf` (`--paper us-letter`), or **⤓ PDF** on the Reports page |
+| **Word** | `dashboard report.md report.docx`, or **⤓ Word**: the same document — charts as pictures, tables as Word tables, a contents list Word fills in |
+| **HTML** | `dashboard report.md report.html`: one self-contained page, a single reading column with its contents |
+| **Slides** | `format: slides` in the front matter: the PDF becomes 16:9 slides, the HTML a slide deck (→ / ← / F, `#/3`, print a slide a page) |
+
+`-P region=South` renders it for another value of a parameter; each render uses the defaults otherwise. The [dashboard CLI](../../deploy/cli/) needs a build with PDF support (the release binaries have it).
+
+The **Reports page** ([`reports.html`](../../app/reports.html)) is the editor: the source on the left, the pages on the right as the PDF lays them out, page breaks and all. The SQL runs in the browser (DuckDB-Wasm); typing re-lays out the pages without querying again. A parameter is a choice in the bar, the paper too. Problems — a failing chunk, a reference to no chunk, a citation key in no bibliography — are listed above the pages, each a click away from its line. Moving the cursor to a heading scrolls the pages there; a click on a page moves the cursor to its source.
+
+## What a report can hold
+
+| In the front matter | |
+|---|---|
+| `title`, `subtitle`, `author`, `date`, `abstract` | the title block; `date: today` is the day it renders |
+| `params: {name: [a, b]}` | a parameter, read as `getvariable('name')`; the first value is the default |
+| `format: slides`, `paper: us-letter` | slides instead of pages; the paper (`a4` default, `a5`, `us-letter`, `us-legal`) |
+| `bibliography`, `csl`, `lang` | the works to cite (BibTeX or hayagriva YAML), the citation style (`apa` default, `ieee`, `chicago-author-date`, …), its language |
+
+| Chunk option (`#\|`) | |
+|---|---|
+| `label: fig-x` / `tbl-x` | numbered, and the target of `@fig-x` / `@tbl-x` |
+| `fig-cap`, `tbl-cap` | the caption — under a figure, above a table |
+| `include: false` | runs, shows nothing (setup) |
+| `eval: false` · `echo: true` | doesn't run · shows its SQL |
+
+In the prose:
+
+- **Footnotes**: `text[^1]` and a line `[^1]: the note`, collected in a *Notes* part.
+- **Citations**, as Pandoc writes them: `[@smith2020]`, `[@smith2020, p. 12]`, `[see @a; @b]`, `[-@smith2020]` (the year only), `@smith2020 shows …`. The works cited are listed in a *References* part. In the browser, put the entries in a ```` ```{=bibtex} ```` block in the report itself.
+- **Callouts**: `::: {.callout-note}` … `:::` — also `tip`, `important`, `warning`, `caution` — with `title="…"`.
+- **Appendices**: `# Data {.appendix}` becomes *Appendix A: Data*, after the References and Notes, without a number.
+- **Raw Typst**: a ```` ```{=typst} ```` block goes into the PDF as written — `#pagebreak()`, `#columns(2)[…]` — and nowhere else.
+
+A `.sql` story carries the same title block as header lines (`-- @layout story`, `-- @author`, `-- @date`, `-- @abstract`, `-- @format slides`) and renders to the same formats; see [Layout and tabs](../layout/).
+
+Reports are a tool of their own, separate from the dashboard builder. The full reference is in [DOCS.md](https://github.com/DataZooDE/anofox-visualization/blob/master/docs/DOCS.md) (search for *Reports*).

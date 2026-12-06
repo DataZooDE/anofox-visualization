@@ -1,0 +1,114 @@
+---
+name: anofox-visualization-reports
+description: >
+  Write a report with anofox-visualization, as Quarto does but with SQL: a
+  report.md (YAML front matter, Markdown prose, ```{sql} chunks with #|
+  options) rendered to PDF, Word (.docx), HTML or slides by the dashboard CLI
+  or on the Reports page (reports.html). Covers numbered figures and tables
+  with @fig-/@tbl- cross-references, footnotes, citations and a bibliography
+  (BibTeX, CSL styles), callouts, appendices, parameters, raw Typst for the
+  PDF, paper and slides. Use when the user asks for a "report", a "PDF", a
+  "Word document", "slides" or "a deck" from data, wants a document with
+  prose around charts, or mentions report.md, .qmd or Quarto.
+version: 2026.12.3
+user-invocable: false
+---
+
+# Anofox Visualization — Reports
+
+**Source:** one `report.md` | **Renders:** `dashboard report.md out.pdf | out.docx | out.html` (the dashboard CLI, built with `pdf`), the Reports page `reports.html` (⤓ PDF, ⤓ Word) | **Docs:** `docs/DOCS.md` (search "Reports") | **Charts and roles:** the dashboards skill
+
+A report compiles to a story dashboard: each `{sql}` chunk is the same annotated SQL a dashboard uses (`::XAXIS`, `::LINECHART`, `::TABLE`, `::METRIC`, …), so every chart the dashboards skill knows works in a chunk. The prose around the chunks carries the argument.
+
+## Steps
+
+1. **Write the source** (shape below): front matter, a `#` part per question the reader has, prose that states each finding before the chart that shows it, one `{sql}` chunk per figure or table, labelled when the prose refers to it.
+2. **Check it**: `dashboard --check report.md` until it prints `clean — every panel plans, runs, and renders`. The report's own warnings (an `@fig-x` with no chunk, an unknown chunk option, a footnote without its definition, a citation key in no bibliography) appear on the Reports page under the pages, each at its line.
+3. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
+
+## The source
+
+````markdown
+---
+title: Does the onboarding call keep customers longer?
+subtitle: Churn review, Q4
+author: Customer team
+date: today
+abstract: |
+  Customers who had the call cancel a third less often.
+params:
+  region: [All, North, South]
+bibliography: refs.bib
+csl: apa
+---
+# Findings
+Churn fell after the call was introduced (@fig-churn), most in the South
+[@smith2020, p. 12].[^1]
+
+[^1]: Monthly churn, customers with at least one order.
+
+```{sql}
+#| include: false
+CREATE OR REPLACE TEMP TABLE c AS SELECT * FROM read_parquet('customers.parquet')
+WHERE getvariable('region') = 'All' OR region = getvariable('region');
+```
+
+```{sql}
+#| label: fig-churn
+#| fig-cap: Monthly churn rate, by onboarding call
+SELECT month::XAXIS, churn::LINECHART, arm::CATEGORY FROM c ORDER BY month;
+```
+
+::: {.callout-warning title="Small sample"}
+Only 400 customers had the call before March.
+:::
+
+## By region
+```{sql}
+#| label: tbl-region
+#| tbl-cap: Customers and churn by region
+SELECT region ::TABLE, count(*) AS customers, 100 * avg(churned) AS churn ::PERCENT
+FROM c GROUP BY ALL ORDER BY 1;
+```
+
+# Data {.appendix}
+How the table was built.
+````
+
+### Front matter
+
+| Key | What it does |
+|---|---|
+| `title`, `subtitle`, `author`, `date`, `abstract` | the title block; `date: today` is the day it renders; `abstract: \|` keeps paragraphs |
+| `params: {name: [a, b]}` | an input; the first value is the default; read it as `getvariable('name')`. The Reports page shows a choice per parameter |
+| `format: slides` | 16:9 slides: a title slide, then a slide per `#` and `##` (PDF, and the CLI's HTML as a deck) |
+| `paper: us-letter` (or under `format:`) | the paper: `a4` (default), `a5`, `us-letter`, `us-legal` |
+| `bibliography: refs.bib` (or a list) | BibTeX or hayagriva YAML, read from the report's own folder |
+| `csl: ieee` | a citation style by name (`apa` default, `ieee`, `chicago-author-date`, `harvard-cite-them-right`, …) |
+| `lang`, `reference-section-title` | the citation locale; the References part's title |
+| `group`, `tags`, `owner` | where it is listed, as for a dashboard |
+
+### Chunk options (`#|` lines at the top of a `{sql}` chunk)
+
+| Option | Effect |
+|---|---|
+| `label: fig-x` / `label: tbl-x` | numbers it ("Figure 1", "Table 1") and makes `@fig-x` / `@tbl-x` a link to it |
+| `fig-cap:` / `tbl-cap:` | the caption, under a figure, above a table |
+| `include: false` | runs it, shows nothing: setup |
+| `eval: false` | neither runs nor shows it |
+| `echo: true` | shows its SQL with it |
+
+### In the prose
+
+- **Parts and sections:** `#` is a numbered part, `##` a section in it; deeper headings stay in the prose.
+- **Footnotes:** `[^key]` in the text, `[^key]: text` on a line of its own; they are collected in a last *Notes* part.
+- **Citations** (Pandoc's syntax): `[@key]`, `[@key, p. 12]`, `[see @a; @b]`, `[-@key]` (the year only), `@key` in a sentence. Entries come from `bibliography:` files or a ```` ```{=bibtex} ```` block in the report. The works cited form a *References* part.
+- **Callouts:** `::: {.callout-note}` … `:::` (also `-tip`, `-important`, `-warning`, `-caution`), with `title="…"` or a first `## Title` line inside.
+- **Appendices:** `# Data {.appendix}` becomes *Appendix A: Data*, unnumbered, placed after the References and Notes.
+- **Raw Typst:** a ```` ```{=typst} ```` block is passed to the PDF as written (`#pagebreak()`, `#columns(2)[…]`); the HTML and Word outputs leave it out.
+
+## Where each feature shows
+
+The PDF and Word come from one document model, so they match. Citations are formatted wherever the PDF typesetter runs (CLI, Reports page, servers); the dashboard builder's own story view shows them as written, by design. Reports are a separate tool from the dashboard builder: the builder shows report examples only when the installation sets `"reports": true`, so point the user at `reports.html` for editing with live pages.
+
+A `.sql` story can carry the same title block as header lines (`-- @layout story`, `-- @author`, `-- @date`, `-- @abstract`, `-- @format slides`, `-- @paper`, `-- @appendix` above a `::TAB`), and renders to the same formats.

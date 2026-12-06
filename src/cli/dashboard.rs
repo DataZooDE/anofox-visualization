@@ -51,12 +51,14 @@ const USAGE: &str = "usage:\n  \
                                              render to interactive HTML (T: a built-in theme,\n  \
                                              'colorblind+dark', or a theme .json file); --data sets\n  \
                                              getvariable('anofox_data'), as a locked server\n  \
-     dashboard <file.sql|report.md> out.pdf [--paper P] [--theme T] [--data <dir>]\n  \
+     dashboard <file.sql|report.md> out.pdf [--paper P] [--theme T] [--data <dir>] [-P name=value]\n  \
                                              a story or report as a paginated PDF, typeset\n  \
                                              in-process (P: a4, us-letter, a5, …; default a4)\n  \
-     dashboard <file.sql|report.md> out.docx [--paper P] [--data <dir>]\n  \
+     dashboard <file.sql|report.md> out.docx [--paper P] [--data <dir>] [-P name=value]\n  \
                                              the same document for Word (charts as\n  \
                                              pictures, tables as Word tables)\n  \
+                                             -P sets a -- @param (params:) to one of its\n  \
+                                             values; every render binds the defaults\n  \
      dashboard --svg <file.sql> [out.svg] [--theme T] [--dark] [--width N] [--data <dir>]\n  \
                                              render the whole dashboard headless to one SVG\n  \
                                              (--basemap <json|file>: options.basemap's tiles\n  \
@@ -689,10 +691,19 @@ fn cmd_render(args: &[String]) {
     let mut variant = Variant::Light;
     let mut data: Option<String> = None;
     let mut paper = String::new();
+    let mut chosen: Vec<(String, String)> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--paper" => paper = it.next().cloned().unwrap_or_default(),
+            "-P" | "--param" => {
+                let v = it.next().cloned().unwrap_or_default();
+                let Some((n, val)) = v.split_once('=') else {
+                    eprintln!("error: -P takes name=value, got {v:?}");
+                    std::process::exit(2);
+                };
+                chosen.push((n.trim().to_string(), val.to_string()));
+            }
             "--theme" => theme_arg = it.next().map(|v| theme_spec_arg(v)),
             "--dark" => variant = Variant::Dark,
             "--data" => data = it.next().cloned(),
@@ -716,6 +727,10 @@ fn cmd_render(args: &[String]) {
         std::process::exit(2);
     }
     let asset_root = dashboard_assets_root(Path::new(&path));
+    let setup = header_setup(&script, &chosen).unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        std::process::exit(2);
+    });
 
     // #1468 R3: `out.pdf` typesets it as a paginated document; R7:
     // `out.docx` writes the same document for Word
@@ -738,6 +753,9 @@ fn cmd_render(args: &[String]) {
                 std::process::exit(1);
             }
         }
+        for stmt in &setup {
+            let _ = p.session.run(stmt);
+        }
         let done = dashboard::render_dashboard_doc(&script, &mut p, &o).and_then(|mut doc| {
             if !paper.is_empty() {
                 doc.paper = paper;
@@ -757,6 +775,7 @@ fn cmd_render(args: &[String]) {
         &script,
         &path,
         data.as_deref(),
+        &setup,
         theme_arg.as_deref(),
         variant,
         asset_root.as_deref(),
@@ -781,6 +800,43 @@ fn write_doc(doc: &crate::report_pdf::Doc, out: &str) -> Result<usize, String> {
 #[cfg(not(feature = "pdf"))]
 fn write_doc(_: &crate::report_pdf::Doc, _: &str) -> Result<usize, String> {
     Err("this build has no PDF or Word output (build with `--features pdf`)".into())
+}
+
+/// The statements a script's header asks for before its own (#1133): its
+/// `-- @load` extensions and its `-- @param` values — the default, or the
+/// value `-P name=value` chose (#1468 R8: a report rendered with its
+/// parameters), which must be one the parameter allows.
+fn header_setup(script: &str, chosen: &[(String, String)]) -> Result<Vec<String>, String> {
+    let meta = sv::parse_dashboard_meta("", script);
+    for (name, _) in chosen {
+        if !meta.params.iter().any(|p| &p.name == name) {
+            return Err(format!("-P {name}: the dashboard has no parameter {name}"));
+        }
+    }
+    let mut out: Vec<String> = meta
+        .loads
+        .iter()
+        .map(|ext| format!("LOAD {ext};")) // identifier-validated by the parser
+        .collect();
+    for p in &meta.params {
+        let value = match chosen.iter().rev().find(|(n, _)| n == &p.name) {
+            Some((_, v)) if p.allowed.is_empty() || p.allowed.contains(v) => v.clone(),
+            Some((_, v)) => {
+                return Err(format!(
+                    "-P {}={v}: not one of its values ({})",
+                    p.name,
+                    p.allowed.join(", ")
+                ))
+            }
+            None => p.default.clone(),
+        };
+        out.push(format!(
+            "SET VARIABLE {} = {};",
+            p.name,
+            sv::sql_string_literal(&value)
+        ));
+    }
+    Ok(out)
 }
 
 /// A queued marker's prefix (#1345), in place of a panel's ready HTML:
@@ -822,6 +878,7 @@ fn render_dashboard_html(
     script: &str,
     path_label: &str,
     data: Option<&str>,
+    setup: &[String],
     theme_arg: Option<&str>,
     variant: Variant,
     asset_root: Option<&Path>,
@@ -847,6 +904,10 @@ fn render_dashboard_html(
     // own statements — as `--data` does for `--check` and a locked server.
     if let Some(dir) = data {
         let _ = exec(&data_set_stmt(dir));
+    }
+    // its `-- @load`s and `-- @param` values (#1468 R8), as a server opens it
+    for stmt in setup {
+        let _ = exec(stmt);
     }
     let mut sections = sql::requires::Sections::default();
     // A static HTML render shows only a ::VIEW group's first shown
@@ -1832,16 +1893,8 @@ fn cmd_check(args: &[String]) {
         // extensions loaded and its `-- @param` defaults bound — so a panel
         // filtered by a param isn't reported empty, nor an extension's
         // function missing.
-        let meta = sv::parse_dashboard_meta("", script);
-        for ext in &meta.loads {
-            let _ = session.run(&format!("LOAD {ext};")); // identifier-validated by the parser
-        }
-        for p in &meta.params {
-            let _ = session.run(&format!(
-                "SET VARIABLE {} = {};",
-                p.name,
-                sv::sql_string_literal(&p.default)
-            ));
+        for stmt in header_setup(script, &[]).unwrap_or_default() {
+            let _ = session.run(&stmt);
         }
         let mut diags = lint::check_opts(
             script,
@@ -4695,5 +4748,33 @@ mod state_csv_safety_tests {
             csv.contains("x\u{FFFD}y"),
             "the value's own NUL is replaced with U+FFFD, not dropped: {csv:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod header_setup_tests {
+    use super::header_setup;
+
+    const SCRIPT: &str = "-- @title T\n-- @param region [All, North, O'Neil] = All\n-- @load spatial\nSELECT 1::METRIC;";
+
+    #[test]
+    fn binds_the_defaults_and_a_chosen_value() {
+        assert_eq!(
+            header_setup(SCRIPT, &[]).unwrap(),
+            ["LOAD spatial;", "SET VARIABLE region = 'All';"]
+        );
+        let chosen = [("region".to_string(), "O'Neil".to_string())];
+        assert_eq!(
+            header_setup(SCRIPT, &chosen).unwrap()[1],
+            "SET VARIABLE region = 'O''Neil';"
+        );
+    }
+
+    #[test]
+    fn refuses_an_unknown_parameter_or_value() {
+        let e = header_setup(SCRIPT, &[("year".into(), "1".into())]).unwrap_err();
+        assert!(e.contains("no parameter year"), "{e}");
+        let e = header_setup(SCRIPT, &[("region".into(), "'; DROP".into())]).unwrap_err();
+        assert!(e.contains("not one of its values"), "{e}");
     }
 }
