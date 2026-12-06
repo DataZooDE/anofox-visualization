@@ -32,6 +32,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "ggplot-rs",
+ "hayagriva",
  "include_dir",
  "jsonwebtoken",
  "libc",

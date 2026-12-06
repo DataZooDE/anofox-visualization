@@ -352,6 +352,14 @@ fn unesc(s: &str) -> String {
 /// `code`, **bold**, __bold__, *italic*, [links](url).
 fn inline_md(s: &str, imgs: &mut Vec<String>, math: &[(String, bool)], o: &mut Opts) -> String {
     let s = esc(s);
+    // a backslash escape (\* \_ \[ \] \` \\ \! \#): the character as text,
+    // out of reach of the rules below (#1468 R4: citations)
+    let s = scan(&s, |r| {
+        let c = r.strip_prefix('\\')?.chars().next()?;
+        "\\`*_[]!#"
+            .contains(c)
+            .then(|| (1 + c.len_utf8(), format!("&#{};", c as u32)))
+    });
     // ![alt](src): alt without `]`, src without `)` or whitespace
     let s = scan(&s, |r| {
         let alt_raw = r.strip_prefix("![")?;

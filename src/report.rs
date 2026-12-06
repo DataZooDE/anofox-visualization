@@ -62,10 +62,20 @@ pub fn is_report_path(path: &str) -> bool {
     p.ends_with(".md") || p.ends_with(".qmd")
 }
 
-/// The dashboard SQL of a file: a report compiled, anything else as it is.
+/// The dashboard SQL of a file: a report compiled (the bibliography files
+/// it names read from its folder), anything else as it is.
 pub fn source_sql(path: &str, text: &str) -> String {
     if is_report_path(path) {
-        md_to_dashboard(text).sql
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_default();
+        let read = |name: &str| {
+            crate::cite::readable_name(name)
+                .then(|| std::fs::read_to_string(dir.join(name.trim())).ok())
+                .flatten()
+        };
+        md_to_dashboard_with(text, &read).sql
     } else {
         text.to_string()
     }
@@ -221,6 +231,8 @@ enum Block {
     Prose(String),
     Heading(usize, String),
     Chunk(BTreeMap<String, String>, String),
+    /// ```` ```{=bibtex} ````: works to cite (#1468 R4), not shown
+    Bib(String),
 }
 
 fn blocks(body: &str) -> Vec<Block> {
@@ -249,6 +261,19 @@ fn blocks(body: &str) -> Vec<Block> {
             }
             let (opts, sql) = chunk_options(&inner.join("\n"));
             out.push(Block::Chunk(opts, sql));
+            i = j + 1;
+            continue;
+        }
+        // ```{=bibtex}: the report's own bibliography entries (#1468 R4)
+        if t.starts_with("```{=bibtex}") {
+            flush(&mut prose, &mut out);
+            let mut j = i + 1;
+            let mut inner = Vec::new();
+            while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+                inner.push(lines[j]);
+                j += 1;
+            }
+            out.push(Block::Bib(inner.join("\n")));
             i = j + 1;
             continue;
         }
@@ -386,8 +411,16 @@ fn footnote_refs(text: &str, order: &mut Vec<String>) -> String {
     out
 }
 
-/// Compile a report to its story dashboard (see the module docs).
+/// Compile a report to its story dashboard (see the module docs); it reads
+/// no files (a `bibliography:` file is not found: see
+/// [`md_to_dashboard_with`]).
 pub fn md_to_dashboard(md: &str) -> Compiled {
+    md_to_dashboard_with(md, &|_| None)
+}
+
+/// [`md_to_dashboard`] with `read(name)`: the text of a file the front
+/// matter names (`bibliography: refs.bib`), `None` when there is none.
+pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> Compiled {
     let (meta, body) = front_matter(md);
     let mut warnings = Vec::new();
     // footnotes (#1468 R2): references numbered in reading order, the notes
@@ -395,6 +428,32 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
     let (body, notes) = footnote_defs(body);
     let mut note_order: Vec<String> = Vec::new();
     let blocks = blocks(&body);
+    // citations (#1468 R4): the works from the files the front matter names
+    // and the ```{=bibtex} blocks; each citation marked where it stands,
+    // formatted at the end in reading order
+    let mut bib = crate::cite::Bib::default();
+    let files = match meta.get("bibliography") {
+        Some(Meta::Text(t)) => vec![t.clone()],
+        Some(Meta::List(l)) => l.clone(),
+        _ => Vec::new(),
+    };
+    for f in files.iter().map(|f| f.trim()).filter(|f| !f.is_empty()) {
+        match read(f) {
+            Some(text) => {
+                let yaml = f.ends_with(".yaml") || f.ends_with(".yml");
+                bib.add(&text, yaml, f, &mut warnings);
+            }
+            None => warnings.push(format!(
+                "report/bibliography: {f} could not be read here (a .bib or .yaml file in the report's folder; in the browser, put the entries in a ```{{=bibtex}} block)"
+            )),
+        }
+    }
+    for b in &blocks {
+        if let Block::Bib(t) = b {
+            bib.add(t, false, "a ```{=bibtex} block", &mut warnings);
+        }
+    }
+    let mut cites: Vec<crate::cite::Cite> = Vec::new();
 
     // number the labelled chunks in reading order
     let (mut figs, mut tbls) = (0, 0);
@@ -488,7 +547,9 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
         match b {
             Block::Heading(1, t) => out.push(format!("SELECT {}::TAB;", sql_text(&t))),
             Block::Heading(_, t) => out.push(format!("SELECT {}::SUBTAB;", sql_text(&t))),
+            Block::Bib(_) => {}
             Block::Prose(p) => {
+                let p = crate::cite::mark(&p, &mut cites, &|k| bib.has(k), &mut warnings);
                 let p = footnote_refs(
                     &cross_refs(&p, &numbers, &mut warnings, true),
                     &mut note_order,
@@ -551,22 +612,54 @@ pub fn md_to_dashboard(md: &str) -> Compiled {
             }
         }
     }
-    if !note_order.is_empty() {
+    // the notes' text may cite too: marked before the citations are formatted
+    let note_list: Vec<String> = note_order
+        .iter()
+        .enumerate()
+        .map(|(i, k)| match notes.get(k) {
+            Some(t) => format!(
+                "{}. {}",
+                i + 1,
+                crate::cite::mark(t, &mut cites, &|k| bib.has(k), &mut warnings)
+            ),
+            None => {
+                warnings.push(format!(
+                    "report/unknown-footnote: [^{k}] has no [^{k}]: definition"
+                ));
+                format!("{}. ?", i + 1)
+            }
+        })
+        .collect();
+    // the citations formatted, the works cited listed in a part of their own
+    let rendered = bib.render(
+        &cites,
+        get("csl").as_deref(),
+        get("lang").as_deref(),
+        &mut warnings,
+    );
+    if !rendered.entries.is_empty() {
+        let title = get("reference-section-title").unwrap_or_else(|| "References".into());
+        out.push(format!("SELECT {}::TAB;", sql_text(&title)));
+        out.push(format!(
+            "SELECT {}::MARKDOWN;",
+            sql_text(&rendered.entries.join("\n\n"))
+        ));
+    }
+    if !note_list.is_empty() {
         out.push("SELECT 'Notes'::TAB;".into());
-        let list: Vec<String> = note_order
-            .iter()
-            .enumerate()
-            .map(|(i, k)| match notes.get(k) {
-                Some(t) => format!("{}. {t}", i + 1),
-                None => {
-                    warnings.push(format!(
-                        "report/unknown-footnote: [^{k}] has no [^{k}]: definition"
-                    ));
-                    format!("{}. ?", i + 1)
+        out.push(format!(
+            "SELECT {}::MARKDOWN;",
+            sql_text(&note_list.join("\n"))
+        ));
+    }
+    if !cites.is_empty() {
+        for line in out.iter_mut() {
+            if line.contains('\u{E000}') {
+                for (n, text) in rendered.cites.iter().enumerate() {
+                    *line = line.replace(&crate::cite::placeholder(n), &text.replace('\'', "''"));
                 }
-            })
-            .collect();
-        out.push(format!("SELECT {}::MARKDOWN;", sql_text(&list.join("\n"))));
+            }
+        }
     }
     for k in notes.keys().filter(|k| !note_order.contains(k)) {
         warnings.push(format!(
@@ -968,6 +1061,76 @@ Unknown @fig-nope here.
         ] {
             assert!(back.contains(want), "missing {want:?} in\n{back}");
         }
+    }
+
+    /// #1468 R4: citations from a file and a ```{=bibtex} block, formatted
+    /// (with `cite`) or kept as written (without), a References part
+    /// before the Notes.
+    #[test]
+    fn citations_and_references() {
+        let md = "---\ntitle: T\nbibliography: refs.bib\n---\n# A\nCalls help [@smith2020, p. 3].[^n] Lee's 'study' @lee19 agrees.\n\n[^n]: See [@lee19].\n\n```{=bibtex}\n@article{lee19, author = {Lee, Bo}, title = {Calls}, journal = {J. R.}, year = {2019}}\n```\n";
+        let read = |name: &str| {
+            (name == "refs.bib").then(|| {
+                "@book{smith2020, author = {Smith, Ann}, title = {Care}, publisher = {Acme}, year = {2020}}".to_string()
+            })
+        };
+        let c = md_to_dashboard_with(md, &read);
+        assert!(
+            !c.sql.contains("@article") && !c.sql.contains('\u{E000}'),
+            "{}",
+            c.sql
+        );
+        #[cfg(feature = "cite")]
+        {
+            assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+            assert!(
+                c.sql.contains("Calls help (Smith, 2020, p. 3)."),
+                "{}",
+                c.sql
+            );
+            assert!(
+                c.sql.contains("Lee''s ''study'' Lee (2019) agrees."),
+                "{}",
+                c.sql
+            );
+            let refs = c.sql.find("SELECT 'References'::TAB;").expect("references");
+            let notes = c.sql.find("SELECT 'Notes'::TAB;").expect("notes");
+            assert!(
+                refs < notes && c.sql[notes..].contains("1. See (Lee, 2019)."),
+                "{}",
+                c.sql
+            );
+            assert!(
+                c.sql[refs..notes].contains("Smith, A. (2020). *Care*"),
+                "{}",
+                c.sql
+            );
+        }
+        #[cfg(not(feature = "cite"))]
+        {
+            assert!(
+                c.sql.contains("Calls help [@smith2020, p. 3]."),
+                "{}",
+                c.sql
+            );
+            assert!(!c.sql.contains("'References'::TAB"));
+            assert!(
+                c.warnings
+                    .iter()
+                    .any(|w| w.starts_with("report/citations-off")),
+                "{:?}",
+                c.warnings
+            );
+        }
+        // no file reader: the file is named in a warning
+        let c = md_to_dashboard(md);
+        assert!(
+            c.warnings
+                .iter()
+                .any(|w| w.starts_with("report/bibliography: refs.bib")),
+            "{:?}",
+            c.warnings
+        );
     }
 
     /// #1479 P4: `format: slides` and a paper become header lines.

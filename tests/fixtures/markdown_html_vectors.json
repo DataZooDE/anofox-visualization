@@ -164,6 +164,18 @@
   {
    "md": "Text\n\n```{=typst}\n#columns(2)[a <b>]\n```\n",
    "html": "<p>Text</p><pre class=\"md-raw\" data-raw=\"typst\" hidden><code>#columns(2)[a &lt;b&gt;]\n</code></pre>"
+  },
+  {
+   "md": "\\*not italic\\* and \\_x\\_ and \\[1, p. 3\\] and \\`tick\\` and \\\\ back, \\a stays",
+   "html": "<p>&#42;not italic&#42; and &#95;x&#95; and &#91;1, p. 3&#93; and &#96;tick&#96; and &#92; back, \\a stays</p>"
+  },
+  {
+   "md": "Smith, A. (2020). *Care and Churn*. Acme. [doi](https://doi.org/10.1/x) \\[1\\] costs \\$5",
+   "html": "<p>Smith, A. (2020). <em>Care and Churn</em>. Acme. <a href=\"https://doi.org/10.1/x\" target=\"_blank\" rel=\"noopener\">doi</a> &#91;1&#93; costs $5</p>"
+  },
+  {
+   "md": "\\![not an image](x.png) and \\# not and **bold \\* star**",
+   "html": "<p>&#33;<a href=\"x.png\" target=\"_blank\" rel=\"noopener\">not an image</a> and &#35; not and <strong>bold &#42; star</strong></p>"
   }
  ]
 }

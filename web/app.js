@@ -6110,9 +6110,19 @@ async function rpRender() {
   const md = $("rp-src").value;
   const view = document.querySelector(".rp-view");
   view.classList.add("stale");
+  // the typesetter first: it also compiles the report, citations formatted
+  // (#1468 R4: it has hayagriva, the builder's module doesn't)
+  let ts;
+  try {
+    if (!typesetMod) rpSay("loading the typesetter…");
+    ts = await loadTypesetter();
+  } catch (e) {
+    return rpSay(`the typesetter didn't load: ${String(e?.message || e)}`);
+  }
+  if (tok !== rp.tok) return;
   let script, stmts;
   try {
-    script = scriptOf(md);
+    script = isReport(md) ? ts.report_to_dashboard(md) : md;
     stmts = JSON.parse(plan(script));
   } catch (e) {
     return rpSay(`not typeset: ${String(e?.message || e)}`);
@@ -6123,14 +6133,6 @@ async function rpRender() {
   rpParamBar(params);
   const results = await rpResults(stmts, tok, errors, params);
   if (!results) return;
-  let ts;
-  try {
-    if (!typesetMod) rpSay("loading the typesetter…");
-    ts = await loadTypesetter();
-  } catch (e) {
-    return rpSay(`the typesetter didn't load: ${String(e?.message || e)}`);
-  }
-  if (tok !== rp.tok) return;
   const t0 = performance.now();
   let out;
   try {
@@ -6142,12 +6144,13 @@ async function rpRender() {
     const text = String(e?.message || e);
     const k = Number((/raw Typst block (\d+):/.exec(text) || [])[1] || 0);
     const fence = k ? [...md.matchAll(/^```\{=typst\}/gm)][k - 1] : null;
-    rpErrors([...errors.map((x) => rpLocate(md, x)), fence ? { text, at: fence.index, line: md.slice(0, fence.index).split("\n").length } : { text, at: -1 }]);
+    rpErrors([...[...rpWarnings(md, ts), ...errors].map((x) => rpLocate(md, x)), fence ? { text, at: fence.index, line: md.slice(0, fence.index).split("\n").length } : { text, at: -1 }]);
     return rpSay("not typeset — see the problem above the pages");
   }
   rpShow(out.pages, script);
   rp.marks = rpPair(rpHeadings(md), out.marks || []);
-  rpErrors([...rpWarnings(md), ...errors].map((e) => rpLocate(md, e)));
+  $("rp-pages").dataset.parts = (out.marks || []).map((m) => m.text).join("|");
+  rpErrors([...rpWarnings(md, ts), ...errors].map((e) => rpLocate(md, e)));
   view.classList.remove("stale");
   rpSay(`typeset in ${Math.round(performance.now() - t0)} ms`);
   rp.last = { script, results };
@@ -6213,12 +6216,15 @@ function rpChunkOf(md, sql) {
 }
 // The report's own checks (an unknown @fig-/@tbl- reference, chunk option
 // or footnote), each with the token to find in the text.
-function rpWarnings(md) {
+function rpWarnings(md, ts) {
   let list = [];
   try {
-    list = JSON.parse(report_warnings(md));
+    list = JSON.parse((ts?.report_warnings || report_warnings)(md));
   } catch (_) {}
   return list.map((text) => {
+    // a bibliography file that can't be read: the front matter's line
+    if (/^report\/bibliography: .* could not be read here/.test(text)) return { text, token: "bibliography:" };
+    if (/^report\/csl:/.test(text)) return { text, token: "csl:" };
     const m = /(@[\w-]+|#\| ?[\w-]+|\[\^[^\]]+\]:?)/.exec(text.replace(/^[\w/-]+: /, ""));
     return { text, token: m ? m[1] : "" };
   });
@@ -20487,6 +20493,9 @@ function renderMarkdown(src, opts) {
   // attribute this function builds (an attribute/HTML-injection path).
   const inlineMd = (s, imgs, math) =>
     esc(s)
+      // a backslash escape (\* \_ \[ \] \` \\ \! \#): the character as
+      // text, out of reach of the rules below (#1468 R4: citations)
+      .replace(/\\([\\`*_[\]!#])/g, (_, c) => `&#${c.charCodeAt(0)};`)
       .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, altRaw, src) => {
         // `src` is already HTML-escaped by esc(s) above; undo that to check
         // it with imageSrc(), the same as the link rule does for `u` below.

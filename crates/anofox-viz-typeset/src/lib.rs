@@ -70,3 +70,18 @@ pub fn pages(script: &str, results: &str, today: &str) -> Result<String, JsValue
         Ok(pages.json().to_string())
     })
 }
+
+/// A report compiled to its story (#1468 R4): as the builder's own
+/// `report_to_dashboard`, but with its citations formatted and its
+/// bibliography listed (this module has hayagriva; the builder's doesn't).
+#[wasm_bindgen]
+pub fn report_to_dashboard(md: &str) -> String {
+    anofox_visualization::report::md_to_dashboard(md).sql
+}
+
+/// What in that report didn't resolve, JSON `["report/…", …]`.
+#[wasm_bindgen]
+pub fn report_warnings(md: &str) -> String {
+    serde_json::to_string(&anofox_visualization::report::md_to_dashboard(md).warnings)
+        .unwrap_or_default()
+}
