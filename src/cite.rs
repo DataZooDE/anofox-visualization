@@ -63,7 +63,7 @@ fn key_at(s: &str) -> Option<&str> {
 
 /// A key the cross-references own (`@fig-x`, `@tbl-x`), not a citation.
 fn is_cross_ref(key: &str) -> bool {
-    key.starts_with("fig-") || key.starts_with("tbl-")
+    key.starts_with("fig-") || key.starts_with("tbl-") || key.starts_with("lst-")
 }
 
 /// `p. 12`, `pp. 3–4`, `chap. 2`, `sec. 1.2`, `§ 3` → a locator.

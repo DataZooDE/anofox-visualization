@@ -89,7 +89,9 @@ The **Reports page** ([`reports.html`](../../app/reports.html)) is the editor: t
 | `label: fig-x` / `tbl-x` | numbered, and the target of `@fig-x` / `@tbl-x` |
 | `fig-cap`, `tbl-cap` | the caption — under a figure, above a table |
 | `include: false` | runs, shows nothing (setup) |
-| `eval: false` · `echo: true` | doesn't run · shows its SQL |
+| `eval: false` | doesn't run |
+| `echo: true` | shows its SQL above its output (`echo: true` or `execute: {echo: true}` in the front matter: every chunk) |
+| `lst-label: lst-x` · `lst-cap` | with `echo`: a numbered *Listing 1* with its caption, the target of `@lst-x` |
 
 In the prose:
 
