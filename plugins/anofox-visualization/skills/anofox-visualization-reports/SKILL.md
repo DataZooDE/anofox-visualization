@@ -86,6 +86,7 @@ How the table was built.
 | `bibliography: refs.bib` (or a list) | BibTeX or hayagriva YAML, read from the report's own folder |
 | `csl: ieee` | a citation style by name (`apa` default, `ieee`, `chicago-author-date`, `harvard-cite-them-right`, …) |
 | `lang`, `reference-section-title` | the citation locale; the References part's title |
+| `echo: true` (or `execute: {echo: true}`) | every chunk shows its SQL |
 | `group`, `tags`, `owner` | where it is listed, as for a dashboard |
 
 ### Chunk options (`#|` lines at the top of a `{sql}` chunk)
@@ -96,7 +97,8 @@ How the table was built.
 | `fig-cap:` / `tbl-cap:` | the caption, under a figure, above a table |
 | `include: false` | runs it, shows nothing: setup |
 | `eval: false` | neither runs nor shows it |
-| `echo: true` | shows its SQL with it |
+| `echo: true` | shows its SQL above its output, as a code block (a document default: `echo: true` or `execute: {echo: true}` in the front matter; a chunk's `echo: false` wins) |
+| `lst-label: lst-x` / `lst-cap:` | with `echo`: numbers the code block ("Listing 1") with its caption; `@lst-x` refers to it |
 
 ### In the prose
 

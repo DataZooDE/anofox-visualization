@@ -403,8 +403,9 @@ fn cross_refs(
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
         let label = label.trim_end_matches(['-', '_']).to_string();
-        let is_ref = (label.starts_with("fig-") || label.starts_with("tbl-"))
-            && !before.ends_with(|c: char| c.is_ascii_alphanumeric());
+        let is_ref =
+            (label.starts_with("fig-") || label.starts_with("tbl-") || label.starts_with("lst-"))
+                && !before.ends_with(|c: char| c.is_ascii_alphanumeric());
         if is_ref {
             match numbers.get(&label) {
                 Some(n) if link => out.push_str(&format!("[{n}](#{label})")),
@@ -533,9 +534,18 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
         }
     }
     let mut cites: Vec<crate::cite::Cite> = Vec::new();
+    // #1503: `echo: true` at the top, or under `execute:`, shows every chunk's SQL
+    let echo_default = match (meta.get("echo"), meta.get("execute")) {
+        (Some(Meta::Text(t)), _) => t.trim() == "true",
+        (_, Some(Meta::Map(m))) => m
+            .get("echo")
+            .and_then(Meta::text)
+            .is_some_and(|t| t.trim() == "true"),
+        _ => false,
+    };
 
     // number the labelled chunks in reading order
-    let (mut figs, mut tbls) = (0, 0);
+    let (mut figs, mut tbls, mut lsts) = (0, 0, 0);
     let mut numbers = BTreeMap::new();
     for b in &blocks {
         if let Block::Chunk(o, _) = b {
@@ -547,6 +557,11 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                     tbls += 1;
                     numbers.insert(l.clone(), format!("Table {tbls}"));
                 }
+            }
+            // #1503: a code listing (Quarto's lst-label), "Listing n"
+            if let Some(l) = o.get("lst-label").filter(|l| l.starts_with("lst-")) {
+                lsts += 1;
+                numbers.insert(l.clone(), format!("Listing {lsts}"));
             }
         }
     }
@@ -678,8 +693,17 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             }
             Block::Chunk(opts, sql) => {
                 for k in opts.keys() {
-                    if !["label", "fig-cap", "tbl-cap", "include", "echo", "eval"]
-                        .contains(&k.as_str())
+                    if ![
+                        "label",
+                        "fig-cap",
+                        "tbl-cap",
+                        "include",
+                        "echo",
+                        "eval",
+                        "lst-label",
+                        "lst-cap",
+                    ]
+                    .contains(&k.as_str())
                     {
                         warnings.push(format!("report/unknown-option: #| {k} is not a chunk option this version reads"));
                     }
@@ -703,6 +727,30 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                     };
                     cross_refs(&text, &numbers, warnings, false)
                 };
+                // #1503: its SQL shown above its output (`echo: true`, or the
+                // document's `echo:` / `execute: {echo: true}`), a numbered
+                // listing with `lst-label` / `lst-cap`
+                let echo = match opts.get("echo") {
+                    Some(v) => v == "true",
+                    None => echo_default,
+                };
+                if included && echo && !sql.trim().is_empty() {
+                    let lst = opts.get("lst-label").filter(|l| l.starts_with("lst-"));
+                    let head = match (lst.and_then(|l| numbers.get(l)), opts.get("lst-cap")) {
+                        (Some(n), Some(c)) => format!("**{n}.** {c}\n\n"),
+                        (Some(n), None) => format!("**{n}.**\n\n"),
+                        (None, Some(c)) => format!("{c}\n\n"),
+                        (None, None) => String::new(),
+                    };
+                    let head = cross_refs(&head, &numbers, &mut warnings, false);
+                    if let Some(l) = lst {
+                        out.push(format!("-- @name {l}"));
+                    }
+                    out.push(format!(
+                        "SELECT {}::MARKDOWN, 'plain'::MARKDOWN_STYLE;",
+                        sql_text(&format!("{head}```sql\n{}\n```", sql.trim()))
+                    ));
+                }
                 let fig_cap = opts.get("fig-cap").filter(|_| included);
                 let tbl_cap = opts.get("tbl-cap").filter(|_| included);
                 let n = stmts.len();
@@ -1310,6 +1358,39 @@ Unknown @fig-nope here.
             c2.sql.trim_end().ends_with("SELECT 'Raw.'::MARKDOWN;"),
             "{}",
             c2.sql
+        );
+    }
+
+    /// #1503: `echo: true` shows a chunk's SQL above its output; a
+    /// `lst-label` numbers it ("Listing 1") for `@lst-x`; a document default.
+    #[test]
+    fn echo_shows_the_sql_and_listings_are_numbered() {
+        let md = "# A\nSee @lst-q.\n```{sql}\n#| echo: true\n#| lst-label: lst-q\n#| lst-cap: The query\nSELECT 1::METRIC;\n```\n```{sql}\nSELECT 2::METRIC;\n```\n";
+        let c = md_to_dashboard(md);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert!(c.sql.contains("See [Listing 1](#lst-q)."), "{}", c.sql);
+        assert!(
+            c.sql.contains("-- @name lst-q\nSELECT '**Listing 1.** The query\n\n```sql\nSELECT 1::METRIC;\n```'::MARKDOWN, 'plain'::MARKDOWN_STYLE;\nSELECT 1::METRIC;"),
+            "{}",
+            c.sql
+        );
+        assert!(
+            !c.sql.contains("```sql\nSELECT 2"),
+            "no echo by default: {}",
+            c.sql
+        );
+        // the document's default; a chunk's echo: false and include: false win
+        let md = "---\nexecute:\n  echo: true\n---\n```{sql}\nSELECT 1::METRIC;\n```\n```{sql}\n#| echo: false\nSELECT 2::METRIC;\n```\n```{sql}\n#| include: false\nCREATE TABLE t AS SELECT 3;\n```\n";
+        let c = md_to_dashboard(md);
+        assert!(
+            c.sql.contains("```sql\nSELECT 1::METRIC;\n```"),
+            "{}",
+            c.sql
+        );
+        assert!(
+            !c.sql.contains("```sql\nSELECT 2") && !c.sql.contains("```sql\nCREATE"),
+            "{}",
+            c.sql
         );
     }
 
