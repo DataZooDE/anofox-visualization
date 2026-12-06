@@ -173,6 +173,27 @@ try {
   check(await until(() => document.body.classList.contains("reports-app") && document.querySelector("#rp-src").value.startsWith("---\ntitle: Where do our sessions come from?"), null, 120000), "→ Report opens the Reports page with the dashboard as a report");
   check(await p.evaluate(() => getComputedStyle(document.querySelector(".sidebar")).display === "none" && !document.querySelector("#to-dashboards, #rp-builder")), "… on its own: no dashboard sidebar, no link to the builder");
   check(await until(() => document.querySelectorAll("#rp-pages .rp-page").length >= 1), "… typeset as pages");
+  // #1501: the editor's width, dragged on the boundary, remembered
+  await p.setViewportSize({ width: 1440, height: 900 });
+  const edW = () => p.evaluate(() => Math.round(document.querySelector(".rp-ed").getBoundingClientRect().width));
+  const w0 = await edW();
+  const sb = await p.$("#rp-splitter");
+  const bb = await sb.boundingBox();
+  await p.mouse.move(bb.x + bb.width / 2, bb.y + 200);
+  await p.mouse.down();
+  await p.mouse.move(bb.x + bb.width / 2 + 200, bb.y + 200, { steps: 8 });
+  await p.mouse.up();
+  const w1 = await edW();
+  check(Math.abs(w1 - (w0 + 200)) <= 4, `dragging the boundary widens the editor (${w0} → ${w1} px)`);
+  await p.reload();
+  await p.waitForSelector("#rp-pages .rp-page svg", { timeout: 120000 });
+  check(Math.abs((await edW()) - w1) <= 4, "… remembered after a reload");
+  await p.focus("#rp-splitter");
+  await p.keyboard.press("ArrowLeft");
+  check(Math.abs((await edW()) - (w1 - 20)) <= 4, "… and ← on the boundary narrows it");
+  await p.keyboard.press("Home");
+  check(Math.abs((await edW()) - w0) <= 4, "… Home puts it back");
+
   // a phone: the pages under the editor, as wide as the screen
   await p.setViewportSize({ width: 390, height: 844 });
   const phone = await p.evaluate(() => ({ w: document.querySelector("#rp-pages .rp-page").getBoundingClientRect().width, over: document.documentElement.scrollWidth - innerWidth }));
