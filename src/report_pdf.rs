@@ -42,6 +42,16 @@ pub enum Block {
     },
     /// An input's note: the choice the document shows.
     Note(String),
+    /// An appendix part (#1468 R5, `-- @appendix`): a part without a number,
+    /// as are its sections.
+    Appendix(String),
+    /// A `::CALLOUT` box (#1468 R5): its kind (`note`, `success`,
+    /// `warning`), title and text.
+    Callout {
+        kind: String,
+        title: Option<String>,
+        nodes: Vec<Value>,
+    },
 }
 
 /// A report to typeset: the header's title block and its blocks.
@@ -70,7 +80,10 @@ impl Doc {
         let mut blocks: Vec<Value> = Vec::new();
         // without parts (a dashboard with no ::TAB) its headings are the
         // top level, numbered 1, 2, … — not 0.1, 0.2
-        let parts = self.blocks.iter().any(|b| matches!(b, Block::Part(_)));
+        let parts = self
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::Part(_) | Block::Appendix(_)));
         for b in &self.blocks {
             let v = match b {
                 Block::Part(t) => json!({"t": "part", "text": t}),
@@ -100,6 +113,10 @@ impl Doc {
                     "rows": text.rows, "totals": text.totals, "name": name,
                 }),
                 Block::Note(t) => json!({"t": "note", "text": t}),
+                Block::Appendix(t) => json!({"t": "part", "text": t, "appendix": true}),
+                Block::Callout { kind, title, nodes } => {
+                    json!({"t": "callout", "kind": kind, "title": title, "c": nodes})
+                }
             };
             blocks.push(v);
         }
@@ -792,6 +809,14 @@ mod tests {
                     name: Some("tbl-n".into()),
                 },
                 Block::Note("Region: this document shows EU, the default".into()),
+                // #1468 R5: a callout box and an unnumbered appendix
+                Block::Callout {
+                    kind: "warning".into(),
+                    title: Some("Mind".into()),
+                    nodes: html_nodes("<p>Careful.</p>"),
+                },
+                Block::Appendix("Appendix A: Data".into()),
+                Block::Section("Sources".into()),
             ],
             ..Default::default()
         };
@@ -834,7 +859,8 @@ mod tests {
             .iter()
             .map(|m| (m.text.as_str(), m.page))
             .collect();
-        assert_eq!(marks.len(), 3, "{marks:?}");
+        assert_eq!(marks.len(), 5, "{marks:?}");
+        assert_eq!(marks[3].0, "Appendix A: Data");
         assert_eq!(marks[0].0, "Results");
         // the raw Typst page break puts "Detail" on a later page
         assert!(

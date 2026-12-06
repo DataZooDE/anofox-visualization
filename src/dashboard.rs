@@ -407,7 +407,12 @@ pub fn render_dashboard_doc(
             .and_then(|(i, r)| Some((*r, value_str(column_at(rows, *i)?.1.first()?))));
         match tab {
             Some((Role::Tab, t)) => {
-                doc.blocks.push(Block::Part(t));
+                // #1468 R5: `-- @appendix` — a part the document doesn't number
+                doc.blocks.push(if panel.appendix {
+                    Block::Appendix(t)
+                } else {
+                    Block::Part(t)
+                });
                 continue;
             }
             Some((_, t)) => {
@@ -437,6 +442,18 @@ pub fn render_dashboard_doc(
                     caption.extend(html_nodes(&html));
                     continue;
                 }
+            }
+            // #1468 R5: a ::CALLOUT box stays a box (note, success, warning)
+            if let Some((i, _)) = roles.iter().find(|(_, r)| matches!(r, Role::Callout)) {
+                let v = column_at(rows, *i)
+                    .and_then(|c| c.1.first().map(value_str))
+                    .unwrap_or_default();
+                doc.blocks.push(Block::Callout {
+                    kind: crate::roles::callout_kind(&v).to_string(),
+                    title: title_of(rows, roles),
+                    nodes: html_nodes(&html),
+                });
+                continue;
             }
             doc.blocks
                 .push(Block::Prose(title_of(rows, roles), html_nodes(&html)));

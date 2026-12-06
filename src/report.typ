@@ -178,11 +178,28 @@
 }
 
 // ---- the blocks ----
+// #1468 R5: an appendix part (and the sections in it) has no number
+#let in-appendix = false
 #for b in doc.blocks {
   // a mark after each heading: where it landed, for the Reports page's
   // scroll sync (#1479 P5)
-  if b.t == "part" { heading(level: 1, b.text); [#metadata(b.text) <rp-mark>] }
-  else if b.t == "section" { heading(level: 2, b.text); [#metadata(b.text) <rp-mark>] }
+  if b.t == "part" {
+    in-appendix = b.at("appendix", default: false)
+    set heading(numbering: none) if in-appendix
+    heading(level: 1, b.text); [#metadata(b.text) <rp-mark>]
+  }
+  else if b.t == "section" {
+    set heading(numbering: none) if in-appendix
+    heading(level: 2, b.text); [#metadata(b.text) <rp-mark>]
+  }
+  else if b.t == "callout" {
+    // #1468 R5: a tinted box with a bar on the left, as in the app
+    let col = if b.kind == "warning" { rgb("#b45309") } else if b.kind == "success" { rgb("#15803d") } else { rgb("#1d4ed8") }
+    block(width: 100%, above: 0.9em, below: 0.9em, inset: (left: 10pt, right: 9pt, y: 7pt), fill: col.lighten(93%), stroke: (left: 2.5pt + col), {
+      if b.title != none { block(below: 0.45em, text(font: sans, weight: "semibold", fill: col.darken(25%), b.title)) }
+      for n in b.c { blk(n) }
+    })
+  }
   else if b.t == "prose" {
     if b.title != none { block(below: 0.5em, text(font: sans, weight: "semibold", b.title)) }
     for n in b.c { blk(n) }

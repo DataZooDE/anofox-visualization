@@ -9,7 +9,7 @@
 // under Problems while the pages stay; Download gives a PDF; Save keeps the
 // report (it is listed as yours); `format: slides` makes 16:9 slides;
 // problems at their line, scroll sync, the paper picker (P5); citations
-// and a References part (#1468 R4).
+// and a References part (#1468 R4); a callout and an appendix (R5).
 import { createRequire } from "module";
 import { readFileSync } from "fs";
 
@@ -121,6 +121,10 @@ try {
   check(await until(() => /(^|\|)References(\||$)/.test(document.querySelector("#rp-pages").dataset.parts || "")), "a citation adds a References part to the pages");
   check(await until(() => [...document.querySelectorAll("#rp-errors li")].some((li) => /unknown-citation: @nobody/.test(li.textContent) && li.querySelector(".rp-line"))), "… a key in no bibliography is listed at its line");
   check(!/citations-off/.test(await p.textContent("#rp-errors")), "… formatted here, not left as written");
+
+  // #1468 R5: a callout and a lettered appendix part
+  await typeAt((await p.inputValue("#rp-src")).length, "\n::: {.callout-warning title=\"Mind\"}\nCareful.\n:::\n\n# Data {.appendix}\nHow it was built.\n");
+  check(await until(() => /(^|\|)Appendix A: Data(\||$)/.test(document.querySelector("#rp-pages").dataset.parts || "")), "# Data {.appendix} lands as the part “Appendix A: Data”");
 
   const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.click("#rp-pdf")]);
   const bytes = readFileSync(await dl.path());

@@ -233,6 +233,47 @@ enum Block {
     Chunk(BTreeMap<String, String>, String),
     /// ```` ```{=bibtex} ````: works to cite (#1468 R4), not shown
     Bib(String),
+    /// `::: {.callout-note}` … `:::` (#1468 R5): its kind as the app
+    /// draws it (`note`, `success`, `warning`), its title and text.
+    Callout(&'static str, Option<String>, String),
+}
+
+/// `{.callout-tip title="Mind the gap"}` / `callout-tip` (what follows
+/// `:::`) → the kind the app draws and the title; `None` for another div.
+fn callout_open(attrs: &str) -> Option<(&'static str, Option<String>)> {
+    let a = attrs.trim().trim_start_matches('{').trim_end_matches('}');
+    let kind = a
+        .split_whitespace()
+        .find_map(|w| w.trim_start_matches('.').strip_prefix("callout-"))?;
+    let kind = match kind {
+        "tip" => "success",
+        "warning" | "caution" => "warning",
+        _ => "note", // note, important
+    };
+    let title = a.find("title=").map(|i| {
+        let v = &a[i + 6..];
+        match v.chars().next() {
+            Some(q @ ('"' | '\'')) => v[1..].split(q).next().unwrap_or("").to_string(),
+            _ => v.split_whitespace().next().unwrap_or("").to_string(),
+        }
+    });
+    Some((kind, title.filter(|t| !t.trim().is_empty())))
+}
+
+/// A heading's text without its `{…}` attributes, and whether they hold
+/// `.appendix` (#1468 R5): `Data {.appendix}` → ("Data", true).
+fn heading_attrs(t: &str) -> (String, bool) {
+    let t = t.trim();
+    match t.rfind(" {").filter(|_| t.ends_with('}')) {
+        Some(i) => {
+            let attrs = &t[i + 2..t.len() - 1];
+            (
+                t[..i].trim().to_string(),
+                attrs.split_whitespace().any(|w| w == ".appendix"),
+            )
+        }
+        None => (t.to_string(), false),
+    }
 }
 
 fn blocks(body: &str) -> Vec<Block> {
@@ -274,6 +315,44 @@ fn blocks(body: &str) -> Vec<Block> {
                 j += 1;
             }
             out.push(Block::Bib(inner.join("\n")));
+            i = j + 1;
+            continue;
+        }
+        // ::: {.callout-note} … ::: (#1468 R5): a box; a `## Title` first
+        // line inside is its title. Other divs (`::: {.x}`) are prose.
+        if let Some((kind, title)) = t.strip_prefix(":::").and_then(callout_open) {
+            flush(&mut prose, &mut out);
+            let mut j = i + 1;
+            let mut depth = 0;
+            let mut inner = Vec::new();
+            while j < lines.len() {
+                let l = lines[j].trim();
+                if l.starts_with(":::") {
+                    if l.trim_start_matches(':').trim().is_empty() {
+                        if depth == 0 {
+                            break;
+                        }
+                        depth -= 1;
+                    } else {
+                        depth += 1;
+                    }
+                }
+                inner.push(lines[j]);
+                j += 1;
+            }
+            let mut title = title;
+            let first = inner.iter().position(|l| !l.trim().is_empty());
+            if let Some(k) = first {
+                if let Some(h) = inner[k].trim().strip_prefix("## ") {
+                    title = title.or_else(|| Some(h.trim().to_string()));
+                    inner.remove(k);
+                }
+            }
+            out.push(Block::Callout(
+                kind,
+                title,
+                inner.join("\n").trim().to_string(),
+            ));
             i = j + 1;
             continue;
         }
@@ -543,10 +622,43 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
     }
     out.push(String::new());
 
+    let mut appendices = 0u8;
     for b in blocks {
         match b {
-            Block::Heading(1, t) => out.push(format!("SELECT {}::TAB;", sql_text(&t))),
-            Block::Heading(_, t) => out.push(format!("SELECT {}::SUBTAB;", sql_text(&t))),
+            Block::Heading(1, t) => {
+                // #1468 R5: `# Data {.appendix}` → "Appendix A: Data", a part
+                // the typeset document doesn't number
+                let (t, appendix) = heading_attrs(&t);
+                if appendix {
+                    let letter = (b'A' + appendices % 26) as char;
+                    appendices += 1;
+                    out.push("-- @appendix".into());
+                    out.push(format!(
+                        "SELECT {}::TAB;",
+                        sql_text(&format!("Appendix {letter}: {t}"))
+                    ));
+                } else {
+                    out.push(format!("SELECT {}::TAB;", sql_text(&t)));
+                }
+            }
+            Block::Heading(_, t) => out.push(format!(
+                "SELECT {}::SUBTAB;",
+                sql_text(&heading_attrs(&t).0)
+            )),
+            Block::Callout(kind, title, text) => {
+                let text = crate::cite::mark(&text, &mut cites, &|k| bib.has(k), &mut warnings);
+                let text = footnote_refs(
+                    &cross_refs(&text, &numbers, &mut warnings, true),
+                    &mut note_order,
+                );
+                let title = title
+                    .map(|t| format!(", {}::TITLE", sql_text(&t)))
+                    .unwrap_or_default();
+                out.push(format!(
+                    "SELECT {}::MARKDOWN, '{kind}'::CALLOUT{title};",
+                    sql_text(&text)
+                ));
+            }
             Block::Bib(_) => {}
             Block::Prose(p) => {
                 let p = crate::cite::mark(&p, &mut cites, &|k| bib.has(k), &mut warnings);
@@ -1131,6 +1243,48 @@ Unknown @fig-nope here.
             "{:?}",
             c.warnings
         );
+    }
+
+    /// #1468 R5: callouts become ::CALLOUT boxes (kinds as the app draws
+    /// them, a title from `title=` or a first `##` line); `{.appendix}`
+    /// parts are lettered and marked `-- @appendix`.
+    #[test]
+    fn callouts_and_appendices() {
+        let md = "# Results\n::: {.callout-tip title=\"Read this\"}\nCalls *help*.\n:::\n\n::: callout-important\n## Mind\nIt matters.\n:::\n\n::: {.x}\nplain div\n:::\n# Data {.appendix}\nRaw.\n# Code {.appendix #code}\n## More {#more}\n";
+        let c = md_to_dashboard(md);
+        assert!(
+            c.sql.contains(
+                "SELECT 'Calls *help*.'::MARKDOWN, 'success'::CALLOUT, 'Read this'::TITLE;"
+            ),
+            "{}",
+            c.sql
+        );
+        assert!(
+            c.sql
+                .contains("SELECT 'It matters.'::MARKDOWN, 'note'::CALLOUT, 'Mind'::TITLE;"),
+            "{}",
+            c.sql
+        );
+        assert!(c.sql.contains("::: {.x}\nplain div\n:::"), "{}", c.sql);
+        assert!(
+            c.sql
+                .contains("-- @appendix\nSELECT 'Appendix A: Data'::TAB;"),
+            "{}",
+            c.sql
+        );
+        assert!(
+            c.sql
+                .contains("-- @appendix\nSELECT 'Appendix B: Code'::TAB;\nSELECT 'More'::SUBTAB;"),
+            "{}",
+            c.sql
+        );
+        let plan = crate::sql::plan(&c.sql);
+        let tabs: Vec<bool> = plan
+            .iter()
+            .filter(|p| p.roles.iter().any(|(_, r)| *r == crate::Role::Tab))
+            .map(|p| p.appendix)
+            .collect();
+        assert_eq!(tabs, [false, true, true]);
     }
 
     /// #1479 P4: `format: slides` and a paper become header lines.

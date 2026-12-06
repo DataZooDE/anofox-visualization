@@ -6281,7 +6281,9 @@ function rpPair(heads, marks) {
   const out = [];
   let j = 0;
   for (const h of heads) {
-    const k = marks.findIndex((m, i) => i >= j && norm(m.text) === norm(h.text));
+    // `# Data {.appendix}` landed as "Appendix A: Data" (#1468 R5)
+    const t = norm(h.text.replace(/\s+\{[^}]*\}\s*$/, ""));
+    const k = marks.findIndex((m, i) => i >= j && (norm(m.text) === t || (/\{[^}]*\.appendix\b/.test(h.text) && norm(m.text).endsWith(": " + t))));
     if (k < 0) continue;
     out.push({ at: h.at, page: marks[k].page, y: marks[k].y });
     j = k + 1;
