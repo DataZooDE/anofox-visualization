@@ -342,6 +342,7 @@ pub fn render_dashboard_doc(
         r#abstract: head.r#abstract,
         slides: meta.format.as_deref() == Some("slides"),
         paper: meta.paper.clone().unwrap_or_default(),
+        reference_doc: meta.reference_doc.clone().unwrap_or_default(),
         lang: tag
             .split(['-', '_'])
             .next()

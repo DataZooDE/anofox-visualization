@@ -762,7 +762,7 @@ fn cmd_render(args: &[String]) {
             if !paper.is_empty() {
                 doc.paper = paper;
             }
-            write_doc(&doc, &out).map(|size| (doc.blocks.len(), size))
+            write_doc(&doc, &out, Path::new(&path)).map(|size| (doc.blocks.len(), size))
         });
         match done {
             Ok((n, size)) => println!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024)),
@@ -787,12 +787,25 @@ fn cmd_render(args: &[String]) {
 }
 
 /// Write `doc` to `out`: typeset as a PDF, or a Word file for `.docx`
-/// (#1468 R7); its size in bytes.
+/// (#1468 R7), PowerPoint for `.pptx` (#1506; its `reference-doc` read
+/// from the folder of `source`); its size in bytes.
 #[cfg(feature = "pdf")]
-fn write_doc(doc: &crate::report_pdf::Doc, out: &str) -> Result<usize, String> {
+fn write_doc(doc: &crate::report_pdf::Doc, out: &str, source: &Path) -> Result<usize, String> {
     let lower = out.to_ascii_lowercase();
     let bytes = if lower.ends_with(".pptx") {
-        crate::report_pptx::pptx(doc)?
+        let template = match doc.reference_doc.as_str() {
+            "" => None,
+            name => {
+                let file = source.parent().unwrap_or(Path::new("")).join(name);
+                Some(std::fs::read(&file).map_err(|e| {
+                    format!(
+                        "reference-doc {name} could not be read ({}): {e}",
+                        file.display()
+                    )
+                })?)
+            }
+        };
+        crate::report_pptx::pptx_with(doc, template.as_deref())?
     } else if lower.ends_with(".docx") {
         crate::report_docx::docx(doc)?
     } else {
@@ -803,7 +816,7 @@ fn write_doc(doc: &crate::report_pdf::Doc, out: &str) -> Result<usize, String> {
 }
 
 #[cfg(not(feature = "pdf"))]
-fn write_doc(_: &crate::report_pdf::Doc, _: &str) -> Result<usize, String> {
+fn write_doc(_: &crate::report_pdf::Doc, _: &str, _: &Path) -> Result<usize, String> {
     Err("this build has no PDF or Word output (build with `--features pdf`)".into())
 }
 

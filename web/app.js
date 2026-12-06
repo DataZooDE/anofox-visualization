@@ -6170,6 +6170,8 @@ async function rpRender() {
   view.classList.remove("stale");
   rpSay(`typeset in ${Math.round(performance.now() - t0)} ms`);
   rp.last = { script, results };
+  // #1506 P2: the template the last run names (⤓ PowerPoint asks for it)
+  $("rp-pages").dataset.reference = /^-- @reference-doc\s+(.+)$/m.exec(script)?.[1].trim() || "";
 }
 // swap in only the pages that changed (no flicker while typing)
 function rpShow(pages, script) {
@@ -6353,12 +6355,24 @@ async function rpPdf(word = false) {
   if (!rp.last) return;
   const ppt = word === "pptx";
   const btn = $(ppt ? "rp-pptx" : word ? "rp-docx" : "rp-pdf");
+  // P2: a report's `reference-doc: brand.potx` — the browser can't read the
+  // report's folder, so the reader picks the file once (kept for the page)
+  const ref = ppt ? /^-- @reference-doc\s+(.+)$/m.exec(rp.last.script)?.[1].trim() : null;
+  let template;
+  if (ref) {
+    rp.templates ||= new Map();
+    if (!rp.templates.has(ref)) rp.templates.set(ref, await rpPickTemplate(ref));
+    template = rp.templates.get(ref) || undefined;
+    if (!template) rp.templates.delete(ref);
+  }
   const was = btn.textContent;
   btn.disabled = true;
   btn.textContent = "Preparing…";
   try {
     const ts = await loadTypesetter();
-    const bytes = (ppt ? ts.pptx : word ? ts.docx : ts.typeset)(rp.last.script, JSON.stringify(rp.last.results), rpToday());
+    const args = [rp.last.script, JSON.stringify(rp.last.results), rpToday()];
+    const bytes = ppt ? ts.pptx(...args, template) : (word ? ts.docx : ts.typeset)(...args);
+    if (ref && !template) rpSay(`PowerPoint in the built-in look: ${ref} was not chosen.`);
     let name = "report";
     try {
       name = JSON.parse(dashboard_meta(rp.last.script)).title || name;
@@ -6381,6 +6395,23 @@ async function rpPdf(word = false) {
     btn.disabled = false;
     btn.textContent = was;
   }
+}
+// The report's PowerPoint template (#1506 P2), chosen in a file dialog:
+// its bytes, or null when the reader cancels.
+function rpPickTemplate(name) {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".potx,.pptx";
+    input.title = `Choose ${name}, the report's PowerPoint template`;
+    input.addEventListener("cancel", () => resolve(null));
+    input.addEventListener("change", async () => {
+      const f = input.files?.[0];
+      resolve(f ? new Uint8Array(await f.arrayBuffer()) : null);
+    });
+    rpSay(`Choose ${name}, the report's PowerPoint template (reference-doc)…`);
+    input.click();
+  });
 }
 // The paper, chosen in the bar: the front matter's `paper:` (top level or
 // under `format:`) set, or added — an edit of the text, undoable.

@@ -5,9 +5,14 @@
 //! (*title (cont.)*) when they don't fit: prose as text with its bullets,
 //! charts as pictures (PNG at 2×), KPI tiles in a row, tables as PowerPoint
 //! tables (split across slides with the header repeated), callouts as tinted
-//! boxes, notes in small type. P1: a built-in master whose colours and font
-//! come from the report's theme ([`Doc::look`]); a company template
-//! (`reference-doc:`) is P2.
+//! boxes, notes in small type. Without a template the master is built in,
+//! its colours and font from the report's theme ([`Doc::look`]); with a
+//! company template (`reference-doc: brand.potx`, P2, [`pptx_with`]) the
+//! deck is that file: its masters, layouts, theme and media, its sample
+//! slides dropped, the titles in its layouts' title placeholders (*Title
+//! Slide*, then *Title Only* or *Title and Content*, matched by name, else
+//! by type) and the blocks in its content area, coloured from its theme.
+//! The charts are pictures in the report's theme either way.
 //!
 //! PresentationML written by hand into the Word writer's zip; no new crate.
 
@@ -26,10 +31,18 @@ fn e(inches: f64) -> i64 {
     (inches * EMU).round() as i64
 }
 
-/// The document as a `.pptx` file.
+/// The document as a `.pptx` file, in the built-in look.
 pub fn pptx(doc: &Doc) -> Result<Vec<u8>, String> {
-    let look = with_defaults(&doc.look);
-    let mut d = Deck::new(look);
+    pptx_with(doc, None)
+}
+
+/// The document as a `.pptx` file; with `template` (the bytes of a `.potx`
+/// or `.pptx`) in that file's look (#1506 P2).
+pub fn pptx_with(doc: &Doc, template: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let mut d = match template {
+        Some(b) => Deck::new(template_look(), Some(Template::read(b)?)),
+        None => Deck::new(with_defaults(&doc.look), None),
+    };
     d.title_slide(doc);
     let figures = doc.figures();
     let mut fig = 0;
@@ -104,6 +117,43 @@ fn with_defaults(l: &Look) -> Look {
         accent: or(&l.accent, "2563EB"),
         card: or(&l.card, "F3F4F6"),
         font: or(&l.font, "Calibri"),
+    }
+}
+
+/// A template's look: its theme's colours by their scheme names (so a dark
+/// master stays readable) and its body font.
+fn template_look() -> Look {
+    Look {
+        bg: "@bg1".into(),
+        ink: "@tx1".into(),
+        muted: "@tx1/65/35".into(),
+        line: "@tx1/25/75".into(),
+        heading: "@tx2".into(),
+        accent: "@accent1".into(),
+        card: "@accent1/15/85".into(),
+        font: "+mn-lt".into(),
+    }
+}
+
+/// A colour: `RRGGBB`, or `@name` / `@name/mod/off` — a theme colour (its
+/// luminance times mod plus off, in percent).
+fn clr(v: &str) -> String {
+    match v.strip_prefix('@') {
+        Some(s) => {
+            let mut it = s.split('/');
+            let name = it.next().unwrap_or("tx1");
+            let m: Vec<u32> = it.filter_map(|x| x.parse().ok()).collect();
+            let mods = match m[..] {
+                [a, b] => format!(
+                    "<a:lumMod val=\"{}\"/><a:lumOff val=\"{}\"/>",
+                    a * 1000,
+                    b * 1000
+                ),
+                _ => String::new(),
+            };
+            format!("<a:schemeClr val=\"{}\">{mods}</a:schemeClr>", esc(name))
+        }
+        None => format!("<a:srgbClr val=\"{}\"/>", esc(v)),
     }
 }
 
@@ -221,14 +271,37 @@ fn text_height(paras: &[Para], pt: f64, width: f64) -> f64 {
 }
 
 struct Slide {
-    title: String,
     shapes: String,
     images: Vec<(String, Vec<u8>)>,
     title_slide: bool,
 }
 
+/// Where a slide's blocks go (inches): the slide's size, the content
+/// area's left edge, width, top and bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    w: f64,
+    h: f64,
+    x: f64,
+    bw: f64,
+    top: f64,
+    bottom: f64,
+}
+
+const BUILT_IN: Frame = Frame {
+    w: W,
+    h: H,
+    x: MX,
+    bw: W - 2.0 * MX,
+    top: BODY_TOP,
+    bottom: BODY_BOTTOM,
+};
+
 struct Deck {
     look: Look,
+    /// the company template (P2), else the built-in master
+    tpl: Option<Template>,
+    f: Frame,
     slides: Vec<Slide>,
     /// where the next block goes on the current slide (inches)
     y: f64,
@@ -241,11 +314,14 @@ struct Deck {
 }
 
 impl Deck {
-    fn new(look: Look) -> Self {
+    fn new(look: Look, tpl: Option<Template>) -> Self {
+        let f = tpl.as_ref().map_or(BUILT_IN, |t| t.frame);
         Deck {
             look,
+            tpl,
+            f,
             slides: Vec::new(),
-            y: BODY_TOP,
+            y: f.top,
             title: String::new(),
             fresh: true,
             ids: 1,
@@ -270,10 +346,11 @@ impl Deck {
                 }
                 let face = if *code { "Consolas" } else { &self.look.font };
                 x.push_str(&format!(
-                    "<a:r><a:rPr lang=\"en-US\" sz=\"{}\" b=\"{}\" i=\"{}\" dirty=\"0\"><a:solidFill><a:srgbClr val=\"{color}\"/></a:solidFill><a:latin typeface=\"{}\"/></a:rPr><a:t>{}</a:t></a:r>",
+                    "<a:r><a:rPr lang=\"en-US\" sz=\"{}\" b=\"{}\" i=\"{}\" dirty=\"0\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"{}\"/></a:rPr><a:t>{}</a:t></a:r>",
                     (pt * 100.0) as u32,
                     u8::from(*b),
                     u8::from(*i),
+                    clr(color),
                     esc(face),
                     esc(part)
                 ));
@@ -289,7 +366,7 @@ impl Deck {
                 let ppr = if *lvl > 0 {
                     "<a:pPr marL=\"285750\" indent=\"-285750\"><a:spcAft><a:spcPts val=\"400\"/></a:spcAft><a:buFont typeface=\"Arial\"/><a:buChar char=\"•\"/></a:pPr>".to_string()
                 } else {
-                    "<a:pPr><a:spcAft><a:spcPts val=\"600\"/></a:spcAft><a:buNone/></a:pPr>".to_string()
+                    "<a:pPr marL=\"0\" indent=\"0\"><a:spcAft><a:spcPts val=\"600\"/></a:spcAft><a:buNone/></a:pPr>".to_string()
                 };
                 format!("<a:p>{ppr}{}<a:endParaRPr lang=\"en-US\" sz=\"{}\"/></a:p>", self.runs_xml(r, pt, color), (pt * 100.0) as u32)
             })
@@ -309,7 +386,7 @@ impl Deck {
     ) -> String {
         let id = self.id();
         let fill = fill
-            .map(|f| format!("<a:solidFill><a:srgbClr val=\"{f}\"/></a:solidFill>"))
+            .map(|f| format!("<a:solidFill>{}</a:solidFill>", clr(f)))
             .unwrap_or_else(|| "<a:noFill/>".into());
         let line = bar
             .map(|_| "<a:ln><a:noFill/></a:ln>".to_string())
@@ -325,35 +402,52 @@ impl Deck {
             let id = self.id();
             s.push_str(&format!(
                 "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Bar {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
-<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"{b}\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
-                e(x), e(y), e(0.06), e(h)
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill>{}</a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
+                e(x), e(y), e(0.06), e(h), clr(b)
             ));
         }
         s
     }
 
+    /// A placeholder of the slide's layout (`ph` its `<p:ph …/>`) holding
+    /// `body` (paragraphs); its place, font and colour the layout's.
+    fn placeholder(&mut self, ph: &str, body: &str) -> String {
+        let id = self.id();
+        format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Placeholder {id}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody></p:sp>"
+        )
+    }
+
     /// A slide with `title` (its heading at the top).
     fn new_slide(&mut self, title: &str) {
-        let body = self.paras_xml(
-            &[para(vec![run(title, true, false, false)], 0)],
-            30.0,
-            &self.look.heading.clone(),
-        );
-        let shapes = self.text_shape(MX, 0.4, W - 2.0 * MX, 0.9, &body, None, None);
-        let accent = self.look.accent.clone();
-        let id = self.id();
-        let rule = format!(
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Rule {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"{accent}\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
-            e(MX), e(1.25), e(1.2), e(0.05)
-        );
+        let shapes = if self.tpl.is_some() {
+            let body = format!(
+                "<a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\"/><a:t>{}</a:t></a:r></a:p>",
+                esc(title)
+            );
+            self.placeholder("<p:ph type=\"title\"/>", &body)
+        } else {
+            let body = self.paras_xml(
+                &[para(vec![run(title, true, false, false)], 0)],
+                30.0,
+                &self.look.heading.clone(),
+            );
+            let mut s = self.text_shape(MX, 0.4, W - 2.0 * MX, 0.9, &body, None, None);
+            let accent = clr(&self.look.accent);
+            let id = self.id();
+            s.push_str(&format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Rule {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill>{accent}</a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
+                e(MX), e(1.25), e(1.2), e(0.05)
+            ));
+            s
+        };
         self.slides.push(Slide {
-            title: title.to_string(),
-            shapes: shapes + &rule,
+            shapes,
             images: Vec::new(),
             title_slide: false,
         });
         self.title = title.to_string();
-        self.y = BODY_TOP;
+        self.y = self.f.top;
         self.fresh = true;
     }
 
@@ -362,7 +456,7 @@ impl Deck {
         if self.slides.is_empty() || self.slides.last().is_some_and(|s| s.title_slide) {
             let t = self.title.clone();
             self.new_slide(if t.is_empty() { " " } else { &t });
-        } else if self.y + h > BODY_BOTTOM && !self.fresh {
+        } else if self.y + h > self.f.bottom && !self.fresh {
             let t = format!("{} (cont.)", self.title.trim_end_matches(" (cont.)"));
             self.new_slide(&t);
         }
@@ -380,7 +474,7 @@ impl Deck {
                 20.0,
                 &self.look.accent.clone(),
             );
-            let sh = self.text_shape(MX, self.y, W - 2.0 * MX, 0.5, &body, None, None);
+            let sh = self.text_shape(self.f.x, self.y, self.f.bw, 0.5, &body, None, None);
             self.push(sh, 0.55);
             self.fresh = true;
             return;
@@ -397,19 +491,20 @@ impl Deck {
     }
 
     fn text_block(&mut self, paras: &[Para], pt: f64, bar: Option<&str>) {
-        let w = W - 2.0 * MX;
-        let h = text_height(paras, pt, w).min(BODY_BOTTOM - BODY_TOP);
+        let w = self.f.bw;
+        let h = text_height(paras, pt, w).min(self.f.bottom - self.f.top);
         self.room(h);
         let ink = self.look.ink.clone();
         let body = self.paras_xml(paras, pt, &ink);
         let fill = bar.map(|_| self.look.card.clone());
-        let sh = self.text_shape(MX, self.y, w, h, &body, fill.as_deref(), bar);
+        let sh = self.text_shape(self.f.x, self.y, w, h, &body, fill.as_deref(), bar);
         self.push(sh, h + 0.12);
     }
 
     fn image_xml(&mut self, png: Vec<u8>, x: f64, y: f64, w: f64, h: f64, alt: &str) -> String {
         self.pics += 1;
-        let name = format!("image{}.png", self.pics);
+        // a name no template's own media has
+        let name = format!("anofox-image{}.png", self.pics);
         let slide = self.slides.last_mut().expect("a slide");
         slide.images.push((name.clone(), png));
         let rid = format!("rIdImg{}", slide.images.len());
@@ -424,20 +519,20 @@ impl Deck {
 
     fn picture(&mut self, png: Vec<u8>, wpx: f64, hpx: f64, caption: &str) {
         let cap_h = if caption.is_empty() { 0.0 } else { 0.4 };
-        let max_w = W - 2.0 * MX;
+        let max_w = self.f.bw;
         let aspect = hpx / wpx.max(1.0);
         let mut w = (wpx / 96.0 * 1.4).min(max_w);
         // at least a third of the body, else a slide of its own
-        if BODY_BOTTOM - self.y - cap_h < 2.2 && !self.fresh {
+        if self.f.bottom - self.y - cap_h < (self.f.bottom - self.f.top) * 0.4 && !self.fresh {
             self.room(f64::MAX / 4.0);
         }
         self.room(0.0);
-        let avail = BODY_BOTTOM - self.y - cap_h;
+        let avail = self.f.bottom - self.y - cap_h;
         if w * aspect > avail {
             w = avail / aspect;
         }
         let h = w * aspect;
-        let x = (W - w) / 2.0;
+        let x = self.f.x + (max_w - w) / 2.0;
         let y = self.y;
         let mut sh = self.image_xml(png, x, y, w, h, caption);
         if !caption.is_empty() {
@@ -447,7 +542,7 @@ impl Deck {
                 12.0,
                 &muted,
             );
-            sh.push_str(&self.text_shape(MX, y + h + 0.02, max_w, 0.38, &body, None, None));
+            sh.push_str(&self.text_shape(self.f.x, y + h + 0.02, max_w, 0.38, &body, None, None));
         }
         self.push(sh, h + cap_h + 0.15);
     }
@@ -455,7 +550,7 @@ impl Deck {
     fn kpi_row(&mut self, tiles: Vec<(Vec<u8>, f64, f64)>) {
         let n = tiles.len().min(4) as f64;
         let gap = 0.25;
-        let tw = ((W - 2.0 * MX - gap * (n - 1.0)) / n).min(3.2);
+        let tw = ((self.f.bw - gap * (n - 1.0)) / n).min(3.2);
         for chunk in tiles.chunks(4) {
             let th = chunk
                 .iter()
@@ -465,7 +560,7 @@ impl Deck {
             let y = self.y;
             let mut sh = String::new();
             for (k, (png, w, h)) in chunk.iter().enumerate() {
-                let x = MX + k as f64 * (tw + gap);
+                let x = self.f.x + k as f64 * (tw + gap);
                 sh.push_str(&self.image_xml(png.clone(), x, y, tw, tw * h / w.max(1.0), "KPI"));
             }
             self.push(sh, th + 0.2);
@@ -474,7 +569,7 @@ impl Deck {
 
     fn table(&mut self, t: &crate::dashboard::TableText) {
         let row_h = 0.36;
-        let w = W - 2.0 * MX;
+        let w = self.f.bw;
         let ncol = t.heads.len().max(1);
         let mut rows: Vec<(Vec<String>, bool)> =
             t.rows.iter().map(|r| (r.clone(), false)).collect();
@@ -484,7 +579,7 @@ impl Deck {
         let mut start = 0;
         loop {
             self.room(row_h * 3.0);
-            let fit = (((BODY_BOTTOM - self.y) / row_h).floor() as usize)
+            let fit = (((self.f.bottom - self.y) / row_h).floor() as usize)
                 .saturating_sub(1)
                 .max(1);
             let end = (start + fit).min(rows.len());
@@ -496,7 +591,10 @@ impl Deck {
                     deck.look.ink.clone()
                 };
                 let border = if head {
-                    format!("<a:lnB w=\"12700\"><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill></a:lnB>", deck.look.line)
+                    format!(
+                        "<a:lnB w=\"12700\"><a:solidFill>{}</a:solidFill></a:lnB>",
+                        clr(&deck.look.line)
+                    )
                 } else {
                     String::new()
                 };
@@ -534,7 +632,7 @@ impl Deck {
                 "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"Table {id}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>\
 <p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\">\
 <a:tbl><a:tblPr firstRow=\"1\"/><a:tblGrid>{grid}</a:tblGrid>{x}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
-                e(MX), e(self.y), e(w), e(h)
+                e(self.f.x), e(self.y), e(w), e(h)
             );
             self.push(sh, h + 0.2);
             start = end;
@@ -547,54 +645,153 @@ impl Deck {
     }
 
     fn title_slide(&mut self, doc: &Doc) {
-        let mut shapes = String::new();
-        let heading = self.look.heading.clone();
-        let muted = self.look.muted.clone();
-        let accent = self.look.accent.clone();
-        let t = self.paras_xml(
-            &[para(vec![run(&doc.title, true, false, false)], 0)],
-            40.0,
-            &heading,
-        );
-        shapes.push_str(&self.text_shape(MX + 0.2, 2.2, W - 2.0 * MX - 0.4, 1.6, &t, None, None));
-        let mut y = 3.85;
-        if let Some(d) = doc.description.as_deref().filter(|d| !d.trim().is_empty()) {
-            let b = self.paras_xml(&[para(vec![run(d, false, false, false)], 0)], 20.0, &muted);
-            shapes.push_str(&self.text_shape(MX + 0.2, y, W - 2.0 * MX - 0.4, 0.7, &b, None, None));
-            y += 0.75;
-        }
+        let desc = doc
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty());
         let by: Vec<&str> = [&doc.author, &doc.date]
             .into_iter()
             .flatten()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
             .collect();
-        if !by.is_empty() {
-            let b = self.paras_xml(
-                &[para(vec![run(&by.join(" · "), true, false, false)], 0)],
-                16.0,
-                &accent,
-            );
-            shapes.push_str(&self.text_shape(MX + 0.2, y, W - 2.0 * MX - 0.4, 0.5, &b, None, None));
-        }
-        let id = self.id();
-        shapes.push_str(&format!(
-            "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Accent {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"{accent}\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
-            e(0.35), e(H)
-        ));
+        let by = by.join(" · ");
+        let shapes = match self
+            .tpl
+            .as_ref()
+            .map(|t| (t.title_ph.clone(), t.subtitle_ph.clone()))
+        {
+            // the template's Title Slide: its title and subtitle placeholders
+            Some((title_ph, subtitle_ph)) => {
+                let p = |t: &str| {
+                    format!(
+                        "<a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\"/><a:t>{}</a:t></a:r></a:p>",
+                        esc(t)
+                    )
+                };
+                let mut s = self.placeholder(&title_ph, &p(&doc.title));
+                let sub: String = desc
+                    .into_iter()
+                    .chain((!by.is_empty()).then_some(by.as_str()))
+                    .map(p)
+                    .collect();
+                if !sub.is_empty() {
+                    match subtitle_ph {
+                        Some(ph) => s.push_str(&self.placeholder(&ph, &sub)),
+                        None => {
+                            let (f, ink) = (self.f, self.look.ink.clone());
+                            let lines: Vec<Para> = desc
+                                .into_iter()
+                                .chain((!by.is_empty()).then_some(by.as_str()))
+                                .map(|t| para(vec![run(t, false, false, false)], 0))
+                                .collect();
+                            let body = self.paras_xml(&lines, 18.0, &ink);
+                            s.push_str(&self.text_shape(
+                                f.x,
+                                f.h * 0.62,
+                                f.bw,
+                                1.0,
+                                &body,
+                                None,
+                                None,
+                            ));
+                        }
+                    }
+                }
+                s
+            }
+            None => {
+                let mut shapes = String::new();
+                let heading = self.look.heading.clone();
+                let muted = self.look.muted.clone();
+                let accent = self.look.accent.clone();
+                let t = self.paras_xml(
+                    &[para(vec![run(&doc.title, true, false, false)], 0)],
+                    40.0,
+                    &heading,
+                );
+                shapes.push_str(&self.text_shape(
+                    MX + 0.2,
+                    2.2,
+                    W - 2.0 * MX - 0.4,
+                    1.6,
+                    &t,
+                    None,
+                    None,
+                ));
+                let mut y = 3.85;
+                if let Some(d) = desc {
+                    let b =
+                        self.paras_xml(&[para(vec![run(d, false, false, false)], 0)], 20.0, &muted);
+                    shapes.push_str(&self.text_shape(
+                        MX + 0.2,
+                        y,
+                        W - 2.0 * MX - 0.4,
+                        0.7,
+                        &b,
+                        None,
+                        None,
+                    ));
+                    y += 0.75;
+                }
+                if !by.is_empty() {
+                    let b = self.paras_xml(
+                        &[para(vec![run(&by, true, false, false)], 0)],
+                        16.0,
+                        &accent,
+                    );
+                    shapes.push_str(&self.text_shape(
+                        MX + 0.2,
+                        y,
+                        W - 2.0 * MX - 0.4,
+                        0.5,
+                        &b,
+                        None,
+                        None,
+                    ));
+                }
+                let id = self.id();
+                shapes.push_str(&format!(
+                    "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Accent {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill>{}</a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
+                    e(0.35), e(H), clr(&accent)
+                ));
+                shapes
+            }
+        };
         self.slides.push(Slide {
-            title: doc.title.clone(),
             shapes,
             images: Vec::new(),
             title_slide: true,
         });
     }
 
-    fn finish(self, doc: &Doc) -> Result<Vec<u8>, String> {
-        const NS: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
-        const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-        const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
-        let group = "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>";
+    /// A slide's part and its relationships part, `layout` the target of
+    /// its layout relative to the slide.
+    fn slide_parts(k: usize, s: &Slide, layout: &str) -> [(String, Vec<u8>); 2] {
+        let mut rels = format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/slideLayout\" Target=\"{layout}\"/>");
+        for (j, (name, _)) in s.images.iter().enumerate() {
+            rels.push_str(&format!(
+                "<Relationship Id=\"rIdImg{}\" Type=\"{REL}/image\" Target=\"../media/{name}\"/>",
+                j + 1
+            ));
+        }
+        rels.push_str("</Relationships>");
+        [
+            (format!("ppt/slides/slide{k}.xml"), format!(
+                "{HEAD}<p:sld {NS}><p:cSld><p:spTree>{GROUP}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", s.shapes).into_bytes()),
+            (format!("ppt/slides/_rels/slide{k}.xml.rels"), rels.into_bytes()),
+        ]
+    }
+
+    fn finish(mut self, doc: &Doc) -> Result<Vec<u8>, String> {
+        match self.tpl.take() {
+            Some(t) => self.finish_template(doc, t),
+            None => self.finish_built_in(doc),
+        }
+    }
+
+    fn finish_built_in(self, doc: &Doc) -> Result<Vec<u8>, String> {
         let n = self.slides.len();
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         let mut ct = format!(
@@ -607,52 +804,147 @@ impl Deck {
 <Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>\
 <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>"
         );
-        for k in 1..=n {
-            ct.push_str(&format!("<Override PartName=\"/ppt/slides/slide{k}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"));
-        }
+        ct.push_str(&slide_overrides(n));
         ct.push_str("</Types>");
         files.push(("[Content_Types].xml".into(), ct.into_bytes()));
-        files.push(("_rels/.rels".into(), format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        files.push(("_rels/.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\">\
 <Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"ppt/presentation.xml\"/>\
 <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>").into_bytes()));
-        files.push(("docProps/core.xml".into(), format!("{HEAD}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title>{}</cp:coreProperties>",
-            esc(&doc.title), doc.author.as_deref().map(|a| format!("<dc:creator>{}</dc:creator>", esc(a))).unwrap_or_default()).into_bytes()));
-        let ids: String = (1..=n)
-            .map(|k| format!("<p:sldId id=\"{}\" r:id=\"rIdS{k}\"/>", 255 + k))
-            .collect();
-        files.push(("ppt/presentation.xml".into(), format!("{HEAD}<p:presentation {NS} saveSubsetFonts=\"1\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdM\"/></p:sldMasterIdLst><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>", e(W), e(H)).into_bytes()));
-        let mut prels = format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rIdM\" Type=\"{REL}/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"theme/theme1.xml\"/>");
-        for k in 1..=n {
-            prels.push_str(&format!("<Relationship Id=\"rIdS{k}\" Type=\"{REL}/slide\" Target=\"slides/slide{k}.xml\"/>"));
-        }
+        files.push(("docProps/core.xml".into(), core_xml(doc).into_bytes()));
+        files.push(("ppt/presentation.xml".into(), format!("{HEAD}<p:presentation {NS} saveSubsetFonts=\"1\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdM\"/></p:sldMasterIdLst>{}<p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>", sld_ids(n), e(W), e(H)).into_bytes()));
+        let mut prels = format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rIdM\" Type=\"{REL}/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"theme/theme1.xml\"/>");
+        prels.push_str(&slide_rels(n));
         prels.push_str("</Relationships>");
         files.push(("ppt/_rels/presentation.xml.rels".into(), prels.into_bytes()));
         let l = &self.look;
-        files.push(("ppt/slideMasters/slideMaster1.xml".into(), format!("{HEAD}<p:sldMaster {NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>{group}</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rIdL\"/></p:sldLayoutIdLst></p:sldMaster>", l.bg).into_bytes()));
-        files.push(("ppt/slideMasters/_rels/slideMaster1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rIdL\" Type=\"{REL}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"../theme/theme1.xml\"/></Relationships>").into_bytes()));
-        files.push(("ppt/slideLayouts/slideLayout1.xml".into(), format!("{HEAD}<p:sldLayout {NS} type=\"blank\" preserve=\"1\"><p:cSld name=\"Blank\"><p:spTree>{group}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>").into_bytes()));
-        files.push(("ppt/slideLayouts/_rels/slideLayout1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>").into_bytes()));
+        files.push(("ppt/slideMasters/slideMaster1.xml".into(), format!("{HEAD}<p:sldMaster {NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rIdL\"/></p:sldLayoutIdLst></p:sldMaster>", l.bg).into_bytes()));
+        files.push(("ppt/slideMasters/_rels/slideMaster1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rIdL\" Type=\"{REL}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"../theme/theme1.xml\"/></Relationships>").into_bytes()));
+        files.push(("ppt/slideLayouts/slideLayout1.xml".into(), format!("{HEAD}<p:sldLayout {NS} type=\"blank\" preserve=\"1\"><p:cSld name=\"Blank\"><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>").into_bytes()));
+        files.push(("ppt/slideLayouts/_rels/slideLayout1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>").into_bytes()));
         files.push(("ppt/theme/theme1.xml".into(), theme_xml(l).into_bytes()));
         for (k, s) in self.slides.into_iter().enumerate() {
-            let k = k + 1;
-            files.push((format!("ppt/slides/slide{k}.xml"), format!(
-                "{HEAD}<p:sld {NS}><p:cSld><p:spTree>{group}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", s.shapes).into_bytes()));
-            let mut rels = format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>");
-            for (j, (name, _)) in s.images.iter().enumerate() {
-                rels.push_str(&format!("<Relationship Id=\"rIdImg{}\" Type=\"{REL}/image\" Target=\"../media/{name}\"/>", j + 1));
-            }
-            rels.push_str("</Relationships>");
-            files.push((
-                format!("ppt/slides/_rels/slide{k}.xml.rels"),
-                rels.into_bytes(),
+            files.extend(Self::slide_parts(
+                k + 1,
+                &s,
+                "../slideLayouts/slideLayout1.xml",
             ));
             for (name, png) in s.images {
                 files.push((format!("ppt/media/{name}"), png));
             }
-            let _ = s.title;
         }
         zip(&files)
     }
+
+    /// The template's package with its slides replaced by the deck's.
+    fn finish_template(self, doc: &Doc, t: Template) -> Result<Vec<u8>, String> {
+        let n = self.slides.len();
+        let dropped = |name: &str| {
+            name.starts_with("ppt/slides/")
+                || name.starts_with("ppt/notesSlides/")
+                || name == "docProps/core.xml"
+        };
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut have_core = false;
+        for (name, data) in t.parts {
+            if dropped(&name) {
+                have_core |= name == "docProps/core.xml";
+                continue;
+            }
+            let text = || String::from_utf8_lossy(&data).into_owned();
+            let data = match name.as_str() {
+                "[Content_Types].xml" => {
+                    let mut ct = retain(&text(), "Override", |el| {
+                        let part = attr(el, "PartName").unwrap_or("");
+                        !(part.starts_with("/ppt/slides/") || part.starts_with("/ppt/notesSlides/"))
+                    })
+                    .replace(
+                        "presentationml.template.main+xml",
+                        "presentationml.presentation.main+xml",
+                    );
+                    if !ct.to_ascii_lowercase().contains("extension=\"png\"") {
+                        ct = ct.replacen(
+                            "<Default ",
+                            "<Default Extension=\"png\" ContentType=\"image/png\"/><Default ",
+                            1,
+                        );
+                    }
+                    if !have_core && !ct.contains("/docProps/core.xml") {
+                        ct = ct.replacen("</Types>", "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>", 1);
+                    }
+                    ct.replacen("</Types>", &format!("{}</Types>", slide_overrides(n)), 1)
+                }
+                "_rels/.rels" => {
+                    let r = text();
+                    if r.contains("docProps/core.xml") {
+                        r
+                    } else {
+                        r.replacen("</Relationships>", "<Relationship Id=\"rIdAnofoxCore\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>", 1)
+                    }
+                }
+                "ppt/_rels/presentation.xml.rels" => retain(&text(), "Relationship", |el| {
+                    !attr(el, "Type").unwrap_or("").ends_with("/slide")
+                })
+                .replacen(
+                    "</Relationships>",
+                    &format!("{}</Relationships>", slide_rels(n)),
+                    1,
+                ),
+                "ppt/presentation.xml" => presentation_with(&text(), &sld_ids(n))?,
+                _ => {
+                    files.push((name, data));
+                    continue;
+                }
+            };
+            files.push((name, data.into_bytes()));
+        }
+        files.push(("docProps/core.xml".into(), core_xml(doc).into_bytes()));
+        for (k, s) in self.slides.into_iter().enumerate() {
+            let layout = if s.title_slide {
+                &t.title_layout
+            } else {
+                &t.content_layout
+            };
+            files.extend(Self::slide_parts(
+                k + 1,
+                &s,
+                &format!("../slideLayouts/{layout}"),
+            ));
+            for (name, png) in s.images {
+                files.push((format!("ppt/media/{name}"), png));
+            }
+        }
+        zip(&files)
+    }
+}
+
+const NS: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PKG_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+const GROUP: &str = "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>";
+
+fn slide_overrides(n: usize) -> String {
+    (1..=n)
+        .map(|k| format!("<Override PartName=\"/ppt/slides/slide{k}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"))
+        .collect()
+}
+
+fn slide_rels(n: usize) -> String {
+    (1..=n)
+        .map(|k| format!("<Relationship Id=\"rIdAnofoxS{k}\" Type=\"{REL}/slide\" Target=\"slides/slide{k}.xml\"/>"))
+        .collect()
+}
+
+fn sld_ids(n: usize) -> String {
+    let ids: String = (1..=n)
+        .map(|k| format!("<p:sldId id=\"{}\" r:id=\"rIdAnofoxS{k}\"/>", 255 + k))
+        .collect();
+    format!("<p:sldIdLst>{ids}</p:sldIdLst>")
+}
+
+fn core_xml(doc: &Doc) -> String {
+    format!("{HEAD}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title>{}</cp:coreProperties>",
+        esc(&doc.title), doc.author.as_deref().map(|a| format!("<dc:creator>{}</dc:creator>", esc(a))).unwrap_or_default())
 }
 
 /// The deck's theme: the report theme's colours as the scheme (accent1 its
@@ -673,6 +965,385 @@ fn theme_xml(l: &Look) -> String {
         ink = l.ink, bg = l.bg, heading = l.heading, card = l.card, accent = l.accent, muted = l.muted,
         p = solid("phClr"),
     )
+}
+
+/// A company template (`reference-doc:`, #1506 P2): its parts, the layouts
+/// the title slide and the other slides take, their placeholders and the
+/// content area.
+struct Template {
+    parts: Vec<(String, Vec<u8>)>,
+    /// file names in `ppt/slideLayouts/`
+    title_layout: String,
+    content_layout: String,
+    /// the title slide's `<p:ph …/>` for the title and the subtitle
+    title_ph: String,
+    subtitle_ph: Option<String>,
+    frame: Frame,
+}
+
+/// A layout: its file name, `type` and name.
+struct Layout {
+    file: String,
+    kind: String,
+    name: String,
+    xml: String,
+}
+
+/// A rectangle in inches: x, y, width, height.
+type Rect = (f64, f64, f64, f64);
+
+impl Template {
+    fn read(b: &[u8]) -> Result<Template, String> {
+        let parts = unzip(b).map_err(|e| format!("reference-doc: {e}"))?;
+        let text = |name: &str| {
+            parts
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+        };
+        let pres = text("ppt/presentation.xml")
+            .ok_or("reference-doc: not a PowerPoint file or template (no ppt/presentation.xml)")?;
+        if text("[Content_Types].xml").is_some_and(|c| c.contains("macroEnabled")) {
+            return Err("reference-doc: a file with macros (.pptm / .potm) is not taken".into());
+        }
+        let size = start_tag(&pres, "p:sldSz");
+        let num = |k: &str| {
+            size.and_then(|t| attr(t, k))
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|v| v / EMU)
+        };
+        let (w, h) = (num("cx").unwrap_or(W), num("cy").unwrap_or(H));
+        let mut layouts: Vec<Layout> = parts
+            .iter()
+            .filter_map(|(n, d)| {
+                let file = n.strip_prefix("ppt/slideLayouts/")?;
+                if file.contains('/') || !file.ends_with(".xml") {
+                    return None;
+                }
+                let xml = String::from_utf8_lossy(d).into_owned();
+                Some(Layout {
+                    file: file.to_string(),
+                    kind: start_tag(&xml, "p:sldLayout")
+                        .and_then(|t| attr(t, "type"))
+                        .unwrap_or("cust")
+                        .to_string(),
+                    name: start_tag(&xml, "p:cSld")
+                        .and_then(|t| attr(t, "name"))
+                        .unwrap_or("")
+                        .to_string(),
+                    xml,
+                })
+            })
+            .collect();
+        // slideLayout2 before slideLayout10
+        layouts.sort_by_key(|l| {
+            let d: String = l.file.chars().filter(char::is_ascii_digit).collect();
+            (d.parse::<u32>().unwrap_or(u32::MAX), l.file.clone())
+        });
+        if layouts.is_empty() {
+            return Err("reference-doc: the template has no slide layouts".into());
+        }
+        // by name first (a template's own names), then by type
+        let pick = |names: &[&str], kinds: &[&str]| -> Option<&Layout> {
+            names
+                .iter()
+                .find_map(|n| layouts.iter().find(|l| l.name.eq_ignore_ascii_case(n)))
+                .or_else(|| {
+                    kinds
+                        .iter()
+                        .find_map(|k| layouts.iter().find(|l| l.kind == *k))
+                })
+        };
+        let has_title = |l: &&Layout| placeholders(&l.xml).iter().any(|p| p.0 == "title");
+        let title_l = pick(&["Title Slide"], &["title"]).unwrap_or(&layouts[0]);
+        let content_l = pick(&["Title Only"], &["titleOnly"])
+            .or_else(|| pick(&["Title and Content"], &["obj", "tx"]))
+            .or_else(|| layouts.iter().find(has_title))
+            .unwrap_or(&layouts[0]);
+        let body_l = pick(&["Title and Content"], &["obj", "tx"]);
+
+        // the master of the content layout
+        let master = text(&format!("ppt/slideLayouts/_rels/{}.rels", content_l.file))
+            .and_then(|r| {
+                elements(&r, "Relationship")
+                    .find(|el| attr(el, "Type").unwrap_or("").ends_with("/slideMaster"))
+                    .and_then(|el| attr(el, "Target"))
+                    .and_then(|t| t.rsplit('/').next())
+                    .map(|f| format!("ppt/slideMasters/{f}"))
+            })
+            .and_then(|m| text(&m))
+            .unwrap_or_default();
+        let m_ph = placeholders(&master);
+        let rect_of = |phs: &[(String, String, Option<Rect>)],
+                       kinds: &[&str],
+                       idx: Option<&str>| {
+            phs.iter()
+                .find(|p| {
+                    kinds.contains(&p.0.as_str()) || idx.is_some_and(|i| p.1 == i && p.0 != "title")
+                })
+                .and_then(|p| p.2)
+        };
+        let title_r = rect_of(&placeholders(&content_l.xml), &["title"], None)
+            .or_else(|| rect_of(&m_ph, &["title"], None));
+        let body_r = body_l
+            .and_then(|l| rect_of(&placeholders(&l.xml), &["body", "obj"], Some("1")))
+            .or_else(|| rect_of(&m_ph, &["body"], None));
+        let fallback = {
+            let x = title_r.map_or(w * 0.05, |r| r.0);
+            Frame {
+                w,
+                h,
+                x,
+                bw: w - 2.0 * x,
+                top: title_r.map_or(h * 0.2, |r| r.1 + r.3 + 0.15),
+                bottom: h - 0.5,
+            }
+        };
+        let frame = match body_r {
+            Some((x, y, bw, bh)) => Frame {
+                w,
+                h,
+                x,
+                bw,
+                top: title_r.map_or(y, |t| y.max(t.1 + t.3 + 0.1)),
+                bottom: y + bh,
+            },
+            None => fallback,
+        };
+        // too small or off the slide: a margin all round
+        let frame = if frame.bottom - frame.top < 2.0
+            || frame.bw < 3.0
+            || frame.x < 0.0
+            || frame.x + frame.bw > w + 0.01
+            || frame.bottom > h + 0.01
+        {
+            fallback
+        } else {
+            frame
+        };
+
+        let tph = placeholders(&title_l.xml);
+        let title_ph = if tph.iter().any(|p| p.0 == "ctrTitle") {
+            "<p:ph type=\"ctrTitle\"/>".to_string()
+        } else {
+            "<p:ph type=\"title\"/>".to_string()
+        };
+        let subtitle_ph = tph
+            .iter()
+            .find(|p| p.0 == "subTitle")
+            .map(|p| format!("<p:ph type=\"subTitle\" idx=\"{}\"/>", esc(&p.1)));
+        Ok(Template {
+            title_layout: title_l.file.clone(),
+            content_layout: content_l.file.clone(),
+            title_ph,
+            subtitle_ph,
+            frame,
+            parts,
+        })
+    }
+}
+
+/// The start tag `<name …>` (or `<name …/>`) of the first `name` element.
+fn start_tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}");
+    let mut from = 0;
+    while let Some(i) = xml[from..].find(&open) {
+        let at = from + i;
+        let after = xml[at + open.len()..].chars().next()?;
+        if after.is_whitespace() || after == '>' || after == '/' {
+            let end = xml[at..].find('>')?;
+            return Some(&xml[at..=at + end]);
+        }
+        from = at + open.len();
+    }
+    None
+}
+
+/// An attribute's value in a start tag (either quote).
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    for q in ['"', '\''] {
+        let pat = format!("{name}={q}");
+        let mut from = 0;
+        while let Some(i) = tag[from..].find(&pat) {
+            let at = from + i;
+            if tag[..at].ends_with(char::is_whitespace) {
+                let r = &tag[at + pat.len()..];
+                return r.find(q).map(|j| &r[..j]);
+            }
+            from = at + pat.len();
+        }
+    }
+    None
+}
+
+/// The `<tag …/>` (or `<tag …>…</tag>`) elements of `xml`, whole.
+fn elements<'a>(xml: &'a str, tag: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let (at, end) = element_at(xml, tag, from)?;
+        from = end;
+        Some(&xml[at..end])
+    })
+}
+
+/// The next `tag` element at or after `from`: its start and end.
+fn element_at(xml: &str, tag: &str, from: usize) -> Option<(usize, usize)> {
+    let start = start_tag(&xml[from..], tag)?;
+    let at = from + xml[from..].find(start)?;
+    let mut end = at + start.len();
+    if !start.ends_with("/>") {
+        let close = format!("</{tag}>");
+        end += xml[end..].find(&close)? + close.len();
+    }
+    Some((at, end))
+}
+
+/// `xml` with only the `tag` elements `keep` takes.
+fn retain(xml: &str, tag: &str, keep: impl Fn(&str) -> bool) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut from = 0;
+    while let Some((at, end)) = element_at(xml, tag, from) {
+        out.push_str(&xml[from..at]);
+        if keep(&xml[at..end]) {
+            out.push_str(&xml[at..end]);
+        }
+        from = end;
+    }
+    out.push_str(&xml[from..]);
+    out
+}
+
+/// `xml` without its first `tag` element (and with the `p:ext` holding it
+/// when `in_ext`).
+fn without(xml: &str, tag: &str, in_ext: bool) -> String {
+    let Some((at, end)) = element_at(xml, tag, 0) else {
+        return xml.to_string();
+    };
+    let (mut at, mut end) = (at, end);
+    if in_ext {
+        if let (Some(a), Some(b)) = (xml[..at].rfind("<p:ext "), xml[end..].find("</p:ext>")) {
+            at = a;
+            end += b + "</p:ext>".len();
+        }
+    }
+    format!("{}{}", &xml[..at], &xml[end..])
+}
+
+/// The template's `presentation.xml` with the deck's slide list (its own
+/// slides, sections and custom shows gone).
+fn presentation_with(xml: &str, ids: &str) -> Result<String, String> {
+    let mut x = without(xml, "p:sldIdLst", false);
+    x = without(&x, "p:custShowLst", false);
+    x = without(&x, "p14:sectionLst", true);
+    let at = ["<p:sldSz", "<p:notesSz"]
+        .iter()
+        .find_map(|t| x.find(t))
+        .ok_or("reference-doc: presentation.xml has no slide size")?;
+    x.insert_str(at, ids);
+    Ok(x)
+}
+
+/// A slide part's placeholders: (type, idx, place). An unnamed type is
+/// `obj` (the content placeholder), an unnamed idx 0.
+fn placeholders(xml: &str) -> Vec<(String, String, Option<Rect>)> {
+    elements(xml, "p:sp")
+        .filter_map(|sp| {
+            let ph = start_tag(sp, "p:ph")?;
+            let num = |t: Option<&str>, k: &str| -> Option<f64> {
+                Some(attr(t?, k)?.parse::<f64>().ok()? / EMU)
+            };
+            let sppr = element_at(sp, "p:spPr", 0).map(|(a, b)| &sp[a..b]);
+            let off = sppr.and_then(|s| start_tag(s, "a:off"));
+            let ext = sppr.and_then(|s| start_tag(s, "a:ext"));
+            let rect = (|| {
+                Some((
+                    num(off, "x")?,
+                    num(off, "y")?,
+                    num(ext, "cx")?,
+                    num(ext, "cy")?,
+                ))
+            })();
+            Some((
+                attr(ph, "type").unwrap_or("obj").to_string(),
+                attr(ph, "idx").unwrap_or("0").to_string(),
+                rect,
+            ))
+        })
+        .collect()
+}
+
+/// The files of a zip (stored or deflated), from its central directory.
+/// At most 2,000 files and 100 MB unpacked: a template, not an archive.
+fn unzip(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    use std::io::Read;
+    const MAX: usize = 100 << 20;
+    let u16_at = |k: usize| -> Result<usize, String> {
+        b.get(k..k + 2)
+            .map(|s| u16::from_le_bytes([s[0], s[1]]) as usize)
+            .ok_or_else(|| "not a zip file".to_string())
+    };
+    let u32_at = |k: usize| -> Result<usize, String> {
+        b.get(k..k + 4)
+            .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize)
+            .ok_or_else(|| "not a zip file".to_string())
+    };
+    // the end of central directory record, searched back over a comment
+    let eocd = (0..=b.len().saturating_sub(22))
+        .rev()
+        .take(22 + 65_535)
+        .find(|&i| b[i..i + 4] == 0x0605_4b50u32.to_le_bytes())
+        .ok_or("not a zip file (a .potx or .pptx is one)")?;
+    let count = u16_at(eocd + 10)?;
+    let mut at = u32_at(eocd + 16)?;
+    if count > 2000 {
+        return Err("too many files for a template".into());
+    }
+    let mut out = Vec::with_capacity(count);
+    let mut total = 0usize;
+    for _ in 0..count {
+        if u32_at(at)? != 0x0201_4b50 {
+            return Err("a broken zip directory".into());
+        }
+        let (method, packed, size) = (u16_at(at + 10)?, u32_at(at + 20)?, u32_at(at + 24)?);
+        let (n, extra, comment) = (u16_at(at + 28)?, u16_at(at + 30)?, u16_at(at + 32)?);
+        let local = u32_at(at + 42)?;
+        let name = b
+            .get(at + 46..at + 46 + n)
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .ok_or("a broken zip directory")?;
+        at += 46 + n + extra + comment;
+        if name.ends_with('/') {
+            continue;
+        }
+        if u32_at(local)? != 0x0403_4b50 {
+            return Err(format!("{name}: a broken zip entry"));
+        }
+        let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
+        let raw = b
+            .get(start..start + packed)
+            .ok_or_else(|| format!("{name}: cut short"))?;
+        total += size;
+        if total > MAX {
+            return Err("too large for a template (over 100 MB unpacked)".into());
+        }
+        let data = match method {
+            0 => raw.to_vec(),
+            8 => {
+                let mut d = Vec::with_capacity(size.min(MAX));
+                flate2::read::DeflateDecoder::new(raw)
+                    .take((MAX - total + size) as u64 + 1)
+                    .read_to_end(&mut d)
+                    .map_err(|e| format!("{name}: {e}"))?;
+                if d.len() != size {
+                    return Err(format!("{name}: its size is wrong"));
+                }
+                d
+            }
+            m => return Err(format!("{name}: compression method {m} is not read")),
+        };
+        out.push((name, data));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -737,7 +1408,7 @@ mod tests {
             "ppt/slides/slide1.xml",
             "ppt/slides/slide2.xml",
             "ppt/slides/slide4.xml",
-            "ppt/media/image1.png",
+            "ppt/media/anofox-image1.png",
             "ppt/theme/theme1.xml",
         ] {
             assert!(has(f), "{f}");
@@ -745,5 +1416,138 @@ mod tests {
         // title slide + Findings (with Detail and the figure) + Numbers and
         // its long table continued + the callout
         assert!(!has("ppt/slides/slide7.xml"));
+    }
+
+    fn sample_doc() -> Doc {
+        let chart = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"900\" height=\"300\"><rect width=\"100\" height=\"50\" fill=\"#123456\"/></svg>";
+        Doc {
+            title: "Churn review".into(),
+            description: Some("Q3".into()),
+            author: Some("Ana".into()),
+            date: Some("2026-12-07".into()),
+            slides: true,
+            blocks: vec![
+                Block::Part("Findings".into()),
+                Block::Prose(None, html_nodes("<p>Calls <strong>help</strong>.</p>")),
+                Block::Figure {
+                    svg: chart.into(),
+                    caption: html_nodes("<p>Cap</p>"),
+                    name: None,
+                    kpi: false,
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn builds_on_a_company_template() {
+        let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
+        let b = pptx_with(&sample_doc(), Some(tpl)).expect("a deck");
+        let files = unzip(&b).expect("a zip");
+        let get = |n: &str| {
+            files
+                .iter()
+                .find(|(f, _)| f == n)
+                .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+                .unwrap_or_else(|| panic!("{n}"))
+        };
+        let names: Vec<&str> = files.iter().map(|(f, _)| f.as_str()).collect();
+        // the template's masters, layouts and theme come along …
+        for n in [
+            "ppt/slideMasters/slideMaster1.xml",
+            "ppt/slideLayouts/slideLayout11.xml",
+            "ppt/media/anofox-image1.png",
+        ] {
+            assert!(names.contains(&n), "{n}");
+        }
+        assert!(get("ppt/theme/theme1.xml").contains("Georgia"));
+        // … its sample slide does not: a title slide and one for the part
+        assert!(
+            names.contains(&"ppt/slides/slide2.xml") && !names.contains(&"ppt/slides/slide3.xml")
+        );
+        assert!(
+            !b.windows(6).any(|w| w == b"remove"),
+            "the sample slide is gone"
+        );
+        let ct = get("[Content_Types].xml");
+        assert!(
+            ct.contains("presentationml.presentation.main+xml") && !ct.contains("template.main")
+        );
+        assert!(ct.contains("Extension=\"png\""));
+        let pres = get("ppt/presentation.xml");
+        assert!(pres.contains("<p:sldIdLst><p:sldId id=\"256\" r:id=\"rIdAnofoxS1\"/><p:sldId id=\"257\" r:id=\"rIdAnofoxS2\"/></p:sldIdLst><p:sldSz"));
+        assert!(pres.contains("cx=\"9144000\""), "the template's 4:3 size");
+        let prels = get("ppt/_rels/presentation.xml.rels");
+        assert_eq!(prels.matches("/slide\"").count(), 2, "{prels}");
+        // the title slide on Title Slide, its placeholders filled
+        assert!(get("ppt/slides/_rels/slide1.xml.rels").contains("slideLayout1.xml"));
+        let s1 = get("ppt/slides/slide1.xml");
+        assert!(s1.contains("<p:ph type=\"ctrTitle\"/>") && s1.contains("Churn review"));
+        assert!(
+            s1.contains("<p:ph type=\"subTitle\" idx=\"1\"/>") && s1.contains("Ana · 2026-12-07")
+        );
+        // the part on Title Only, the blocks in the content area in theme colours
+        assert!(get("ppt/slides/_rels/slide2.xml.rels").contains("slideLayout6.xml"));
+        let s2 = get("ppt/slides/slide2.xml");
+        assert!(s2.contains("<p:ph type=\"title\"/>") && s2.contains("Findings"));
+        assert!(s2.contains("<a:schemeClr val=\"tx1\">") && s2.contains("+mn-lt"));
+        assert!(!s2.contains("srgbClr"), "no fixed colours on a template");
+        let shapes = s2.split("</p:grpSpPr>").nth(1).unwrap();
+        for off in shapes.split("<a:off x=\"").skip(1) {
+            let x: i64 = off.split('"').next().unwrap().parse().unwrap();
+            assert!(
+                (457_200..9_144_000).contains(&x),
+                "inside the body's left edge: {x}"
+            );
+        }
+        assert!(get("docProps/core.xml").contains("Churn review"));
+    }
+
+    #[test]
+    fn the_content_area_comes_from_the_template() {
+        let t = Template::read(include_bytes!("../tests/fixtures/report/brand.potx")).unwrap();
+        // master body 0.5 in from the left, 1.75 in down, 6.69 in at the bottom
+        assert_eq!(
+            (t.title_layout.as_str(), t.content_layout.as_str()),
+            ("slideLayout1.xml", "slideLayout6.xml")
+        );
+        assert!((t.frame.x - 0.5).abs() < 0.01 && (t.frame.top - 1.75).abs() < 0.01);
+        assert!((t.frame.bottom - 6.6938).abs() < 0.01 && (t.frame.w - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_broken_template_says_so() {
+        for (b, want) in [
+            (&b"not a zip"[..], "not a zip file"),
+            (
+                &crate::report_docx::zip(&[("a.txt".into(), b"x".to_vec())]).unwrap()[..],
+                "no ppt/presentation.xml",
+            ),
+        ] {
+            let e = pptx_with(&sample_doc(), Some(b)).expect_err("an error");
+            assert!(e.starts_with("reference-doc: ") && e.contains(want), "{e}");
+        }
+    }
+
+    #[test]
+    fn xml_helpers() {
+        let x = "<r><Relationship Id='a' Type=\"t/slide\"/><Relationship Id=\"b\" Type=\"t/slideMaster\"></Relationship></r>";
+        assert_eq!(attr(start_tag(x, "Relationship").unwrap(), "Id"), Some("a"));
+        assert_eq!(elements(x, "Relationship").count(), 2);
+        let kept = retain(x, "Relationship", |el| {
+            !attr(el, "Type").unwrap().ends_with("/slide")
+        });
+        assert_eq!(
+            kept,
+            "<r><Relationship Id=\"b\" Type=\"t/slideMaster\"></Relationship></r>"
+        );
+        let p = "<p:presentation><p:sldIdLst><p:sldId id=\"256\"/></p:sldIdLst><p:sldSz cx=\"1\"/><p:extLst><p:ext uri=\"{x}\"><p14:sectionLst><p14:section/></p14:sectionLst></p:ext></p:extLst></p:presentation>";
+        assert_eq!(
+            presentation_with(p, "<p:sldIdLst/>").unwrap(),
+            "<p:presentation><p:sldIdLst/><p:sldSz cx=\"1\"/><p:extLst></p:extLst></p:presentation>"
+        );
+        assert_eq!(clr("@tx1/65/35"), "<a:schemeClr val=\"tx1\"><a:lumMod val=\"65000\"/><a:lumOff val=\"35000\"/></a:schemeClr>");
+        assert_eq!(clr("C2410C"), "<a:srgbClr val=\"C2410C\"/>");
     }
 }

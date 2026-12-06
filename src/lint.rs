@@ -3929,6 +3929,7 @@ fn other_header_line(l: &str) -> bool {
         "abstract",
         "format",
         "paper",
+        "reference-doc",
         "certified",
         "order",
         "astables",

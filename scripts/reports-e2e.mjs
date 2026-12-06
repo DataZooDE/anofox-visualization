@@ -140,6 +140,25 @@ try {
   const pb = readFileSync(await pd.path());
   check(pb.subarray(0, 4).toString("latin1") === "PK\x03\x04" && pb.includes("ppt/presentation.xml") && /\.pptx$/.test(pd.suggestedFilename()), `⤓ PowerPoint gives a .pptx (${pd.suggestedFilename()}, ${pb.length} B)`);
 
+  // #1506 P2: `reference-doc: brand.potx` — ⤓ PowerPoint asks for the file
+  // (the browser can't read the report's folder) and builds on its masters
+  const s1 = await p.inputValue("#rp-src");
+  await typeAt(s1.indexOf("\n", s1.indexOf("title:")), "\nreference-doc: brand.potx");
+  check(await until(() => document.querySelector("#rp-pages").dataset.reference === "brand.potx"), "reference-doc: lands in the report's header");
+  const [fc] = await Promise.all([p.waitForEvent("filechooser", { timeout: 30000 }), p.click("#rp-pptx")]);
+  const [td] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), fc.setFiles(new URL("../tests/fixtures/report/brand.potx", import.meta.url).pathname)]);
+  const tb = readFileSync(await td.path());
+  check(tb.includes("ppt/slideLayouts/slideLayout11.xml") && tb.includes("ppt/media/anofox-image1.png"), `… with the template chosen, the deck is built on its layouts (${tb.length} B)`);
+  const t2 = await p.inputValue("#rp-src");
+  const at = t2.indexOf("\nreference-doc: brand.potx");
+  await p.evaluate(([a, n]) => {
+    const ta = document.querySelector("#rp-src");
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(a, a + n);
+  }, [at, "\nreference-doc: brand.potx".length]);
+  await p.keyboard.press("Delete");
+  check(await until(() => document.querySelector("#rp-pages").dataset.reference === ""), "… and gone again when the line is removed");
+
   // format: slides → the same report as 16:9 slides
   const s2 = await p.inputValue("#rp-src");
   await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");

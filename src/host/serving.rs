@@ -1324,6 +1324,11 @@ pub struct DashboardMeta {
     /// `-- @paper <name>` (#1479): a typeset document's paper (`a4`,
     /// `us-letter`, …, Typst's names); `None` for the default.
     pub paper: Option<String>,
+    /// `-- @reference-doc <file>` (#1506 P2): a PowerPoint template
+    /// (`brand.potx`) in the report's folder whose masters and layouts the
+    /// slides take; `None` for the built-in look (see
+    /// [`crate::report::reference_doc_ok`]).
+    pub reference_doc: Option<String>,
 }
 
 /// One `-- @tour <id> [title]` block: an id (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`,
@@ -1621,6 +1626,9 @@ pub fn parse_dashboard_meta(id: &str, script: &str) -> DashboardMeta {
                     && p.len() <= 32
                     && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
             });
+        } else if let Some(r) = header_value(l, "reference-doc") {
+            m.reference_doc = Some(r.trim_matches(['\'', '"']).to_string())
+                .filter(|f| crate::report::reference_doc_ok(f));
         } else if let Some(r) = header_value(l, "date") {
             m.date = Some(r.to_string()).filter(|d| !d.is_empty());
         } else if let Some(r) = header_value(l, "abstract") {

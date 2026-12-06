@@ -72,6 +72,9 @@ pub struct Doc {
     pub blocks: Vec<Block>,
     /// The theme's colours and font (#1506: PowerPoint's built-in look).
     pub look: Look,
+    /// `-- @reference-doc` (#1506 P2): the PowerPoint template's file
+    /// name, read by the host from the report's folder; empty for none.
+    pub reference_doc: String,
 }
 
 /// A theme's colours as `RRGGBB` and its font family (#1506).

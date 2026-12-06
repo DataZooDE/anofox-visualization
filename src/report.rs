@@ -23,7 +23,9 @@
 //! `key: [a, b]`, `key:` with `- item` lines or a `|` block, and one nested
 //! level of `key: value` lines (`params:`, `format:`). `format: slides`
 //! (or `slides: true` under `format:`) makes the document slides, a
-//! `paper:` under `format:` (or at the top) its paper (#1479 P4).
+//! `paper:` under `format:` (or at the top) its paper (#1479 P4), a
+//! `reference-doc:` (at the top or under `format:`) the PowerPoint template
+//! the slides take (#1506 P2).
 
 use std::collections::BTreeMap;
 
@@ -491,6 +493,19 @@ fn footnote_refs(text: &str, order: &mut Vec<String>) -> String {
     out
 }
 
+/// A `reference-doc:` the hosts may read (#1506 P2): a `.potx` or `.pptx`
+/// file name in the report's folder (or under it), never a path out of it.
+pub fn reference_doc_ok(name: &str) -> bool {
+    let n = name.trim();
+    let l = n.to_ascii_lowercase();
+    (l.ends_with(".potx") || l.ends_with(".pptx"))
+        && n.len() <= 200
+        && !n.starts_with('/')
+        && !n.starts_with('\\')
+        && !n.contains(':')
+        && !n.split(['/', '\\']).any(|p| p == ".." || p.is_empty())
+}
+
 /// Compile a report to its story dashboard (see the module docs); it reads
 /// no files (a `bibliography:` file is not found: see
 /// [`md_to_dashboard_with`]).
@@ -602,6 +617,22 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
     .or_else(|| get("paper"));
     if let Some(p) = paper {
         out.push(format!("-- @paper {}", p.trim()));
+    }
+    // #1506 P2: a PowerPoint template in the report's folder
+    let reference = match fmt {
+        Some(Meta::Map(m)) => m.get("reference-doc").and_then(Meta::text),
+        _ => None,
+    }
+    .or_else(|| get("reference-doc"));
+    if let Some(r) = reference {
+        if reference_doc_ok(&r) {
+            out.push(format!("-- @reference-doc {}", r.trim()));
+        } else {
+            warnings.push(format!(
+                "report/reference-doc: {} is not a .potx or .pptx file in the report's folder",
+                r.trim()
+            ));
+        }
     }
     for k in ["group", "tags", "owner"] {
         if let Some(v) = get(k) {
@@ -912,6 +943,9 @@ pub fn dashboard_to_md(script: &str) -> String {
             }
         }
     }
+    if let Some(r) = &meta.reference_doc {
+        out.push(format!("reference-doc: {r}"));
+    }
     out.push("---".into());
 
     // a header line: a `-- @key` line parse_dashboard_meta reads (they went
@@ -921,7 +955,7 @@ pub fn dashboard_to_md(script: &str) -> String {
         l.strip_prefix("-- @").is_some_and(|r| {
             let k: String = r
                 .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
                 .collect();
             matches!(
                 k.as_str(),
@@ -944,6 +978,7 @@ pub fn dashboard_to_md(script: &str) -> String {
                     | "abstract"
                     | "format"
                     | "paper"
+                    | "reference-doc"
                     | "param"
                     | "inputs"
                     | "schema"
@@ -1407,6 +1442,47 @@ Unknown @fig-nope here.
         );
         let c = md_to_dashboard("---\ntitle: T\nformat:\n  slides: true\n---\n# A\n");
         assert!(c.sql.contains("-- @format slides\n"), "{}", c.sql);
+    }
+
+    /// #1506 P2: `reference-doc:` (top level or under `format:`) becomes a
+    /// header line the hosts read, a path out of the folder a warning; it
+    /// survives the way from a dashboard back to a report.
+    #[test]
+    fn reference_doc() {
+        for fm in [
+            "reference-doc: brand.potx",
+            "format:\n  reference-doc: brand.potx",
+        ] {
+            let c = md_to_dashboard(&format!("---\ntitle: T\n{fm}\n---\n# A\n"));
+            assert!(
+                c.sql.contains("-- @reference-doc brand.potx\n"),
+                "{}",
+                c.sql
+            );
+            let meta = crate::host::serving::parse_dashboard_meta("r", &c.sql);
+            assert_eq!(meta.reference_doc.as_deref(), Some("brand.potx"));
+            assert!(dashboard_to_md(&c.sql).contains("\nreference-doc: brand.potx\n"));
+        }
+        let c = md_to_dashboard("---\ntitle: T\nreference-doc: ../brand.potx\n---\n# A\n");
+        assert!(!c.sql.contains("@reference-doc"), "{}", c.sql);
+        assert!(c
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("report/reference-doc: ../brand.potx")));
+        for ok in ["brand.potx", "t/Brand.PPTX"] {
+            assert!(reference_doc_ok(ok), "{ok}");
+        }
+        for bad in [
+            "/etc/x.potx",
+            "../x.potx",
+            "c:x.potx",
+            "a//x.potx",
+            "brand.pptm",
+            "x.pdf",
+            "",
+        ] {
+            assert!(!reference_doc_ok(bad), "{bad}");
+        }
     }
 
     #[test]
