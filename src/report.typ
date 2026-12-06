@@ -179,8 +179,10 @@
 
 // ---- the blocks ----
 #for b in doc.blocks {
-  if b.t == "part" { heading(level: 1, b.text) }
-  else if b.t == "section" { heading(level: 2, b.text) }
+  // a mark after each heading: where it landed, for the Reports page's
+  // scroll sync (#1479 P5)
+  if b.t == "part" { heading(level: 1, b.text); [#metadata(b.text) <rp-mark>] }
+  else if b.t == "section" { heading(level: 2, b.text); [#metadata(b.text) <rp-mark>] }
   else if b.t == "prose" {
     if b.title != none { block(below: 0.5em, text(font: sans, weight: "semibold", b.title)) }
     for n in b.c { blk(n) }

@@ -44,6 +44,7 @@ import init, {
   threshold_rules,
   dashboard_meta,
   report_to_dashboard,
+  report_warnings,
   dashboard_to_report,
   lint_step,
   version as wasmVersion,
@@ -5909,16 +5910,20 @@ function liveJumpToPart(n) {
   let at = partSourceAt(ta.value, n);
   if (at < 0) return;
   while (/\s/.test(ta.value[at] || "") && at < ta.value.length) at++;
+  caretTo(ta, $("hl"), at);
+  syncHL();
+  liveScrollToCaret.last = n;
+}
+// The cursor at `at` in editor `ta`, its line scrolled into view, measured
+// in `hl` (its highlight overlay, same layout) — which the caller then
+// highlights again.
+function caretTo(ta, hl, at) {
   ta.focus({ preventScroll: true });
   ta.setSelectionRange(at, at);
-  // the overlay has the textarea's layout: measure the line there
-  const hl = $("hl");
   const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
   hl.innerHTML = esc(ta.value.slice(0, at)) + '<mark class="lint-mark">&#8203;</mark>' + esc(ta.value.slice(at));
   const mark = hl.querySelector(".lint-mark");
   if (mark) ta.scrollTop = Math.max(0, mark.offsetTop - 24);
-  syncHL();
-  liveScrollToCaret.last = n;
 }
 // The part the cursor is in (the n-th `#` heading of a report, the n-th
 // ::TAB of a SQL story) scrolls into view in a story's rendering.
@@ -5979,6 +5984,7 @@ function rpFillPick() {
 }
 function rpLoad(key, md) {
   rp.cur = key;
+  rp.synced = -1;
   $("rp-src").value = md;
   rpHL();
   rpFillPick();
@@ -6075,7 +6081,7 @@ async function rpResults(stmts, tok, errors, params = []) {
       try {
         await runSql(sql, undefined, undefined, true);
       } catch (e) {
-        errors.push(`${String(e?.message || e)}\n  in: ${sql.slice(0, 160)}`);
+        errors.push({ text: String(e?.message || e), sql });
       }
       if (tok !== rp.tok) return null;
     }
@@ -6094,7 +6100,7 @@ async function rpResults(stmts, tok, errors, params = []) {
       if (tok !== rp.tok) return null;
     }
     const r = rp.results.get(k);
-    if (r instanceof Error || (r && r.message && !Array.isArray(r))) errors.push(`${String(r.message || r)}\n  in: ${k.slice(0, 160)}`);
+    if (r instanceof Error || (r && r.message && !Array.isArray(r))) errors.push({ text: String(r.message || r), sql: k });
     else out[k] = r;
   }
   return out;
@@ -6126,16 +6132,17 @@ async function rpRender() {
   }
   if (tok !== rp.tok) return;
   const t0 = performance.now();
-  let pages;
+  let out;
   try {
-    pages = JSON.parse(ts.pages(script, JSON.stringify(results), rpToday()));
+    out = JSON.parse(ts.pages(script, JSON.stringify(results), rpToday()));
   } catch (e) {
     // the last pages stay; say why these didn't come
     view.classList.remove("stale");
     return rpSay(`not typeset: ${String(e?.message || e)}`);
   }
-  rpShow(pages, script);
-  rpErrors(errors);
+  rpShow(out.pages, script);
+  rp.marks = rpPair(rpHeadings(md), out.marks || []);
+  rpErrors([...rpWarnings(md), ...errors].map((e) => rpLocate(md, e)));
   view.classList.remove("stale");
   rpSay(`typeset in ${Math.round(performance.now() - t0)} ms`);
   rp.last = { script, results };
@@ -6158,21 +6165,153 @@ function rpShow(pages, script) {
   // what it is: slides (`-- @format slides`) or pages on a paper
   const slides = /^\s*--\s*@format\s+slides\s*$/im.test(script);
   const paper = (/^\s*--\s*@paper\s+(\S+)/im.exec(script) || [])[1] || "a4";
+  const pick = $("rp-paper");
+  pick.hidden = slides;
+  if ([...pick.options].some((o) => o.value === paper.toLowerCase())) pick.value = paper.toLowerCase();
   $("rp-count").textContent = slides
     ? `${pages.length} slide${pages.length === 1 ? "" : "s"} · 16:9`
     : `${pages.length} page${pages.length === 1 ? "" : "s"} · ${paper.toUpperCase().replace("US-LETTER", "US Letter")}`;
   $("rp-pages").classList.toggle("is-slides", slides);
 }
+// A problem — {text, sql} from the database, {text, token} from the
+// report's own checks — with the line of the report it comes from: where
+// the statement's first line is in the text, else the `{sql}` chunk sharing
+// most of its names (the plan rewrites a select list: `x::METRIC` runs as
+// `CAST(x AS DOUBLE) AS c0`); where the token the check names is (-1: not
+// found, a parameter's SET).
+function rpLocate(md, e) {
+  let at = -1;
+  if (e.sql) {
+    const first = e.sql.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("--"));
+    if (first) at = md.indexOf(first);
+    if (at < 0) at = rpChunkOf(md, e.sql);
+  } else if (e.token) at = md.indexOf(e.token);
+  const line = at < 0 ? 0 : md.slice(0, at).split("\n").length;
+  return { text: e.sql && at < 0 ? `${e.text}\n  in: ${e.sql.slice(0, 160)}` : e.text, at: at < 0 ? -1 : md.lastIndexOf("\n", at) + 1, line };
+}
+// Where the `{sql}` chunk with the most of `sql`'s names begins (its first
+// line of SQL); -1 when none shares one.
+function rpChunkOf(md, sql) {
+  const words = (t) => new Set((t.match(/[A-Za-z_][\w]{2,}/g) || []).map((w) => w.toLowerCase()).filter((w) => !SQL_KW.test(w) && !/^(double|varchar|bigint|integer|boolean|date|timestamp)$/.test(w)));
+  const want = words(sql);
+  let best = -1,
+    score = 0;
+  for (const m of md.matchAll(/^```\{sql[^}]*\}[^\n]*\n((?:#\|[^\n]*\n)*)([\s\S]*?)^```/gm)) {
+    const have = words(m[2]);
+    const n = [...want].filter((w) => have.has(w)).length;
+    if (n > score) {
+      score = n;
+      best = m.index + m[0].indexOf("\n") + 1 + m[1].length;
+    }
+  }
+  return best;
+}
+// The report's own checks (an unknown @fig-/@tbl- reference, chunk option
+// or footnote), each with the token to find in the text.
+function rpWarnings(md) {
+  let list = [];
+  try {
+    list = JSON.parse(report_warnings(md));
+  } catch (_) {}
+  return list.map((text) => {
+    const m = /(@[\w-]+|#\| ?[\w-]+|\[\^[^\]]+\]:?)/.exec(text.replace(/^[\w/-]+: /, ""));
+    return { text, token: m ? m[1] : "" };
+  });
+}
 function rpErrors(errors) {
   const ul = $("rp-errors");
   ul.replaceChildren(
-    ...errors.map((t) => {
+    ...errors.map((e) => {
       const li = document.createElement("li");
-      li.textContent = t;
+      if (e.at < 0) li.textContent = e.text;
+      else {
+        // its line, a click away
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "rp-line";
+        b.textContent = `line ${e.line}`;
+        b.title = "Show this line in the source";
+        b.onclick = () => {
+          caretTo($("rp-src"), $("rp-hl"), e.at);
+          rpHL();
+        };
+        li.append(b, " ", e.text);
+      }
       return li;
     }),
   );
   ul.hidden = !errors.length;
+}
+// ---- scroll sync (#1479 P5): the source's headings ↔ where they landed ----
+// The report's `#` and `##` headings (outside front matter and code
+// fences): [{at, text}].
+function rpHeadings(md) {
+  const out = [];
+  let at = 0,
+    fence = false,
+    front = /^---\s*$/.test(md.split("\n", 1)[0]);
+  md.split("\n").forEach((l, i) => {
+    if (front) {
+      if (i > 0 && /^(---|\.\.\.)\s*$/.test(l)) front = false;
+    } else if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    else if (!fence) {
+      const m = /^(#{1,2})\s+(.*?)\s*#*\s*$/.exec(l);
+      if (m) out.push({ at, text: m[2] });
+    }
+    at += l.length + 1;
+  });
+  return out;
+}
+// Each heading with the mark the typesetter left for it ({page, y}), paired
+// in order by their text; one without (a heading the document doesn't show)
+// is left out, as is a mark of the document's own (Notes).
+function rpPair(heads, marks) {
+  const norm = (t) => String(t).replace(/[*_`~[\]()\\]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const out = [];
+  let j = 0;
+  for (const h of heads) {
+    const k = marks.findIndex((m, i) => i >= j && norm(m.text) === norm(h.text));
+    if (k < 0) continue;
+    out.push({ at: h.at, page: marks[k].page, y: marks[k].y });
+    j = k + 1;
+  }
+  return out;
+}
+// The cursor's heading: its place on the pages scrolls into view (once per
+// heading: typing under it doesn't pull the pages back).
+function rpScrollToCaret() {
+  const marks = rp.marks || [];
+  const pos = $("rp-src").selectionStart;
+  let k = -1;
+  marks.forEach((x, i) => {
+    if (x.at <= pos) k = i;
+  });
+  if (k < 0 || k === rp.synced) return;
+  rp.synced = k;
+  const m = marks[k];
+  const page = $("rp-pages").children[m.page - 1];
+  if (!page) return;
+  const r = page.getBoundingClientRect();
+  // below the sticky header and the bar over the pages
+  const over = 57 + document.querySelector(".rp-viewbar").offsetHeight + 12;
+  window.scrollTo({ top: Math.max(0, window.scrollY + r.top + m.y * r.height - over), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+// A click on a page puts the cursor at the source of the heading above it.
+function rpJumpFromPage(ev) {
+  const page = ev.target.closest?.(".rp-page");
+  if (!page || ev.target.closest("a")) return;
+  const n = Number(page.dataset.n);
+  const r = page.getBoundingClientRect();
+  const y = (ev.clientY - r.top) / r.height;
+  const marks = rp.marks || [];
+  let k = -1;
+  marks.forEach((x, i) => {
+    if (x.page < n || (x.page === n && x.y <= y + 0.01)) k = i;
+  });
+  if (k < 0) return;
+  rp.synced = k;
+  caretTo($("rp-src"), $("rp-hl"), marks[k].at);
+  rpHL();
 }
 function rpSay(t) {
   $("rp-status").textContent = t;
@@ -6204,6 +6343,42 @@ async function rpPdf() {
     btn.textContent = was;
   }
 }
+// The paper, chosen in the bar: the front matter's `paper:` (top level or
+// under `format:`) set, or added — an edit of the text, undoable.
+function rpSetPaper(paper) {
+  const ta = $("rp-src");
+  const md = ta.value;
+  const lines = md.split("\n");
+  let from = -1,
+    to = -1,
+    text = "";
+  if (/^---\s*$/.test(lines[0])) {
+    const end = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(l));
+    if (end > 0) {
+      const off = (i) => lines.slice(0, i).reduce((n, l) => n + l.length + 1, 0);
+      const i = lines.findIndex((l, k) => k > 0 && k < end && /^\s*paper\s*:/.test(l));
+      if (i > 0) {
+        from = off(i);
+        to = from + lines[i].length;
+        text = lines[i].replace(/:.*$/, `: ${paper}`);
+      } else {
+        from = to = off(end);
+        text = `paper: ${paper}\n`;
+      }
+    }
+  }
+  if (from < 0) {
+    from = to = 0;
+    text = `---\npaper: ${paper}\n---\n`;
+  }
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(from, to);
+  // as typed: the browser's undo has it; else replaced
+  if (!document.execCommand?.("insertText", false, text)) {
+    ta.setRangeText(text, from, to, "end");
+    ta.dispatchEvent(new Event("input"));
+  }
+}
 // saved as the builder saves: in this browser, under the report's title
 function rpSave() {
   const md = $("rp-src").value;
@@ -6229,6 +6404,9 @@ function wireReports() {
     $("rp-hl").scrollTop = ta.scrollTop;
     $("rp-hl").scrollLeft = ta.scrollLeft;
   });
+  for (const ev of ["click", "keyup"]) ta.addEventListener(ev, rpScrollToCaret);
+  $("rp-pages").addEventListener("click", rpJumpFromPage);
+  $("rp-paper").onchange = () => rpSetPaper($("rp-paper").value);
   $("rp-pick").onchange = () => {
     const r = rpList().find((x) => x.key === $("rp-pick").value);
     if (r) rpLoad(r.key, r.sql);

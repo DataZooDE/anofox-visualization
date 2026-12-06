@@ -58,14 +58,15 @@ pub fn typeset(script: &str, results: &str, today: &str) -> Result<Vec<u8>, JsVa
     guarded(|| anofox_visualization::report_pdf::pdf(&doc_of(script, results, today)?))
 }
 
-/// The same document's pages as SVG, JSON `["<svg…>", …]` (#1479: the
-/// Reports page's live preview). Typst keeps what it laid out last time,
+/// The same document's pages as SVG and where its headings landed, JSON
+/// `{"pages": ["<svg…>", …], "marks": [{"page", "y", "text"}, …]}` (#1479:
+/// the Reports page's live preview and its scroll sync). Typst keeps what it laid out last time,
 /// so an edit re-lays out only what changed.
 #[wasm_bindgen]
 pub fn pages(script: &str, results: &str, today: &str) -> Result<String, JsValue> {
     guarded(|| {
         let doc = doc_of(script, results, today)?;
         let pages = anofox_visualization::report_pdf::svg_pages(&doc)?;
-        Ok(serde_json::to_string(&pages).unwrap_or_default())
+        Ok(pages.json().to_string())
     })
 }

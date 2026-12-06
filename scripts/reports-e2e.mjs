@@ -7,7 +7,8 @@
 // Checks: reports.html opens a report with its pages; typing a long
 // paragraph moves the page break (one page → two); a failing chunk is listed
 // under Problems while the pages stay; Download gives a PDF; Save keeps the
-// report (it is listed as yours); `format: slides` makes 16:9 slides.
+// report (it is listed as yours); `format: slides` makes 16:9 slides;
+// problems at their line, scroll sync, the paper picker (P5).
 import { createRequire } from "module";
 import { readFileSync } from "fs";
 
@@ -65,6 +66,41 @@ try {
   await typeAt(end, "\n```{sql}\nSELECT nope::METRIC FROM no_such_table\n```\n");
   check(await until(() => !document.querySelector("#rp-errors").hidden && /no_such_table/.test(document.querySelector("#rp-errors").textContent)), "a failing chunk is listed under the pages");
   check((await pages()) >= 1, "… and the pages stay");
+  // #1479 P5: a problem at its line — a click puts the cursor there
+  const lineAt = () => p.evaluate(() => {
+    const t = document.querySelector("#rp-src");
+    return t.value.slice(t.selectionStart, t.selectionStart + 40);
+  });
+  const lineBtn = await p.$("#rp-errors .rp-line");
+  check(!!lineBtn, "… at its line");
+  if (lineBtn) {
+    await lineBtn.click();
+    check((await lineAt()).startsWith("SELECT nope"), `… a click puts the cursor there (${JSON.stringify(await lineAt())})`);
+  }
+  // the report's own checks too: a reference to no chunk
+  await typeAt((await p.inputValue("#rp-src")).length, "\nSee @fig-nothing here.\n");
+  check(await until(() => [...document.querySelectorAll("#rp-errors li")].some((li) => /unknown-ref/.test(li.textContent) && li.querySelector(".rp-line"))), "an unknown @fig- reference is listed at its line");
+
+  // scroll sync: a click on the last page puts the cursor at the heading
+  // above it; the cursor at the first heading scrolls the pages back up
+  const last = await p.$("#rp-pages .rp-page:last-child");
+  await last.scrollIntoViewIfNeeded();
+  const lb = await last.boundingBox();
+  await p.mouse.click(lb.x + lb.width / 2, lb.y + lb.height * 0.9);
+  check(/^#{1,2} /.test(await lineAt()), `a click on a page puts the cursor at its heading (${JSON.stringify(await lineAt())})`);
+  const down = await p.evaluate(() => window.scrollY);
+  const first = (await p.inputValue("#rp-src")).search(/^# /m);
+  await p.evaluate((i) => {
+    const t = document.querySelector("#rp-src");
+    t.focus({ preventScroll: true });
+    t.setSelectionRange(i, i);
+  }, first);
+  await p.keyboard.press("End");
+  check(await until((d) => window.scrollY < d - 200, down), "the cursor at the first heading scrolls the pages up to it");
+
+  // the paper, chosen in the bar: front matter, then the pages
+  await p.selectOption("#rp-paper", "us-letter");
+  check(await until(() => /^---\n[\s\S]*?\npaper: us-letter\n[\s\S]*?---/.test(document.querySelector("#rp-src").value) && /US Letter/.test(document.querySelector("#rp-count").textContent)), "choosing the paper writes paper: and lays the pages out on it");
 
   const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.click("#rp-pdf")]);
   const bytes = readFileSync(await dl.path());
