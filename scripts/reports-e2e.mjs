@@ -8,7 +8,8 @@
 // paragraph moves the page break (one page → two); a failing chunk is listed
 // under Problems while the pages stay; Download gives a PDF; Save keeps the
 // report (it is listed as yours); `format: slides` makes 16:9 slides;
-// problems at their line, scroll sync, the paper picker (P5).
+// problems at their line, scroll sync, the paper picker (P5); citations
+// and a References part (#1468 R4).
 import { createRequire } from "module";
 import { readFileSync } from "fs";
 
@@ -113,6 +114,13 @@ try {
   // the paper, chosen in the bar: front matter, then the pages
   await p.selectOption("#rp-paper", "us-letter");
   check(await until(() => /^---\n[\s\S]*?\npaper: us-letter\n[\s\S]*?---/.test(document.querySelector("#rp-src").value) && /US Letter/.test(document.querySelector("#rp-count").textContent)), "choosing the paper writes paper: and lays the pages out on it");
+
+  // #1468 R4: citations — a ```{=bibtex} block, [@key] formatted, a
+  // References part; a key in no bibliography listed at its line
+  await typeAt((await p.inputValue("#rp-src")).length, "\nCalls help [@smith2020, p. 3] but not [@nobody].\n\n```{=bibtex}\n@book{smith2020, author = {Smith, Ann}, title = {Care}, publisher = {Acme}, year = {2020}}\n```\n");
+  check(await until(() => /(^|\|)References(\||$)/.test(document.querySelector("#rp-pages").dataset.parts || "")), "a citation adds a References part to the pages");
+  check(await until(() => [...document.querySelectorAll("#rp-errors li")].some((li) => /unknown-citation: @nobody/.test(li.textContent) && li.querySelector(".rp-line"))), "… a key in no bibliography is listed at its line");
+  check(!/citations-off/.test(await p.textContent("#rp-errors")), "… formatted here, not left as written");
 
   const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.click("#rp-pdf")]);
   const bytes = readFileSync(await dl.path());

@@ -26,6 +26,7 @@ pub mod agent;
 mod boxstats;
 pub mod canonical;
 mod chart_frames;
+pub mod cite;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 pub mod contract;
