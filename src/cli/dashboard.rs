@@ -54,6 +54,9 @@ const USAGE: &str = "usage:\n  \
      dashboard <file.sql|report.md> out.pdf [--paper P] [--theme T] [--data <dir>]\n  \
                                              a story or report as a paginated PDF, typeset\n  \
                                              in-process (P: a4, us-letter, a5, …; default a4)\n  \
+     dashboard <file.sql|report.md> out.docx [--paper P] [--data <dir>]\n  \
+                                             the same document for Word (charts as\n  \
+                                             pictures, tables as Word tables)\n  \
      dashboard --svg <file.sql> [out.svg] [--theme T] [--dark] [--width N] [--data <dir>]\n  \
                                              render the whole dashboard headless to one SVG\n  \
                                              (--basemap <json|file>: options.basemap's tiles\n  \
@@ -678,7 +681,8 @@ fn cmd_publish(args: &[String]) {
 /// the script's own `::THEME` wins over `--theme`; `--dark` picks the dark
 /// variant of a theme that follows the viewer; `--data` sets `anofox_data`
 /// (a locked server's `options.data`). An `out.pdf` typesets it as a
-/// paginated document instead (#1468 R3, feature `pdf`; `--paper`).
+/// paginated document instead (#1468 R3, feature `pdf`; `--paper`), an
+/// `out.docx` writes it for Word (R7).
 fn cmd_render(args: &[String]) {
     let mut pos: Vec<String> = Vec::new();
     let mut theme_arg: Option<String> = None;
@@ -713,8 +717,10 @@ fn cmd_render(args: &[String]) {
     }
     let asset_root = dashboard_assets_root(Path::new(&path));
 
-    // #1468 R3: `out.pdf` typesets it as a paginated document
-    if out.to_ascii_lowercase().ends_with(".pdf") {
+    // #1468 R3: `out.pdf` typesets it as a paginated document; R7:
+    // `out.docx` writes the same document for Word
+    let lower = out.to_ascii_lowercase();
+    if lower.ends_with(".pdf") || lower.ends_with(".docx") {
         let o = dashboard::DashboardOptions {
             theme: theme_arg,
             variant,
@@ -736,7 +742,7 @@ fn cmd_render(args: &[String]) {
             if !paper.is_empty() {
                 doc.paper = paper;
             }
-            write_pdf(&doc, &out).map(|size| (doc.blocks.len(), size))
+            write_doc(&doc, &out).map(|size| (doc.blocks.len(), size))
         });
         match done {
             Ok((n, size)) => println!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024)),
@@ -759,17 +765,22 @@ fn cmd_render(args: &[String]) {
     println!("wrote {out} ({n} panels) — open it in a browser");
 }
 
-/// Typeset `doc` and write it to `out`; its size in bytes.
+/// Write `doc` to `out`: typeset as a PDF, or a Word file for `.docx`
+/// (#1468 R7); its size in bytes.
 #[cfg(feature = "pdf")]
-fn write_pdf(doc: &crate::report_pdf::Doc, out: &str) -> Result<usize, String> {
-    let bytes = crate::report_pdf::pdf(doc)?;
+fn write_doc(doc: &crate::report_pdf::Doc, out: &str) -> Result<usize, String> {
+    let bytes = if out.to_ascii_lowercase().ends_with(".docx") {
+        crate::report_docx::docx(doc)?
+    } else {
+        crate::report_pdf::pdf(doc)?
+    };
     std::fs::write(out, &bytes).map_err(|e| format!("write: {e}"))?;
     Ok(bytes.len())
 }
 
 #[cfg(not(feature = "pdf"))]
-fn write_pdf(_: &crate::report_pdf::Doc, _: &str) -> Result<usize, String> {
-    Err("this build has no PDF output (build with `--features pdf`)".into())
+fn write_doc(_: &crate::report_pdf::Doc, _: &str) -> Result<usize, String> {
+    Err("this build has no PDF or Word output (build with `--features pdf`)".into())
 }
 
 /// A queued marker's prefix (#1345), in place of a panel's ready HTML:

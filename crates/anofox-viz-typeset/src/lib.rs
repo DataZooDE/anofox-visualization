@@ -85,3 +85,10 @@ pub fn report_warnings(md: &str) -> String {
     serde_json::to_string(&anofox_visualization::report::md_to_dashboard(md).warnings)
         .unwrap_or_default()
 }
+
+/// The same document for Word, a `.docx` (#1468 R7: the Reports page's
+/// ⤓ Word).
+#[wasm_bindgen]
+pub fn docx(script: &str, results: &str, today: &str) -> Result<Vec<u8>, JsValue> {
+    guarded(|| anofox_visualization::report_docx::docx(&doc_of(script, results, today)?))
+}

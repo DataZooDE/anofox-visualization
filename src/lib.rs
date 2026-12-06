@@ -58,6 +58,8 @@ pub mod period;
 #[cfg(any(feature = "plugins", feature = "wasm"))]
 pub mod plugin;
 pub mod report;
+#[cfg(feature = "pdf")]
+pub mod report_docx;
 pub mod report_pdf;
 pub mod roles;
 pub mod sql;
