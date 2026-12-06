@@ -233,8 +233,10 @@ body.mode-explore .workspace{display:none}
    the report — no dashboard sidebar, toolbar or dashboard header actions */
 body.reports-app .sidebar,body.reports-app .side-resizer,body.reports-app .side-scrim,body.reports-app .toolbar,
 body.reports-app #share,body.reports-app #views,body.reports-app #dlhtml,body.reports-app #dlpdf,body.reports-app #refresh,body.reports-app #astables-toggle{display:none !important}
-body.reports-app .to-dashboards{display:inline-flex;align-items:center;text-decoration:none;font-size:.85rem;padding:.3rem .7rem;border-radius:8px}
 body.reports-app .reports{grid-template-columns:minmax(320px,44%) 1fr}
+/* #1479: reports are off in the dashboard builder unless the installation
+   turns them on (app-config.json "reports": true) */
+body.no-reports #side-new-report,body.no-reports #to-report{display:none !important}
 /* #1479 Reports: source left, the document's pages right */
 body.mode-reports .workspace,body.mode-reports .explore{display:none}
 body.mode-reports .reports{display:grid}
@@ -540,7 +542,6 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
 <header>
   <h1 id="app-brand">anofox-visualization</h1>
   <span class="tag" id="app-tag">Dashboards from SQL</span>
-  <a id="to-dashboards" class="btn2 to-dashboards" href="./" hidden title="The dashboard builder">Dashboards ↗</a>
   <button id="more" class="btn2 icon more-btn" aria-expanded="false" aria-controls="actions" aria-label="More actions" title="more actions">⋯</button>
   <div class="actions" id="actions">
     <button id="share" class="btn2" disabled title="copy a shareable link (the SQL is encoded in the URL)">Share</button>
@@ -570,7 +571,6 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
     <input type="file" id="side-import" accept=".sql,.zip" multiple hidden>
     <nav class="side-nav" id="side-nav"></nav>
     <div id="side-live" class="sr-only" aria-live="polite"></div>
-    <button id="side-reports" class="side-explore" aria-controls="reports">📄 Reports</button>
     <button id="side-explore" class="side-explore">🔍 Explore data</button>
     <footer class="side-foot">
       <span class="side-ver" id="side-ver"></span>
@@ -658,7 +658,6 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
         <div class="rp-viewbar">
           <span id="rp-count" class="rp-count"></span>
           <span id="rp-params" class="rp-params" role="group" aria-label="Report parameters"></span>
-          <button id="rp-builder" class="btn2" type="button" title="Open this report in the dashboard builder (unsaved)">Open in builder</button>
           <button id="rp-pdf" type="button">⤓ PDF</button>
         </div>
         <ul id="rp-errors" class="rp-errors" aria-label="Problems" hidden></ul>

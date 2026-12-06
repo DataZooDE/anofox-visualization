@@ -31,6 +31,8 @@ const check = (cond, m) => (cond ? ok(m) : fail(m));
 
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+// the installation's switch for the builder's report features (#1479)
+await p.addInitScript(() => (window.__anofoxApp = { ...(window.__anofoxApp || {}), reports: true }));
 const errors = [];
 p.on("pageerror", (e) => errors.push(String(e)));
 // type at a character offset of the editor's text
@@ -115,6 +117,20 @@ try {
   check((await p.inputValue("#sql")).startsWith("---\ntitle: Untitled report"), "… with its Markdown in the editor");
   await p.click("#side-new");
   check(await until(() => document.querySelector("#src-kind")?.textContent === "SQL"), "＋ Dashboard: the editor is labelled SQL");
+  // #1479: without the installation's switch the builder has no report features
+  {
+    const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+    const q = await ctx.newPage();
+    await q.goto(base + "?mode=edit");
+    await q.waitForSelector(".dash .panel svg", { timeout: 120000 });
+    const off = await q.evaluate(() => ({
+      body: document.body.classList.contains("no-reports"),
+      plus: getComputedStyle(document.querySelector("#side-new-report")).display === "none",
+      ex: ![...document.querySelectorAll(".side-item .s-name")].some((n) => /How did the regions/.test(n.textContent)),
+    }));
+    check(off.body && off.plus && off.ex, `by default the builder has no report features (${JSON.stringify(off)})`);
+    await ctx.close();
+  }
   check(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 } catch (e) {
   fail(String(e));
