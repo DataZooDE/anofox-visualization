@@ -3193,7 +3193,16 @@ async function boot() {
   const linked = resolveDash(wantDash, EXAMPLES, myDash);
   // no link: what this browser had open last (then its first saved dashboard)
   const found = linked || (hashSql ? null : startDash(lastDash(), EXAMPLES, myDash));
-  if (servedSql != null) {
+  // a report handed over by the Reports page's "Open in builder" (#1479)
+  let handed = null;
+  try {
+    handed = JSON.parse(sessionStorage.getItem("dp_builder_handover") || "null");
+    sessionStorage.removeItem("dp_builder_handover");
+  } catch (_) {}
+  if (handed?.md && servedSql == null) {
+    $("sql").value = handed.md;
+    $("dash-name").value = "";
+  } else if (servedSql != null) {
     $("sql").value = servedSql;
     $("dash-name").value = served.title || "Dashboard";
   } else if (hashSql) {
@@ -6017,9 +6026,48 @@ function rpRenderSoon(ms = 500) {
 }
 const rpRows = (r) => (typeof r === "string" ? JSON.parse(r) : r);
 const rpToday = () => new Date().toLocaleDateString(document.documentElement.lang || undefined, { year: "numeric", month: "long", day: "numeric" });
+// The report's parameters (`params:` → `-- @param name [a, b] = a`), each
+// with the value chosen in the bar (else its default) — set as variables
+// before its SQL runs, as a server binds them (#1479 P5).
+function rpParams(script) {
+  const out = [];
+  for (const m of script.matchAll(/^--\s*@param\s+([A-Za-z_]\w*)\s*\[([^\]]*)\]\s*(?:=\s*(.*))?$/gm)) {
+    const opts = m[2].split(",").map((s) => s.trim()).filter(Boolean);
+    const def = (m[3] || "").trim() || opts[0] || "";
+    const chosen = rp.params?.[m[1]];
+    out.push({ name: m[1], opts, value: opts.includes(chosen) ? chosen : def });
+  }
+  return out;
+}
+function rpParamBar(params) {
+  const bar = $("rp-params");
+  const key = JSON.stringify(params.map((p) => [p.name, p.opts]));
+  if (bar.dataset.key !== key) {
+    bar.dataset.key = key;
+    bar.replaceChildren(
+      ...params.map((p) => {
+        const l = document.createElement("label");
+        const sel = document.createElement("select");
+        sel.dataset.param = p.name;
+        for (const o of p.opts) sel.append(new Option(o, o));
+        sel.onchange = () => {
+          rp.params = { ...rp.params, [p.name]: sel.value };
+          rpRenderSoon(0);
+        };
+        l.append(p.name, sel);
+        return l;
+      }),
+    );
+  }
+  for (const p of params) {
+    const sel = bar.querySelector(`select[data-param="${p.name}"]`);
+    if (sel && sel.value !== p.value) sel.value = p.value;
+  }
+}
 // the results of the report's statements, run as needed → {sql: rows}
-async function rpResults(stmts, tok, errors) {
-  const setup = stmts.filter((s) => s.setup).map((s) => s.sql);
+async function rpResults(stmts, tok, errors, params = []) {
+  const sets = params.map((p) => `SET VARIABLE ${p.name} = '${p.value.replace(/'/g, "''")}'`);
+  const setup = [...sets, ...stmts.filter((s) => s.setup).map((s) => s.sql)];
   const key = setup.join("\n;\n");
   if (key !== rp.setupKey) {
     rp.results.clear();
@@ -6065,7 +6113,9 @@ async function rpRender() {
   }
   const errors = [];
   rpSay(rp.setupKey === null ? "running the SQL…" : "");
-  const results = await rpResults(stmts, tok, errors);
+  const params = rpParams(script);
+  rpParamBar(params);
+  const results = await rpResults(stmts, tok, errors, params);
   if (!results) return;
   let ts;
   try {
@@ -6188,6 +6238,13 @@ function wireReports() {
   // dashboard stays as it is (one way: a report doesn't turn back)
   $("to-report").onclick = () => rpGo(dashboard_to_report($("sql").value), "made from the dashboard — not saved yet (Ctrl/⌘+S)");
   $("rp-save").onclick = rpSave;
+  // the report in the builder, unsaved (this tab only)
+  $("rp-builder").onclick = () => {
+    try {
+      sessionStorage.setItem("dp_builder_handover", JSON.stringify({ md: $("rp-src").value }));
+    } catch (_) {}
+    location.href = "./?mode=edit";
+  };
   $("rp-pdf").onclick = rpPdf;
 }
 

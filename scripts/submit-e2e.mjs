@@ -97,7 +97,9 @@ async function serve() {
   p.stdin.write(`LOAD ${sqlStr(ext)};\nSELECT anofox_serve_dashboards(${sqlStr(dashDir)}, ${port}, ${sqlStr(JSON.stringify(opts))});\n`);
   for (let i = 0; i < 100; i++) {
     try {
-      if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) return { proc: p, log: () => log };
+      const r = await fetch(`http://127.0.0.1:${port}/healthz`);
+      await r.arrayBuffer(); // read it (an unread body can crash undici)
+      if (r.ok) return { proc: p, log: () => log };
     } catch (_) {}
     if (p.exitCode != null) break;
     await sleep(100);
@@ -319,7 +321,11 @@ try {
     try {
       for (let i = 0; i < 100; i++) {
         try {
-          if ((await fetch(`http://127.0.0.1:${staticPort}/`)).ok) break;
+          // read the body: an unread one, its connection closed by the
+          // server, crashes Node's fetch (undici: assert(!this.paused))
+          const r = await fetch(`http://127.0.0.1:${staticPort}/`);
+          await r.arrayBuffer();
+          if (r.ok) break;
         } catch (_) {}
         await sleep(100);
       }

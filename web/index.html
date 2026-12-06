@@ -247,6 +247,9 @@ body.mode-reports #run,body.mode-reports #save,body.mode-reports #cols,body.mode
 .rp-view{min-width:0;display:flex;flex-direction:column;align-items:center;gap:.8rem;padding:1rem 1.2rem 3rem;background:var(--ui-tint-2)}
 .rp-viewbar{position:sticky;top:57px;z-index:2;align-self:stretch;display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.4rem .2rem;background:inherit}
 .rp-count{font-size:.8rem;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.rp-params{display:flex;gap:.6rem;flex-wrap:wrap;margin-right:auto;font-size:.82rem}
+.rp-params label{display:flex;align-items:center;gap:.3rem}
+.rp-params select{padding:.2rem .3rem;border-radius:6px}
 .rp-pages{display:flex;flex-direction:column;align-items:center;gap:1.1rem;width:100%}
 .rp-page{width:min(100%,820px);box-shadow:var(--ui-shadow-hi);position:relative}
 .rp-page svg{display:block;width:100%;height:auto}
@@ -654,6 +657,8 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
       <div class="rp-view">
         <div class="rp-viewbar">
           <span id="rp-count" class="rp-count"></span>
+          <span id="rp-params" class="rp-params" role="group" aria-label="Report parameters"></span>
+          <button id="rp-builder" class="btn2" type="button" title="Open this report in the dashboard builder (unsaved)">Open in builder</button>
           <button id="rp-pdf" type="button">⤓ PDF</button>
         </div>
         <ul id="rp-errors" class="rp-errors" aria-label="Problems" hidden></ul>
