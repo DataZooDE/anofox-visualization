@@ -96,6 +96,10 @@ pub struct Panel {
     /// locked server runs this setup statement once per input and shares the
     /// result. See [`materialize`].
     pub materialize: bool,
+    /// A `-- @appendix` line directly above a `::TAB` statement (#1468 R5):
+    /// the part is an appendix, which a typeset document (PDF, slides)
+    /// doesn't number. See [`appendix_line`].
+    pub appendix: bool,
     /// The `-- @requires` of the `::TAB` / `::SUBTAB` whose section the
     /// statement is in (a `::SUBTAB` statement: its `::TAB`'s), see
     /// [`section_requires`]. A tab whose own requirements are not met is
@@ -359,6 +363,15 @@ pub fn lateral_alias_hint(err: &str, source: &str) -> Option<String> {
     ))
 }
 
+/// Is there a `-- @appendix` line directly above the statement (#1468 R5)?
+/// Parsed like `-- @materialize`.
+pub fn appendix_line(raw: &str) -> bool {
+    raw.lines()
+        .filter_map(|l| l.trim().strip_prefix("--"))
+        .filter_map(|l| l.trim().strip_prefix("@appendix"))
+        .any(|rest| rest.trim().is_empty())
+}
+
 fn plan_statements(script: &str) -> Vec<Panel> {
     split_statements(script)
         .into_iter()
@@ -369,6 +382,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
             let lint_allow = lint_allow::parse(&raw);
             let name = name::parse(&raw);
             let materialize = materialize::parse(&raw);
+            let appendix = appendix_line(&raw);
             let clean = strip_comments(&raw);
             let clean = normalize_role_alias(clean.trim()).into_owned();
             let stmt = clean.trim();
@@ -382,6 +396,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                 panel.lint_allow = lint_allow;
                 panel.name = name;
                 panel.materialize = materialize;
+                panel.appendix = appendix;
                 return Some(panel);
             }
             let (sql, roles, names) = rewrite(stmt);
@@ -405,6 +420,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     lint_allow,
                     name,
                     materialize,
+                    appendix,
                     tab_requires: Vec::new(),
                     tabs: Vec::new(),
                     view: None,
@@ -425,6 +441,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     lint_allow,
                     name,
                     materialize,
+                    appendix,
                     tab_requires: Vec::new(),
                     tabs: Vec::new(),
                     view: None,

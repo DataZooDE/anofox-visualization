@@ -33,6 +33,16 @@ impl DataProvider for Rows {
                 ("c1".into(), vec![Value::Str("caption".into())]),
             ]);
         }
+        if sql.contains("'Appendix A: Data'") {
+            return text("Appendix A: Data");
+        }
+        if sql.contains("'Careful.'") {
+            return Ok(vec![
+                ("c0".into(), vec![Value::Str("Careful.".into())]),
+                ("c1".into(), vec![Value::Str("warning".into())]),
+                ("c2".into(), vec![Value::Str("Mind".into())]),
+            ]);
+        }
         if sql.contains("customers") {
             return Ok(vec![
                 ("c0".into(), vec![Value::Float(6000.0)]),
@@ -66,7 +76,10 @@ SELECT '**Figure 1.** Revenue'::MARKDOWN, 'caption'::MARKDOWN_STYLE;
 SELECT 6000::METRIC, 'customers'::LABEL;
 SELECT 'Detail'::SUBTAB;
 -- @name tbl-n
-SELECT region, revenue::MONEY, 1::TABLE FROM t;";
+SELECT region, revenue::MONEY, 1::TABLE FROM t;
+SELECT 'Careful.'::MARKDOWN, 'warning'::CALLOUT, 'Mind'::TITLE;
+-- @appendix
+SELECT 'Appendix A: Data'::TAB;";
 
 #[test]
 fn a_script_reads_as_a_document() {
@@ -85,11 +98,13 @@ fn a_script_reads_as_a_document() {
             Block::Figure { .. } => "figure",
             Block::Table { .. } => "table",
             Block::Note(_) => "note",
+            Block::Callout { .. } => "callout",
+            Block::Appendix(_) => "appendix",
         })
         .collect();
     assert_eq!(
         kinds,
-        ["part", "prose", "figure", "kpi", "section", "table"],
+        ["part", "prose", "figure", "kpi", "section", "table", "callout", "appendix"],
         "{:#?}",
         doc.blocks
     );
@@ -111,6 +126,11 @@ fn a_script_reads_as_a_document() {
     assert_eq!(name.as_deref(), Some("tbl-n"));
     assert_eq!(text.rows.len(), 3);
     assert_eq!(text.numeric.last(), Some(&true));
+    // #1468 R5: a ::CALLOUT box keeps its kind and title
+    let Block::Callout { kind, title, .. } = &doc.blocks[6] else {
+        panic!()
+    };
+    assert_eq!((kind.as_str(), title.as_deref()), ("warning", Some("Mind")));
 }
 
 /// The whole path a server export takes, to the PDF bytes.
