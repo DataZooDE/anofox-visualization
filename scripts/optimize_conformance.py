@@ -53,11 +53,13 @@ from conformance_lib import check as _check, ext_path, parser, run_all, run_duck
 SETUP = """
 -- packing / waves: 12 cartons, 10 units per container or wave
 CREATE TABLE items AS
-SELECT i AS item, (2 + (i * 5) % 7)::DOUBLE AS size, (1 + (i * 3) % 4)::DOUBLE AS priority
+SELECT i AS item, (2 + (i * 5) % 7)::DOUBLE AS size, (1 + (i * 3) % 4)::DOUBLE AS priority,
+       (1 + (i * 3) % 5)::DOUBLE AS weight  -- a second size (vector packing: 8 per container)
 FROM range(1, 13) t(i);
 -- knapsack: 10 shipments, 20 kg on the cheap carrier
 CREATE TABLE ship AS
-SELECT i AS item, (3 + (i * 7) % 11)::DOUBLE AS value, (2 + (i * 5) % 6)::DOUBLE AS weight
+SELECT i AS item, (3 + (i * 7) % 11)::DOUBLE AS value, (2 + (i * 5) % 6)::DOUBLE AS weight,
+       (1 + (i * 4) % 5)::DOUBLE AS vol  -- a second dimension (12 m³)
 FROM range(1, 11) t(i);
 -- sequencing: 7 stops on a small map (lon/lat), setup = straight-line distance
 CREATE TABLE stops AS
@@ -97,6 +99,12 @@ CREATE MACRO cov() AS (
 
 # family → (arguments, documented return type, objective fields)
 FAMILIES = {
+    # v2026.12.05: several sizes per item (size, weight), one capacity each
+    "pack_vector": ("(SELECT list([size, weight] ORDER BY item) FROM items), [10.0, 8.0]",
+                    'STRUCT(bins_used UBIGINT, "assignment" UBIGINT[], loads DOUBLE[][])', ["bins_used"]),
+    # v2026.12.05: several weights per shipment (kg, volume), one capacity each
+    "knapsack_md": ("(SELECT list(value ORDER BY item) FROM ship), (SELECT list([weight, vol] ORDER BY item) FROM ship), [20.0, 12.0]",
+                    "STRUCT(selected BOOLEAN[], total_value DOUBLE, total_weight DOUBLE[])", ["total_value"]),
     "pack": ("(SELECT list(size ORDER BY item) FROM items), 10.0",
              'STRUCT(bins_used UBIGINT, "assignment" UBIGINT[])', ["bins_used"]),
     "knapsack": ("(SELECT list(value ORDER BY item) FROM ship), (SELECT list(weight ORDER BY item) FROM ship), 20.0",
@@ -113,13 +121,19 @@ FAMILIES = {
     "assortment_recapture": ("(SELECT list(margin ORDER BY product) FROM prods), "
                              "(SELECT list(demand ORDER BY product) FROM prods), subst(), 3",
                              "STRUCT(listed BOOLEAN[], captured_margin DOUBLE)", ["captured_margin"]),
+    # v2026.12.05: what delisting does to demand is an argument (the
+    # recapture family became 'recapture' here)
     "assortment": ("(SELECT list(margin ORDER BY product) FROM prods), "
-                   "(SELECT list(demand ORDER BY product) FROM prods), subst(), 3",
-                   "STRUCT(listed BOOLEAN[], captured_margin DOUBLE)", ["captured_margin"]),
+                   "(SELECT list(demand ORDER BY product) FROM prods), subst(), 3, 'cannibalize'",
+                   "STRUCT(listed BOOLEAN[], captured_margin DOUBLE, demand_on_delist VARCHAR)", ["captured_margin"]),
     "portfolio": ("(SELECT list(ret ORDER BY asset) FROM assets), cov(), 3, 0.5",
                   "STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE)",
                   ["expected_return", "volatility", "sharpe"]),
 }
+# Families anofox_optimize v2026.12.05 added whose output schemas anofox_plot
+# doesn't draw yet (#1483: choice, plan, flow): listed as pending, not failed,
+# until that issue adds their recipes.
+PENDING = {"mckp": "choice", "lotsize": "plan", "transport": "flow"}
 # Not solvers: a matrix helper and the build id.
 HELPERS = {"anofox_optimize_matrix_from_triples", "anofox_optimize_version"}
 
@@ -161,17 +175,34 @@ INVARIANTS = {
          "abs(s.total_weighted_tardiness - (SELECT sum(w * greatest(e - due, 0)) FROM gantt)) < 1e-6"),
     ],
     "assortment": [
-        ("at most 3 listed", "len(list_filter(s.listed, x -> x)) BETWEEN 1 AND 3"),
+        ("at most 3 listed", "len(list_filter(s.listed, lambda x: x)) BETWEEN 1 AND 3"),
     ],
     "portfolio": [
         ("weights sum to 1", "abs(list_sum(s.weights) - 1) < 1e-6"),
         ("at most 3 holdings, each ≤ 50 %",
-         "len(list_filter(s.weights, x -> x > 1e-9)) <= 3 AND list_max(s.weights) <= 0.5 + 1e-9"),
+         "len(list_filter(s.weights, lambda x: x > 1e-9)) <= 3 AND list_max(s.weights) <= 0.5 + 1e-9"),
         ("expected_return = Σ weight · return",
          "abs(s.expected_return - list_dot_product(s.weights, (SELECT list(ret ORDER BY asset) FROM assets))) < 1e-6"),
     ],
 }
 INVARIANTS["assortment_recapture"] = INVARIANTS["assortment"]
+INVARIANTS["pack_vector"] = [
+    ("bins numbered ob() .. bins_used - 1 + ob()",
+     "s.bins_used = list_max(s.assignment) + 1 - ob() AND list_min(s.assignment) = ob()"),
+    ("every bin within both capacities",
+     "(SELECT max(a) <= 10 AND max(b) <= 8 FROM (SELECT sum(i.size) a, sum(i.weight) b FROM items i "
+     "GROUP BY s.assignment[i.item]))"),
+    ("loads = Σ sizes per bin",
+     "len(s.loads) = s.bins_used AND abs(list_sum(list_transform(s.loads, lambda l: l[1])) - (SELECT sum(size) FROM items)) < 1e-9"),
+]
+INVARIANTS["knapsack_md"] = [
+    ("total_weight = Σ selected weights ≤ each capacity",
+     "abs(s.total_weight[1] - (SELECT coalesce(sum(weight), 0) FROM ship WHERE s.selected[item])) < 1e-9 "
+     "AND abs(s.total_weight[2] - (SELECT coalesce(sum(vol), 0) FROM ship WHERE s.selected[item])) < 1e-9 "
+     "AND s.total_weight[1] <= 20 AND s.total_weight[2] <= 12"),
+    ("total_value = Σ selected values",
+     "abs(s.total_value - (SELECT coalesce(sum(value), 0) FROM ship WHERE s.selected[item])) < 1e-9"),
+]
 
 # The schedule as rows: start/end of each job along the returned order.
 GANTT = """
@@ -206,6 +237,10 @@ def role_svg(cols: list[tuple[str, str]], src: str, order: str, w: int = 640, h:
 
 def view_sql(fam: str) -> str:
     """The family's decision view of the solution in table `sol`."""
+    if fam == "pack_vector":
+        return view_sql("pack")
+    if fam == "knapsack_md":
+        return view_sql("knapsack")
     if fam == "pack":
         return role_svg([("'container ' || (s.assignment[item] + 1 - ob())", "XAXIS"), ("size", "BARCHART_STACKED"),
                          ("'carton ' || lpad(item::VARCHAR, 2, '0')", "CATEGORY"), ("10", "REFLINE")],
@@ -255,8 +290,12 @@ def summary_rows(fam: str, algo: str) -> str:
 def check_sql(name: str, fam: str) -> str:
     """Assert the return type and the invariants; renders an 'ok' SVG."""
     want = FAMILIES[fam][1]
-    # The index lists are UBIGINT before anofox_optimize v2026.10.26 and BIGINT from then on.
-    conds = [(f"returns {want}", f"replace(typeof(s), 'UBIGINT', 'BIGINT') = replace('{want}', 'UBIGINT', 'BIGINT')")] \
+    # The index lists are UBIGINT before anofox_optimize v2026.10.26 and BIGINT from then on;
+    # from v2026.12.05 (contract 2, #1483) a solver may append its certificate
+    # (guarantee, bound, gap) to the struct.
+    got = (f"regexp_replace(replace(typeof(s), 'UBIGINT', 'BIGINT'), "
+           f"', guarantee VARCHAR, bound DOUBLE, gap DOUBLE\\)$', ')')")
+    conds = [(f"returns {want}", f"{got} = replace('{want}', 'UBIGINT', 'BIGINT')")] \
         + INVARIANTS[fam]
     case = " ".join(f"WHEN NOT ({c}) THEN error('{name}: " + m.replace("'", "''") + "')"
                     for m, c in conds)
@@ -352,6 +391,11 @@ def main() -> int:
     names = svg_names(results)
     for key, status, msg, n, c in results:
         print(f"{status:4s} {key:48s} {msg}")
+    pending = [m for m in missing if any(m.startswith(f"anofox_optimize_{f}_") for f in PENDING)]
+    missing = [m for m in missing if m not in pending]
+    for m in pending:
+        fam = next(f for f in PENDING if m.startswith(f"anofox_optimize_{f}_"))
+        print(f"PEND {m}: schema '{PENDING[fam]}', not drawn yet (#1483)")
     for m in missing:
         print(f"MISS {m}: no family recipe in the harness")
     passed = sum(1 for r in results if r[1] == "OK")
