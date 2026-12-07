@@ -69,7 +69,7 @@ How the table was built.
 | **PDF** | `dashboard report.md report.pdf` (`--paper us-letter`), or **⤓ PDF** on the Reports page |
 | **Word** | `dashboard report.md report.docx`, or **⤓ Word**: the same document — charts as pictures, tables as Word tables, a contents list Word fills in |
 | **HTML** | `dashboard report.md report.html`: one self-contained page, a single reading column with its contents |
-| **PowerPoint** | `dashboard report.md deck.pptx`, or **⤓ PowerPoint**: a title slide, a slide per part and section, charts as pictures, real tables; the colours and font of the report's `::THEME`, or your company template with `reference-doc: brand.potx` |
+| **PowerPoint** | `dashboard report.md deck.pptx`, or **⤓ PowerPoint**: a title slide, a slide per part and section, charts as pictures, real tables; the colours and font of the report's `::THEME`, or your company template with `reference-doc: brand.potx`; `::: notes` divs as speaker notes |
 | **Slides** | `format: slides` in the front matter: the PDF becomes 16:9 slides, the HTML a slide deck (→ / ← / F, `#/3`, print a slide a page) |
 
 `-P region=South` renders it for another value of a parameter; each render uses the defaults otherwise. The [dashboard CLI](../../deploy/cli/) needs a build with PDF support (the release binaries have it).
@@ -100,6 +100,7 @@ In the prose:
 - **Footnotes**: `text[^1]` and a line `[^1]: the note`, collected in a *Notes* part.
 - **Citations**, as Pandoc writes them: `[@smith2020]`, `[@smith2020, p. 12]`, `[see @a; @b]`, `[-@smith2020]` (the year only), `@smith2020 shows …`. The works cited are listed in a *References* part. In the browser, put the entries in a ```` ```{=bibtex} ```` block in the report itself.
 - **Callouts**: `::: {.callout-note}` … `:::` — also `tip`, `important`, `warning`, `caution` — with `title="…"`.
+- **Speaker notes**: `::: notes` … `:::` — the notes of the slide it is on, in PowerPoint's presenter view; no page shows them.
 - **Appendices**: `# Data {.appendix}` becomes *Appendix A: Data*, after the References and Notes, without a number.
 - **Raw Typst**: a ```` ```{=typst} ```` block goes into the PDF as written — `#pagebreak()`, `#columns(2)[…]` — and nowhere else.
 

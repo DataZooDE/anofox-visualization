@@ -355,10 +355,20 @@ pub fn render_dashboard_doc(
         doc.blocks
             .push(Block::Note(format!("Filtered: {}", text.join(" · "))));
     }
+    // #1506 P3: speaker notes — the title slide's first, a statement's
+    // after its own blocks (before the next statement's)
+    if let Some(t) = meta.title_notes.clone() {
+        doc.blocks.push(Block::SpeakerNotes(t));
+    }
+    let mut notes: Option<String> = None;
     let mut si = 0;
     while si < steps.len() {
         let step = &steps[si];
         si += 1;
+        if let Some(t) = notes.take() {
+            doc.blocks.push(Block::SpeakerNotes(t));
+        }
+        notes = step.panel.notes.clone();
         let (panel, roles) = (&step.panel, &step.panel.roles);
         let has = |f: &dyn Fn(&Role) -> bool| roles.iter().any(|(_, r)| f(r));
         let Ok(rows) = &step.rows else { continue };
@@ -533,6 +543,9 @@ pub fn render_dashboard_doc(
             name: panel.name.clone(),
             kpi,
         });
+    }
+    if let Some(t) = notes {
+        doc.blocks.push(Block::SpeakerNotes(t));
     }
     Ok(doc)
 }

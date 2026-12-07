@@ -78,6 +78,7 @@ pub fn pptx_with(doc: &Doc, template: Option<&[u8]>) -> Result<Vec<u8>, String> 
             Block::Note(t) => {
                 d.text_block(&[para(vec![run(t, false, true, false)], 0)], 11.0, None)
             }
+            Block::SpeakerNotes(t) => d.speaker_notes(t),
             Block::Callout { kind, title, nodes } => {
                 let mut paras = Vec::new();
                 if let Some(t) = title {
@@ -274,6 +275,8 @@ struct Slide {
     shapes: String,
     images: Vec<(String, Vec<u8>)>,
     title_slide: bool,
+    /// speaker notes (P3, `::: notes`), each a block of lines
+    notes: Vec<String>,
 }
 
 /// Where a slide's blocks go (inches): the slide's size, the content
@@ -445,6 +448,7 @@ impl Deck {
             shapes,
             images: Vec::new(),
             title_slide: false,
+            notes: Vec::new(),
         });
         self.title = title.to_string();
         self.y = self.f.top;
@@ -480,6 +484,14 @@ impl Deck {
             return;
         }
         self.new_slide(t);
+    }
+
+    /// Speaker notes for the slide being filled (the title slide's before
+    /// the first part).
+    fn speaker_notes(&mut self, t: &str) {
+        if let Some(s) = self.slides.last_mut().filter(|_| !t.trim().is_empty()) {
+            s.notes.push(t.trim().to_string());
+        }
     }
 
     fn push(&mut self, shapes: String, h: f64) {
@@ -763,13 +775,46 @@ impl Deck {
             shapes,
             images: Vec::new(),
             title_slide: true,
+            notes: Vec::new(),
         });
     }
 
     /// A slide's part and its relationships part, `layout` the target of
     /// its layout relative to the slide.
-    fn slide_parts(k: usize, s: &Slide, layout: &str) -> [(String, Vec<u8>); 2] {
+    /// With `notes` (the notes master) and notes on the slide, its notes
+    /// page too.
+    fn slide_parts(
+        k: usize,
+        s: &Slide,
+        layout: &str,
+        notes: Option<&NotesMaster>,
+    ) -> Vec<(String, Vec<u8>)> {
         let mut rels = format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/slideLayout\" Target=\"{layout}\"/>");
+        let mut out = Vec::new();
+        if let Some(m) = notes.filter(|_| !s.notes.is_empty()) {
+            rels.push_str(&format!("<Relationship Id=\"rIdNotes\" Type=\"{REL}/notesSlide\" Target=\"../notesSlides/notesSlide{k}.xml\"/>"));
+            let paras: String = s
+                .notes
+                .join("\n\n")
+                .lines()
+                .map(|l| match l.trim() {
+                    "" => "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>".to_string(),
+                    l => format!(
+                        "<a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\"/><a:t>{}</a:t></a:r></a:p>",
+                        esc(l)
+                    ),
+                })
+                .collect();
+            out.push((format!("ppt/notesSlides/notesSlide{k}.xml"), format!(
+                "{HEAD}<p:notes {NS}><p:cSld><p:spTree>{GROUP}\
+<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Slide Image\"/><p:cNvSpPr><a:spLocks noGrp=\"1\" noRot=\"1\" noChangeAspect=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"sldImg\" idx=\"{}\"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>\
+<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Notes\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"body\" idx=\"{}\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{paras}</p:txBody></p:sp>\
+</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>",
+                esc(&m.img_idx), esc(&m.body_idx)).into_bytes()));
+            out.push((format!("ppt/notesSlides/_rels/notesSlide{k}.xml.rels"), format!(
+                "{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/notesMaster\" Target=\"../notesMasters/{}\"/><Relationship Id=\"rId2\" Type=\"{REL}/slide\" Target=\"../slides/slide{k}.xml\"/></Relationships>",
+                m.file).into_bytes()));
+        }
         for (j, (name, _)) in s.images.iter().enumerate() {
             rels.push_str(&format!(
                 "<Relationship Id=\"rIdImg{}\" Type=\"{REL}/image\" Target=\"../media/{name}\"/>",
@@ -777,11 +822,17 @@ impl Deck {
             ));
         }
         rels.push_str("</Relationships>");
-        [
-            (format!("ppt/slides/slide{k}.xml"), format!(
-                "{HEAD}<p:sld {NS}><p:cSld><p:spTree>{GROUP}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", s.shapes).into_bytes()),
-            (format!("ppt/slides/_rels/slide{k}.xml.rels"), rels.into_bytes()),
-        ]
+        out.push((format!("ppt/slides/slide{k}.xml"), format!(
+            "{HEAD}<p:sld {NS}><p:cSld><p:spTree>{GROUP}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", s.shapes).into_bytes()));
+        out.push((
+            format!("ppt/slides/_rels/slide{k}.xml.rels"),
+            rels.into_bytes(),
+        ));
+        out
+    }
+
+    fn has_notes(&self) -> bool {
+        self.slides.iter().any(|s| !s.notes.is_empty())
     }
 
     fn finish(mut self, doc: &Doc) -> Result<Vec<u8>, String> {
@@ -793,6 +844,7 @@ impl Deck {
 
     fn finish_built_in(self, doc: &Doc) -> Result<Vec<u8>, String> {
         let n = self.slides.len();
+        let notes = self.has_notes().then(NotesMaster::ours);
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         let mut ct = format!(
             "{HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
@@ -805,18 +857,32 @@ impl Deck {
 <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>"
         );
         ct.push_str(&slide_overrides(n));
+        if notes.is_some() {
+            ct.push_str(&notes_overrides(
+                &self.slides,
+                Some("/ppt/theme/theme2.xml"),
+            ));
+        }
         ct.push_str("</Types>");
         files.push(("[Content_Types].xml".into(), ct.into_bytes()));
         files.push(("_rels/.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\">\
 <Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"ppt/presentation.xml\"/>\
 <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>").into_bytes()));
         files.push(("docProps/core.xml".into(), core_xml(doc).into_bytes()));
-        files.push(("ppt/presentation.xml".into(), format!("{HEAD}<p:presentation {NS} saveSubsetFonts=\"1\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdM\"/></p:sldMasterIdLst>{}<p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>", sld_ids(n), e(W), e(H)).into_bytes()));
+        files.push(("ppt/presentation.xml".into(), format!("{HEAD}<p:presentation {NS} saveSubsetFonts=\"1\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdM\"/></p:sldMasterIdLst>{}{}<p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>",
+            if notes.is_some() { NOTES_MASTER_ID } else { "" }, sld_ids(n), e(W), e(H)).into_bytes()));
         let mut prels = format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rIdM\" Type=\"{REL}/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"theme/theme1.xml\"/>");
         prels.push_str(&slide_rels(n));
+        if notes.is_some() {
+            prels.push_str(NOTES_MASTER_REL);
+        }
         prels.push_str("</Relationships>");
         files.push(("ppt/_rels/presentation.xml.rels".into(), prels.into_bytes()));
         let l = &self.look;
+        if notes.is_some() {
+            files.extend(notes_master_parts("../theme/theme2.xml"));
+            files.push(("ppt/theme/theme2.xml".into(), theme_xml(l).into_bytes()));
+        }
         files.push(("ppt/slideMasters/slideMaster1.xml".into(), format!("{HEAD}<p:sldMaster {NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rIdL\"/></p:sldLayoutIdLst></p:sldMaster>", l.bg).into_bytes()));
         files.push(("ppt/slideMasters/_rels/slideMaster1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rIdL\" Type=\"{REL}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"../theme/theme1.xml\"/></Relationships>").into_bytes()));
         files.push(("ppt/slideLayouts/slideLayout1.xml".into(), format!("{HEAD}<p:sldLayout {NS} type=\"blank\" preserve=\"1\"><p:cSld name=\"Blank\"><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>").into_bytes()));
@@ -827,6 +893,7 @@ impl Deck {
                 k + 1,
                 &s,
                 "../slideLayouts/slideLayout1.xml",
+                notes.as_ref(),
             ));
             for (name, png) in s.images {
                 files.push((format!("ppt/media/{name}"), png));
@@ -838,6 +905,10 @@ impl Deck {
     /// The template's package with its slides replaced by the deck's.
     fn finish_template(self, doc: &Doc, t: Template) -> Result<Vec<u8>, String> {
         let n = self.slides.len();
+        // speaker notes: on the template's notes master, else on ours
+        let notes = self.has_notes().then(|| t.notes_master.clone());
+        let add_master = matches!(notes, Some(None));
+        let notes = notes.map(|m| m.unwrap_or_else(NotesMaster::ours));
         let dropped = |name: &str| {
             name.starts_with("ppt/slides/")
                 || name.starts_with("ppt/notesSlides/")
@@ -868,6 +939,14 @@ impl Deck {
                             1,
                         );
                     }
+                    if notes.is_some() {
+                        let theme = add_master.then_some("/ppt/theme/anofox-notes-theme.xml");
+                        let mut o = notes_overrides(&self.slides, theme);
+                        if !add_master {
+                            o = o.replace(&notes_master_override(), "");
+                        }
+                        ct = ct.replacen("</Types>", &format!("{o}</Types>"), 1);
+                    }
                     if !have_core && !ct.contains("/docProps/core.xml") {
                         ct = ct.replacen("</Types>", "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>", 1);
                     }
@@ -886,10 +965,25 @@ impl Deck {
                 })
                 .replacen(
                     "</Relationships>",
-                    &format!("{}</Relationships>", slide_rels(n)),
+                    &format!(
+                        "{}{}</Relationships>",
+                        slide_rels(n),
+                        if add_master { NOTES_MASTER_REL } else { "" }
+                    ),
                     1,
                 ),
-                "ppt/presentation.xml" => presentation_with(&text(), &sld_ids(n))?,
+                "ppt/presentation.xml" => {
+                    let p = presentation_with(&text(), &sld_ids(n))?;
+                    if add_master {
+                        p.replacen(
+                            "</p:sldMasterIdLst>",
+                            &format!("</p:sldMasterIdLst>{NOTES_MASTER_ID}"),
+                            1,
+                        )
+                    } else {
+                        p
+                    }
+                }
                 _ => {
                     files.push((name, data));
                     continue;
@@ -898,6 +992,13 @@ impl Deck {
             files.push((name, data.into_bytes()));
         }
         files.push(("docProps/core.xml".into(), core_xml(doc).into_bytes()));
+        if add_master {
+            files.extend(notes_master_parts("../theme/anofox-notes-theme.xml"));
+            files.push((
+                "ppt/theme/anofox-notes-theme.xml".into(),
+                theme_xml(&with_defaults(&Look::default())).into_bytes(),
+            ));
+        }
         for (k, s) in self.slides.into_iter().enumerate() {
             let layout = if s.title_slide {
                 &t.title_layout
@@ -908,6 +1009,7 @@ impl Deck {
                 k + 1,
                 &s,
                 &format!("../slideLayouts/{layout}"),
+                notes.as_ref(),
             ));
             for (name, png) in s.images {
                 files.push((format!("ppt/media/{name}"), png));
@@ -940,6 +1042,78 @@ fn sld_ids(n: usize) -> String {
         .map(|k| format!("<p:sldId id=\"{}\" r:id=\"rIdAnofoxS{k}\"/>", 255 + k))
         .collect();
     format!("<p:sldIdLst>{ids}</p:sldIdLst>")
+}
+
+/// A notes master: its file in `ppt/notesMasters/` and the idx of its
+/// slide image and notes body placeholders (P3).
+#[derive(Clone, Debug, PartialEq)]
+struct NotesMaster {
+    file: String,
+    img_idx: String,
+    body_idx: String,
+}
+
+impl NotesMaster {
+    /// The one [`notes_master_parts`] writes.
+    fn ours() -> Self {
+        NotesMaster {
+            file: "anofox-notesMaster.xml".into(),
+            img_idx: "2".into(),
+            body_idx: "3".into(),
+        }
+    }
+}
+
+const NOTES_MASTER_ID: &str =
+    "<p:notesMasterIdLst><p:notesMasterId r:id=\"rIdAnofoxN\"/></p:notesMasterIdLst>";
+const NOTES_MASTER_REL: &str = "<Relationship Id=\"rIdAnofoxN\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster\" Target=\"notesMasters/anofox-notesMaster.xml\"/>";
+
+fn notes_master_override() -> String {
+    "<Override PartName=\"/ppt/notesMasters/anofox-notesMaster.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml\"/>".into()
+}
+
+/// The content types of the notes pages, our notes master and (`theme`)
+/// its theme.
+fn notes_overrides(slides: &[Slide], theme: Option<&str>) -> String {
+    let mut o = notes_master_override();
+    if let Some(t) = theme {
+        o.push_str(&format!("<Override PartName=\"{t}\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>"));
+    }
+    for (k, s) in slides.iter().enumerate() {
+        if !s.notes.is_empty() {
+            o.push_str(&format!("<Override PartName=\"/ppt/notesSlides/notesSlide{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml\"/>", k + 1));
+        }
+    }
+    o
+}
+
+/// A plain notes master (portrait: the slide above, the notes below) and
+/// its relationships, its theme at `theme` (relative to it).
+fn notes_master_parts(theme: &str) -> [(String, Vec<u8>); 2] {
+    let ph = |id: u32, name: &str, ph: &str, (x, y, w, h): (i64, i64, i64, i64), body: &str| {
+        format!("<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>{body}</p:sp>")
+    };
+    let text =
+        "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang=\"en-US\"/></a:p></p:txBody>";
+    let shapes = ph(
+        2,
+        "Slide Image",
+        "<p:ph type=\"sldImg\" idx=\"2\"/>",
+        (685_800, 685_800, 5_486_400, 3_086_100),
+        "",
+    ) + &ph(
+        3,
+        "Notes",
+        "<p:ph type=\"body\" sz=\"quarter\" idx=\"3\"/>",
+        (685_800, 4_114_800, 5_486_400, 4_114_800),
+        text,
+    );
+    [
+        ("ppt/notesMasters/anofox-notesMaster.xml".into(), format!(
+            "{HEAD}<p:notesMaster {NS}><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg><p:spTree>{GROUP}{shapes}</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/></p:notesMaster>").into_bytes()),
+        ("ppt/notesMasters/_rels/anofox-notesMaster.xml.rels".into(), format!(
+            "{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/theme\" Target=\"{theme}\"/></Relationships>").into_bytes()),
+    ]
 }
 
 fn core_xml(doc: &Doc) -> String {
@@ -979,6 +1153,8 @@ struct Template {
     title_ph: String,
     subtitle_ph: Option<String>,
     frame: Frame,
+    /// the template's own notes master (P3), if it has one
+    notes_master: Option<NotesMaster>,
 }
 
 /// A layout: its file name, `type` and name.
@@ -1132,7 +1308,27 @@ impl Template {
             .iter()
             .find(|p| p.0 == "subTitle")
             .map(|p| format!("<p:ph type=\"subTitle\" idx=\"{}\"/>", esc(&p.1)));
+        // a notes master the presentation lists
+        let notes_master = text("ppt/_rels/presentation.xml.rels")
+            .and_then(|r| {
+                elements(&r, "Relationship")
+                    .find(|el| attr(el, "Type").unwrap_or("").ends_with("/notesMaster"))
+                    .and_then(|el| attr(el, "Target"))
+                    .and_then(|t| t.rsplit('/').next())
+                    .map(str::to_string)
+            })
+            .and_then(|file| {
+                let xml = text(&format!("ppt/notesMasters/{file}"))?;
+                let phs = placeholders(&xml);
+                let idx = |k: &str| phs.iter().find(|p| p.0 == k).map(|p| p.1.clone());
+                Some(NotesMaster {
+                    img_idx: idx("sldImg")?,
+                    body_idx: idx("body")?,
+                    file,
+                })
+            });
         Ok(Template {
+            notes_master,
             title_layout: title_l.file.clone(),
             content_layout: content_l.file.clone(),
             title_ph,
@@ -1502,6 +1698,52 @@ mod tests {
             );
         }
         assert!(get("docProps/core.xml").contains("Churn review"));
+    }
+
+    /// P3: speaker notes become notes pages — on our notes master, or the
+    /// template's when it has one.
+    #[test]
+    fn speaker_notes_become_notes_pages() {
+        let mut doc = sample_doc();
+        doc.blocks
+            .insert(0, Block::SpeakerNotes("Hello <all>".into()));
+        doc.blocks
+            .push(Block::SpeakerNotes("Point one.\n\nPoint two.".into()));
+        let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
+        for template in [None, Some(&tpl[..])] {
+            let b = pptx_with(&doc, template).expect("a deck");
+            let files = unzip(&b).expect("a zip");
+            let get = |n: &str| {
+                files
+                    .iter()
+                    .find(|(f, _)| f == n)
+                    .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+                    .unwrap_or_else(|| panic!("{n}"))
+            };
+            let n1 = get("ppt/notesSlides/notesSlide1.xml");
+            assert!(n1.contains("<a:t>Hello &lt;all&gt;</a:t>"), "{n1}");
+            let n2 = get("ppt/notesSlides/notesSlide2.xml");
+            assert!(n2.contains("<a:t>Point one.</a:t></a:r></a:p><a:p><a:endParaRPr lang=\"en-US\"/></a:p><a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\"/><a:t>Point two.</a:t>"));
+            assert!(n2.contains("type=\"body\" idx=\"3\""));
+            assert!(
+                get("ppt/slides/_rels/slide2.xml.rels").contains("../notesSlides/notesSlide2.xml")
+            );
+            assert!(get("ppt/notesSlides/_rels/notesSlide2.xml.rels")
+                .contains("../notesMasters/anofox-notesMaster.xml"));
+            assert!(get("ppt/notesMasters/anofox-notesMaster.xml").contains("type=\"sldImg\""));
+            let ct = get("[Content_Types].xml");
+            assert!(
+                ct.contains("/ppt/notesSlides/notesSlide2.xml") && ct.contains("notesMaster+xml")
+            );
+            assert_eq!(ct.matches("notesMaster+xml").count(), 1);
+            let pres = get("ppt/presentation.xml");
+            assert!(pres.contains("</p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id=\"rIdAnofoxN\"/></p:notesMasterIdLst>"), "{pres}");
+            assert!(get("ppt/_rels/presentation.xml.rels")
+                .contains("notesMasters/anofox-notesMaster.xml"));
+        }
+        // without notes, no notes parts
+        let b = pptx(&sample_doc()).unwrap();
+        assert!(!b.windows(9).any(|w| w == b"notesMast"));
     }
 
     #[test]
