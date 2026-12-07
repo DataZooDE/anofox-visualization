@@ -180,17 +180,20 @@
 // ---- the blocks ----
 // #1468 R5: an appendix part (and the sections in it) has no number
 #let in-appendix = false
-#for b in doc.blocks {
+// #1507: where each block ends (and a table starts): the layout report
+// (inside the block: a mark between two blocks travels with the next one)
+#let box-mark(i, at) = [#metadata((i: i, at: at)) <rp-box>]
+#for (i, b) in doc.blocks.enumerate() {
   // a mark after each heading: where it landed, for the Reports page's
   // scroll sync (#1479 P5)
   if b.t == "part" {
     in-appendix = b.at("appendix", default: false)
     set heading(numbering: none) if in-appendix
-    heading(level: 1, b.text); [#metadata(b.text) <rp-mark>]
+    heading(level: 1, b.text); [#metadata(b.text) <rp-mark>]; box-mark(i, "end")
   }
   else if b.t == "section" {
     set heading(numbering: none) if in-appendix
-    heading(level: 2, b.text); [#metadata(b.text) <rp-mark>]
+    heading(level: 2, b.text); [#metadata(b.text) <rp-mark>]; box-mark(i, "end")
   }
   else if b.t == "callout" {
     // #1468 R5: a tinted box with a bar on the left, as in the app
@@ -198,14 +201,24 @@
     block(width: 100%, above: 0.9em, below: 0.9em, inset: (left: 10pt, right: 9pt, y: 7pt), fill: col.lighten(93%), stroke: (left: 2.5pt + col), {
       if b.title != none { block(below: 0.45em, text(font: sans, weight: "semibold", fill: col.darken(25%), b.title)) }
       for n in b.c { blk(n) }
+      box-mark(i, "end")
     })
   }
   else if b.t == "prose" {
-    if b.title != none { block(below: 0.5em, text(font: sans, weight: "semibold", b.title)) }
-    for n in b.c { blk(n) }
+    let body = {
+      if b.title != none { block(below: 0.5em, text(font: sans, weight: "semibold", b.title)) }
+      for n in b.c { blk(n) }
+    }
+    // raw Typst may break the page, which no container allows: its mark
+    // follows it (and may travel with the next block)
+    if b.c.any(n => type(n) == dictionary and n.at("raw", default: none) != none) {
+      body; box-mark(i, "end")
+    } else {
+      block(width: 100%, above: 1.05em, below: 1.05em, { body; box-mark(i, "end") })
+    }
   }
   else if b.t == "note" {
-    block(text(size: 8.5pt, fill: muted, style: "italic", b.text))
+    block({ text(size: 8.5pt, fill: muted, style: "italic", b.text); box-mark(i, "end") })
   }
   else if b.t == "figure" {
     let body = block(width: 100%, breakable: false, above: 1em, below: 1.2em, {
@@ -219,18 +232,19 @@
           if type(n) == dictionary and n.t == "p" { n.c.map(inl).join() } else { blk(n) }
         }
       }
+      box-mark(i, "end")
     })
     if b.name != none { [#body#label(b.name)] } else { body }
   }
   else if b.t == "kpis" {
-    block(above: 0.8em, below: 1em, grid(
+    block(above: 0.8em, below: 1em, { grid(
       columns: (1fr,) * calc.min(3, b.items.len()) + ((1fr,) * (3 - calc.min(3, b.items.len()))),
       gutter: 8pt,
       ..b.items.map(k => {
         let body = block(width: 100%, stroke: 0.5pt + rule, radius: 4pt, clip: true, image(k.src, width: 100%))
         if k.name != none { [#body#label(k.name)] } else { body }
       })
-    ))
+    ); box-mark(i, "end") })
   }
   else if b.t == "table" {
     let ncol = b.heads.len()
@@ -244,7 +258,7 @@
         (table.hline(stroke: 0.6pt + rule),) + b.totals.map(c => text(size: if slides { 14pt } else { 9pt }, weight: "bold", c))
       } else { () },
     )
-    let body = block(width: 100%, above: 0.8em, below: 1.2em, t)
+    let body = block(width: 100%, above: 0.8em, below: 1.2em, { box-mark(i, "start"); t; box-mark(i, "end") })
     if b.name != none { [#body#label(b.name)] } else { body }
   }
 }

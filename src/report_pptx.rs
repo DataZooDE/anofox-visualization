@@ -17,7 +17,7 @@
 //! PresentationML written by hand into the Word writer's zip; no new crate.
 
 use crate::report_docx::{esc, rasterize, zip};
-use crate::report_pdf::{Block, Doc, Look};
+use crate::report_pdf::{Block, Doc, Layout as LayoutReport, Look};
 use serde_json::Value;
 
 const EMU: f64 = 914_400.0; // a point is 12 700, an inch 914 400
@@ -39,6 +39,68 @@ pub fn pptx(doc: &Doc) -> Result<Vec<u8>, String> {
 /// The document as a `.pptx` file; with `template` (the bytes of a `.potx`
 /// or `.pptx`) in that file's look (#1506 P2).
 pub fn pptx_with(doc: &Doc, template: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    build(doc, template)?.finish(doc)
+}
+
+/// Where the blocks landed on the slides (#1507: `dashboard report.md
+/// deck.pptx --layout`): each slide's items and fill, a slide continued
+/// on a *(cont.)* slide, a chart shrunk to fit.
+pub fn pptx_layout(doc: &Doc, template: Option<&[u8]>) -> Result<LayoutReport, String> {
+    Ok(build(doc, template)?.layout())
+}
+
+/// A block as a layout item (`# Part`, `Figure 2`, `table (tbl-x, 12 rows)`).
+fn item_of(b: &Block) -> String {
+    let words = |t: &str| {
+        let w: Vec<&str> = t.split_whitespace().collect();
+        if w.len() > 6 {
+            format!("“{}…”", w[..6].join(" "))
+        } else {
+            format!("“{}”", w.join(" "))
+        }
+    };
+    let name = |n: &Option<String>| n.as_ref().map(|n| format!(" ({n})")).unwrap_or_default();
+    match b {
+        Block::Part(t) | Block::Appendix(t) => format!("# {t}"),
+        Block::Section(t) => format!("## {t}"),
+        Block::Prose(_, nodes) => {
+            let t: String = nodes.iter().map(text_of).collect::<Vec<_>>().join(" ");
+            if t.trim().is_empty() {
+                "prose".into()
+            } else {
+                words(&t)
+            }
+        }
+        Block::Figure { kpi: true, .. } => "KPI".into(),
+        Block::Figure {
+            caption, name: n, ..
+        } => {
+            let cap: String = caption.iter().map(text_of).collect::<Vec<_>>().join(" ");
+            match cap
+                .split('.')
+                .next()
+                .filter(|h| h.starts_with("Figure ") && h.len() < 14)
+            {
+                Some(h) => format!("{h}{}", name(n)),
+                None => format!("figure{}", name(n)),
+            }
+        }
+        Block::Table { text, name: n } => format!(
+            "table{} {} rows)",
+            n.as_ref()
+                .map(|n| format!(" ({n},"))
+                .unwrap_or_else(|| " (".into()),
+            text.rows.len()
+        ),
+        Block::Note(_) => "note".into(),
+        Block::Callout { title: Some(t), .. } => format!("callout “{t}”"),
+        Block::Callout { .. } => "callout".into(),
+        Block::SpeakerNotes(_) => String::new(),
+    }
+}
+
+/// The deck, built; [`Deck::finish`] writes it.
+fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
     let mut d = match template {
         Some(b) => Deck::new(template_look(), Some(Template::read(b)?)),
         None => Deck::new(with_defaults(&doc.look), None),
@@ -50,6 +112,10 @@ pub fn pptx_with(doc: &Doc, template: Option<&[u8]>) -> Result<Vec<u8>, String> 
     for b in &doc.blocks {
         if !matches!(b, Block::Figure { kpi: true, .. }) && !kpis.is_empty() {
             d.kpi_row(std::mem::take(&mut kpis));
+        }
+        let item = item_of(b);
+        if !item.is_empty() && !(item == "KPI" && d.item == "KPI") {
+            d.item = item;
         }
         match b {
             Block::Part(t) | Block::Appendix(t) => d.heading(t, true),
@@ -97,7 +163,7 @@ pub fn pptx_with(doc: &Doc, template: Option<&[u8]>) -> Result<Vec<u8>, String> 
     if !kpis.is_empty() {
         d.kpi_row(kpis);
     }
-    d.finish(doc)
+    Ok(d)
 }
 
 /// A theme without colours (a document made by hand): the default look.
@@ -277,6 +343,10 @@ struct Slide {
     title_slide: bool,
     /// speaker notes (P3, `::: notes`), each a block of lines
     notes: Vec<String>,
+    /// for the layout report (#1507): its title, what is on it, how full
+    title: String,
+    items: Vec<String>,
+    fill: f64,
 }
 
 /// Where a slide's blocks go (inches): the slide's size, the content
@@ -314,6 +384,10 @@ struct Deck {
     fresh: bool,
     ids: u32,
     pics: u32,
+    /// the block being placed, as a layout item (#1507)
+    item: String,
+    /// charts drawn smaller than their size to fit: (slide, item, share)
+    shrunk: Vec<(usize, String, f64)>,
 }
 
 impl Deck {
@@ -329,6 +403,8 @@ impl Deck {
             fresh: true,
             ids: 1,
             pics: 0,
+            item: String::new(),
+            shrunk: Vec::new(),
         }
     }
 
@@ -449,6 +525,9 @@ impl Deck {
             images: Vec::new(),
             title_slide: false,
             notes: Vec::new(),
+            title: title.to_string(),
+            items: Vec::new(),
+            fill: 0.0,
         });
         self.title = title.to_string();
         self.y = self.f.top;
@@ -495,11 +574,73 @@ impl Deck {
     }
 
     fn push(&mut self, shapes: String, h: f64) {
+        self.y += h;
+        let fill = ((self.y - self.f.top) / (self.f.bottom - self.f.top)).clamp(0.0, 1.0);
         if let Some(s) = self.slides.last_mut() {
             s.shapes.push_str(&shapes);
+            s.fill = s.fill.max(fill);
+            if !self.item.is_empty() && s.items.last() != Some(&self.item) {
+                s.items.push(self.item.clone());
+            }
         }
-        self.y += h;
         self.fresh = false;
+    }
+
+    /// The layout report (#1507).
+    fn layout(&self) -> LayoutReport {
+        let mut lay = LayoutReport {
+            format: "pptx".into(),
+            ..Default::default()
+        };
+        for (k, s) in self.slides.iter().enumerate() {
+            let n = k + 1;
+            let mut items = s.items.clone();
+            if !s.title_slide && items.first().is_none_or(|i| !i.starts_with('#')) {
+                items.insert(0, format!("# {}", s.title));
+            }
+            lay.pages.push(crate::report_pdf::LayoutPage {
+                n,
+                fill: s.fill,
+                items,
+            });
+        }
+        // a slide continued on *(cont.)* slides: one warning for the run
+        let mut k = 0;
+        while k < self.slides.len() {
+            let mut end = k;
+            while self
+                .slides
+                .get(end + 1)
+                .is_some_and(|s| s.title.ends_with(" (cont.)"))
+            {
+                end += 1;
+            }
+            if end > k {
+                lay.warnings.push(crate::report_pdf::LayoutWarning {
+                    code: "slide/continued".into(),
+                    page: k + 1,
+                    message: format!(
+                        "“{}” doesn't fit on one slide: it continues over slides {}–{} — less on it, or ## sections to split it",
+                        self.slides[k].title.trim_end_matches(" (cont.)"),
+                        k + 1,
+                        end + 1
+                    ),
+                });
+            }
+            k = end + 1;
+        }
+        for (n, item, share) in &self.shrunk {
+            lay.warnings.push(crate::report_pdf::LayoutWarning {
+                code: "slide/shrunk".into(),
+                page: *n,
+                message: format!(
+                    "{item} is drawn at {} % of its size to fit — give it a slide of its own, or less text above it",
+                    (share * 100.0).round()
+                ),
+            });
+        }
+        lay.warnings.sort_by_key(|w| w.page);
+        lay
     }
 
     fn text_block(&mut self, paras: &[Para], pt: f64, bar: Option<&str>) {
@@ -541,7 +682,12 @@ impl Deck {
         self.room(0.0);
         let avail = self.f.bottom - self.y - cap_h;
         if w * aspect > avail {
+            let natural = w;
             w = avail / aspect;
+            if w < natural * 0.6 {
+                self.shrunk
+                    .push((self.slides.len(), self.item.clone(), w / natural));
+            }
         }
         let h = w * aspect;
         let x = self.f.x + (max_w - w) / 2.0;
@@ -776,6 +922,9 @@ impl Deck {
             images: Vec::new(),
             title_slide: true,
             notes: Vec::new(),
+            title: doc.title.clone(),
+            items: vec!["title".into()],
+            fill: 0.0,
         });
     }
 
@@ -1744,6 +1893,45 @@ mod tests {
         // without notes, no notes parts
         let b = pptx(&sample_doc()).unwrap();
         assert!(!b.windows(9).any(|w| w == b"notesMast"));
+    }
+
+    /// #1507: the slides' layout — items, fill, a continued slide.
+    #[test]
+    fn layout_of_the_slides() {
+        let mut doc = sample_doc();
+        let rows: Vec<Vec<String>> = (0..30)
+            .map(|i| vec![format!("r{i}"), format!("{i}")])
+            .collect();
+        doc.blocks.push(Block::Part("Numbers".into()));
+        doc.blocks.push(Block::Table {
+            text: TableText {
+                heads: vec!["Row".into(), "N".into()],
+                numeric: vec![false, true],
+                rows,
+                totals: None,
+            },
+            name: Some("tbl-n".into()),
+        });
+        let lay = pptx_layout(&doc, None).expect("a layout");
+        let text = lay.text();
+        assert!(text.starts_with("PowerPoint: 5 slides\n"), "{text}");
+        assert_eq!(
+            lay.pages[1].items,
+            ["# Findings", "“Calls help.”", "figure"]
+        );
+        assert_eq!(
+            lay.pages[3].items,
+            ["# Numbers (cont.)", "table (tbl-n, 30 rows)"]
+        );
+        assert!(lay.pages.iter().all(|p| (0.0..=1.0).contains(&p.fill)));
+        assert_eq!(lay.warnings.len(), 1, "{text}");
+        assert_eq!(
+            (lay.warnings[0].code.as_str(), lay.warnings[0].page),
+            ("slide/continued", 3)
+        );
+        assert!(lay.warnings[0]
+            .message
+            .starts_with("“Numbers” doesn't fit on one slide: it continues over slides 3–5"));
     }
 
     #[test]

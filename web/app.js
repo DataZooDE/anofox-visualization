@@ -6291,7 +6291,7 @@ async function rpRender() {
   rpShow(out.pages, script);
   rp.marks = rpPair(rpHeadings(md), out.marks || []);
   $("rp-pages").dataset.parts = (out.marks || []).map((m) => m.text).join("|");
-  rpErrors([...rpWarnings(md, ts), ...errors].map((e) => rpLocate(md, e)));
+  rpErrors([...[...rpWarnings(md, ts), ...errors].map((e) => rpLocate(md, e)), ...rpLayoutProblems(md, out.layout)]);
   view.classList.remove("stale");
   rpSay(`typeset in ${Math.round(performance.now() - t0)} ms`);
   rp.last = { script, results };
@@ -6340,6 +6340,19 @@ function rpLocate(md, e) {
   const line = at < 0 ? 0 : md.slice(0, at).split("\n").length;
   return { text: e.sql && at < 0 ? `${e.text}\n  in: ${e.sql.slice(0, 160)}` : e.text, at: at < 0 ? -1 : md.lastIndexOf("\n", at) + 1, line };
 }
+// #1507: where the blocks landed — a figure pushed on, a table split, an
+// overfull slide — listed with the problems, at the chunk's label or the
+// heading when the warning names one
+function rpLayoutProblems(md, layout) {
+  const unit = layout?.format === "pages" ? "page" : "slide";
+  return (layout?.warnings || []).map((w) => {
+    const label = /\(((?:fig|tbl)-[\w-]+)/.exec(w.message)?.[1];
+    const heading = /“([^”]+)”/.exec(w.message)?.[1] || /^#{1,2} (.+?) is at the foot/.exec(w.message)?.[1];
+    let at = label ? md.search(new RegExp(`^#\\|\\s*label:\\s*${label}\\b`, "m")) : -1;
+    if (at < 0 && heading) at = md.search(new RegExp(`^#{1,2} ${heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "m"));
+    return { text: `${w.code}: ${unit} ${w.page}: ${w.message}`, at, line: at < 0 ? 0 : md.slice(0, at).split("\n").length, layout: true };
+  });
+}
 // Where the `{sql}` chunk with the most of `sql`'s names begins (its first
 // line of SQL); -1 when none shares one.
 function rpChunkOf(md, sql) {
@@ -6377,6 +6390,9 @@ function rpErrors(errors) {
   ul.replaceChildren(
     ...errors.map((e) => {
       const li = document.createElement("li");
+      // #1507: a layout warning is advice about where things landed, not a
+      // fault in the report
+      if (e.layout) li.className = "rp-layout";
       if (e.at < 0) li.textContent = e.text;
       else {
         // its line, a click away

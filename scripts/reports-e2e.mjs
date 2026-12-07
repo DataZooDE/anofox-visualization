@@ -73,7 +73,8 @@ try {
     t.setSelectionRange(n, t.value.length);
   }, bad);
   await p.keyboard.press("Delete");
-  check(await until(() => document.querySelector("#rp-errors").hidden), "… gone once the block is");
+  // (#1507: layout advice may stay listed; it is not a fault of the report)
+  check(await until(() => !document.querySelector("#rp-errors li:not(.rp-layout)")), "… gone once the block is");
 
   const end = (await p.inputValue("#rp-src")).length;
   await typeAt(end, "\n```{sql}\nSELECT nope::METRIC FROM no_such_table\n```\n");
@@ -166,6 +167,8 @@ try {
   const s2 = await p.inputValue("#rp-src");
   await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");
   check(await until(() => /slides · 16:9/.test(document.querySelector("#rp-count").textContent)), "format: slides turns the pages into 16:9 slides");
+  // #1507: the long paragraph typed above doesn't fit one slide — a layout warning with the problems
+  check(await until(() => [...document.querySelectorAll("#rp-errors li")].some((li) => /slide\/overfull: slide \d+: “[^”]+” doesn't fit on one slide/.test(li.textContent))), "… and an overfull slide is listed with the problems (layout report)");
 
   await p.keyboard.press("Control+s"); // Ctrl/⌘+S saves, as the button does
   check(await until(() => document.querySelector("#rp-pick").selectedOptions[0]?.textContent === "How did the regions do this year?"), "Ctrl+S saves it, listed as yours");
@@ -184,7 +187,9 @@ try {
   if (churn) {
     await p.selectOption("#rp-pick", churn[0]);
     check(await until(() => /\|References\|Notes\|Appendix A: How the data was made$/.test(document.querySelector("#rp-pages").dataset.parts || "") && /typeset in/.test(document.querySelector("#rp-status").textContent), null, 180000), "… typesets with its References, Notes and appendix last");
-    check(await p.evaluate(() => document.querySelector("#rp-errors").hidden), `… with no problems${await p.evaluate(() => document.querySelector("#rp-errors").hidden ? "" : ": " + document.querySelector("#rp-errors").textContent.slice(0, 300))}`);
+    // (layout advice — a nearly empty last page — is not a problem of the report)
+    const faults = () => [...document.querySelectorAll("#rp-errors li:not(.rp-layout)")].map((li) => li.textContent).join(" | ").slice(0, 300);
+    check((await p.evaluate(faults)) === "", `… with no problems${await p.evaluate(faults).then((t) => (t ? ": " + t : ""))}`);
   }
 
   // ?report=<id> opens that report

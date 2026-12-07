@@ -60,6 +60,11 @@ const USAGE: &str = "usage:\n  \
                                              edit a report together: the Reports page on\n  \
                                              the file — changes to it (an AI CLI, an editor)\n  \
                                              show live, what you type saves back\n  \
+     dashboard <file.sql|report.md> [out.pdf|deck.pptx] --layout [--json]\n  \
+                                             where every heading, figure and table landed,\n  \
+                                             page by page (or slide by slide), how full each\n  \
+                                             is, and warnings: a figure pushed on, a table\n  \
+                                             split, an overfull slide — no image needed\n  \
      dashboard <file.sql|report.md> out.docx [--paper P] [--data <dir>] [-P name=value]\n  \
                                              the same document for Word (charts as\n  \
                                              pictures, tables as Word tables)\n  \
@@ -706,10 +711,14 @@ fn cmd_render(args: &[String]) {
     let mut data: Option<String> = None;
     let mut paper = String::new();
     let mut chosen: Vec<(String, String)> = Vec::new();
+    // #1507: `--layout [--json]` — where the blocks landed, as text
+    let (mut layout, mut json_out) = (false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--paper" => paper = it.next().cloned().unwrap_or_default(),
+            "--layout" => layout = true,
+            "--json" => json_out = true,
             "-P" | "--param" => {
                 let v = it.next().cloned().unwrap_or_default();
                 let Some((n, val)) = v.split_once('=') else {
@@ -728,6 +737,7 @@ fn cmd_render(args: &[String]) {
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
+    let out_given = pos.get(1).is_some();
     let out = pos
         .get(1)
         .cloned()
@@ -749,7 +759,12 @@ fn cmd_render(args: &[String]) {
     // #1468 R3: `out.pdf` typesets it as a paginated document; R7:
     // `out.docx` writes the same document for Word
     let lower = out.to_ascii_lowercase();
-    if lower.ends_with(".pdf") || lower.ends_with(".docx") || lower.ends_with(".pptx") {
+    let is_doc = lower.ends_with(".pdf") || lower.ends_with(".docx") || lower.ends_with(".pptx");
+    if layout && out_given && !(lower.ends_with(".pdf") || lower.ends_with(".pptx")) {
+        eprintln!("--layout reports a PDF's pages or a PowerPoint deck's slides: give out.pdf, deck.pptx or no output file");
+        std::process::exit(2);
+    }
+    if is_doc || layout {
         let o = dashboard::DashboardOptions {
             theme: theme_arg,
             variant,
@@ -774,12 +789,43 @@ fn cmd_render(args: &[String]) {
             if !paper.is_empty() {
                 doc.paper = paper;
             }
-            write_doc(&doc, &out, Path::new(&path)).map(|size| (doc.blocks.len(), size))
+            let wrote = if is_doc {
+                Some(write_doc(&doc, &out, Path::new(&path)).map(|size| (doc.blocks.len(), size))?)
+            } else {
+                None
+            };
+            let lay = if layout {
+                Some(layout_doc(
+                    &doc,
+                    lower.ends_with(".pptx"),
+                    Path::new(&path),
+                )?)
+            } else {
+                None
+            };
+            Ok((wrote, lay))
         });
         match done {
-            Ok((n, size)) => println!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024)),
+            Ok((wrote, lay)) => {
+                if let Some((n, size)) = wrote {
+                    let line = format!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024));
+                    // stdout stays JSON for --layout --json
+                    if json_out && layout {
+                        eprintln!("{line}");
+                    } else {
+                        println!("{line}");
+                    }
+                }
+                if let Some(l) = lay {
+                    if json_out {
+                        println!("{}", l.json());
+                    } else {
+                        print!("{}", l.text());
+                    }
+                }
+            }
             Err(e) => {
-                eprintln!("{out}: {e}");
+                eprintln!("{}: {e}", if is_doc { &out } else { &path });
                 std::process::exit(1);
             }
         }
@@ -798,6 +844,48 @@ fn cmd_render(args: &[String]) {
     println!("wrote {out} ({n} panels) — open it in a browser");
 }
 
+/// The bytes of `doc`'s `reference-doc` (#1506 P2), read from the folder
+/// of `source`; `None` without one.
+#[cfg(feature = "pdf")]
+fn template_of(doc: &crate::report_pdf::Doc, source: &Path) -> Result<Option<Vec<u8>>, String> {
+    match doc.reference_doc.as_str() {
+        "" => Ok(None),
+        name => {
+            let file = source.parent().unwrap_or(Path::new("")).join(name);
+            std::fs::read(&file).map(Some).map_err(|e| {
+                format!(
+                    "reference-doc {name} could not be read ({}): {e}",
+                    file.display()
+                )
+            })
+        }
+    }
+}
+
+/// Where `doc`'s blocks land (#1507): on PowerPoint's slides (`pptx`),
+/// else on the PDF's pages or slides.
+#[cfg(feature = "pdf")]
+fn layout_doc(
+    doc: &crate::report_pdf::Doc,
+    pptx: bool,
+    source: &Path,
+) -> Result<crate::report_pdf::Layout, String> {
+    if pptx {
+        crate::report_pptx::pptx_layout(doc, template_of(doc, source)?.as_deref())
+    } else {
+        crate::report_pdf::layout(doc)
+    }
+}
+
+#[cfg(not(feature = "pdf"))]
+fn layout_doc(
+    _: &crate::report_pdf::Doc,
+    _: bool,
+    _: &Path,
+) -> Result<crate::report_pdf::Layout, String> {
+    Err("this build has no PDF output (build with `--features pdf`)".into())
+}
+
 /// Write `doc` to `out`: typeset as a PDF, or a Word file for `.docx`
 /// (#1468 R7), PowerPoint for `.pptx` (#1506; its `reference-doc` read
 /// from the folder of `source`); its size in bytes.
@@ -805,19 +893,7 @@ fn cmd_render(args: &[String]) {
 fn write_doc(doc: &crate::report_pdf::Doc, out: &str, source: &Path) -> Result<usize, String> {
     let lower = out.to_ascii_lowercase();
     let bytes = if lower.ends_with(".pptx") {
-        let template = match doc.reference_doc.as_str() {
-            "" => None,
-            name => {
-                let file = source.parent().unwrap_or(Path::new("")).join(name);
-                Some(std::fs::read(&file).map_err(|e| {
-                    format!(
-                        "reference-doc {name} could not be read ({}): {e}",
-                        file.display()
-                    )
-                })?)
-            }
-        };
-        crate::report_pptx::pptx_with(doc, template.as_deref())?
+        crate::report_pptx::pptx_with(doc, template_of(doc, source)?.as_deref())?
     } else if lower.ends_with(".docx") {
         crate::report_docx::docx(doc)?
     } else {
