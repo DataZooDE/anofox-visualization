@@ -557,6 +557,7 @@ pub struct LayoutWarning {
 }
 
 impl Layout {
+    #[cfg(feature = "pdf")]
     fn warn(&mut self, code: &str, page: usize, message: String) {
         self.warnings.push(LayoutWarning {
             code: code.into(),
@@ -615,6 +616,7 @@ impl Layout {
     }
 }
 
+#[cfg(feature = "pdf")]
 /// The text of inline nodes.
 fn plain_text(nodes: &Value) -> String {
     match nodes {
@@ -625,6 +627,7 @@ fn plain_text(nodes: &Value) -> String {
     }
 }
 
+#[cfg(feature = "pdf")]
 /// The first words of a text, for a layout line.
 fn first_words(t: &str, n: usize) -> String {
     let words: Vec<&str> = t.split_whitespace().collect();
@@ -635,6 +638,7 @@ fn first_words(t: &str, n: usize) -> String {
     }
 }
 
+#[cfg(feature = "pdf")]
 /// A block of [`Doc::json`] as a layout item: `# Part`, `Figure 2
 /// (fig-x)`, `table (tbl-y, 12 rows)`, `“Revenue grew…”`.
 fn json_item(b: &Value) -> String {
@@ -1179,11 +1183,8 @@ mod tests {
         );
     }
 
-    /// A whole report typesets: parts, prose with a link to a figure and
-    /// one to a figure it lacks, a titled chart, KPI tiles and a table long
-    /// enough to break across pages.
-    #[cfg(feature = "pdf")]
     /// #1507: where the blocks landed, and the warnings.
+    #[cfg(feature = "pdf")]
     #[test]
     fn layout_report() {
         let tall = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"520\"><rect width=\"100\" height=\"50\" fill=\"#123456\"/></svg>";
@@ -1270,6 +1271,10 @@ mod tests {
         assert!(text.contains("slide 1        —  title"), "{text}");
     }
 
+    /// A whole report typesets: parts, prose with a link to a figure and
+    /// one to a figure it lacks, a titled chart, KPI tiles and a table long
+    /// enough to break across pages.
+    #[cfg(feature = "pdf")]
     #[test]
     fn typesets_a_report() {
         let chart = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"26\"><text x=\"4\" y=\"18\" font-family=\"Inter\">Title</text></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"200\"><rect width=\"100\" height=\"50\" fill=\"#123456\"/></svg>";
