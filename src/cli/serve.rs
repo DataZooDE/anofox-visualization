@@ -3857,12 +3857,15 @@ pub fn edit_main(args: &[String]) {
         eprintln!("error: dashboard edit takes a report (.md / .qmd)");
         std::process::exit(2);
     }
-    if !file.exists() {
-        // a new report starts from a template
-        let _ = std::fs::write(
-            &file,
-            "---\ntitle: Untitled report\ndate: today\n---\n# Findings\n\nWhat the data shows.\n",
-        );
+    if std::fs::symlink_metadata(&file).is_err() {
+        // a new report starts from a template (created new: never through
+        // a link)
+        use std::io::Write as _;
+        let _ = new_file(&file).and_then(|mut f| {
+            f.write_all(
+                b"---\ntitle: Untitled report\ndate: today\n---\n# Findings\n\nWhat the data shows.\n",
+            )
+        });
     }
     let file = std::fs::canonicalize(&file).unwrap_or_else(|e| {
         eprintln!("error: {}: {e}", file.display());
@@ -3931,13 +3934,25 @@ impl EditFile {
         }
     }
     /// Replace the file's text, atomically (a temporary file beside it, then
-    /// a rename), so a reader never sees half of it.
+    /// a rename), so a reader never sees half of it. The temporary file has
+    /// a random name and is created new, never through a link: a folder
+    /// someone else prepared can't turn the save into a write elsewhere.
     fn write(&self, text: &str) -> std::io::Result<()> {
-        let tmp = self
-            .file
-            .with_file_name(format!(".{}.anofox-edit", self.name));
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &self.file)
+        use std::io::Write as _;
+        let tmp = self.file.with_file_name(format!(
+            ".{}.{}.anofox-edit",
+            self.name,
+            &sv::random_token()[..16]
+        ));
+        let mut f = new_file(&tmp)?;
+        let done = f
+            .write_all(text.as_bytes())
+            .and_then(|_| f.sync_all())
+            .and_then(|_| std::fs::rename(&tmp, &self.file));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        done
     }
 }
 
@@ -3975,6 +3990,32 @@ fn edit_folder_file(dir: &Path, rel: &str) -> Option<(&'static str, Vec<u8>)> {
         return None;
     }
     std::fs::read(&path).ok().map(|b| (mime, b))
+}
+
+/// A file created new at `path` — an error if anything is there already,
+/// a link included (no link is followed).
+fn new_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NOFOLLOW).mode(0o644);
+    }
+    o.open(path)
+}
+
+/// `name` in the report's folder `dir`, read only if it is still inside the
+/// folder once links are resolved (a bibliography, a PowerPoint template).
+fn edit_folder_read(dir: &Path, name: &str) -> std::io::Result<Vec<u8>> {
+    let path = dir.join(name.trim()).canonicalize()?;
+    if !path.starts_with(dir) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "outside the report's folder",
+        ));
+    }
+    std::fs::read(path)
 }
 
 fn edit_json(req: Request, status: u16, v: serde_json::Value) {
@@ -4109,7 +4150,11 @@ fn edit_typeset(req: Request, st: &EditFile, what: &str, b: &serde_json::Value) 
     if what == "compile" {
         let c = crate::report::md_to_dashboard_with(&s("md"), &|n: &str| {
             crate::cite::readable_name(n)
-                .then(|| std::fs::read_to_string(st.dir.join(n.trim())).ok())
+                .then(|| {
+                    edit_folder_read(&st.dir, n)
+                        .ok()
+                        .and_then(|b| String::from_utf8(b).ok())
+                })
                 .flatten()
         });
         return edit_json(
@@ -4138,18 +4183,16 @@ fn edit_typeset(req: Request, st: &EditFile, what: &str, b: &serde_json::Value) 
             "pptx" => {
                 let template = match doc.reference_doc.as_str() {
                     "" => None,
-                    n if crate::report::reference_doc_ok(n) => {
-                        match std::fs::read(st.dir.join(n)) {
-                            Ok(b) => Some(b),
-                            Err(e) => {
-                                return text(
-                                    req,
-                                    422,
-                                    &format!("reference-doc {n} could not be read: {e}"),
-                                )
-                            }
+                    n if crate::report::reference_doc_ok(n) => match edit_folder_read(&st.dir, n) {
+                        Ok(b) => Some(b),
+                        Err(e) => {
+                            return text(
+                                req,
+                                422,
+                                &format!("reference-doc {n} could not be read: {e}"),
+                            )
                         }
-                    }
+                    },
                     n => {
                         return text(
                             req,

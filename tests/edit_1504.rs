@@ -136,7 +136,13 @@ fn edit_a_report_file_together() {
         std::env::temp_dir().join(format!("anofox_edit_1504_out_{}.csv", std::process::id()));
     std::fs::write(&outside, "no").unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, dir.join("data/link.csv")).unwrap();
+    {
+        std::os::unix::fs::symlink(&outside, dir.join("data/link.csv")).unwrap();
+        // a link planted where an older version put its temporary file, and
+        // a bibliography that links out: neither is followed
+        std::os::unix::fs::symlink(&outside, dir.join(".report.md.anofox-edit")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("refs.bib")).unwrap();
+    }
 
     let s = start(&dir);
     let host = format!("127.0.0.1:{}", s.port);
@@ -186,6 +192,34 @@ fn edit_a_report_file_together() {
     let v2 = json(&body)["version"].as_str().unwrap().to_string();
     assert_ne!(v1, v2);
     assert_eq!(std::fs::read_to_string(dir.join("report.md")).unwrap(), new);
+    // the save went through a new file of its own, not the planted link
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "no");
+    assert!(!std::fs::symlink_metadata(dir.join("report.md"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    // a bibliography linking out of the folder is not read
+    #[cfg(unix)]
+    {
+        let host = format!("127.0.0.1:{}", s.port);
+        let (st, _, body) = http(
+            s.port,
+            "POST",
+            "/api/edit/compile",
+            &host,
+            &format!(
+                "Cookie: {}\r\nOrigin: http://{host}\r\nContent-Type: application/json\r\n",
+                s.cookie
+            ),
+            &serde_json::json!({"md": "---\ntitle: T\nbibliography: refs.bib\n---\n# A\n"})
+                .to_string(),
+        );
+        assert_eq!(st, 200, "{body}");
+        assert!(
+            body.contains("report/bibliography: refs.bib could not be read"),
+            "{body}"
+        );
+    }
     // a PUT from another origin: refused
     let (st, _, _) = http(
         s.port,
@@ -237,7 +271,18 @@ fn edit_a_report_file_together() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, [".secret.csv", "data", "notes.txt", "report.md"]);
+    #[cfg(unix)]
+    assert_eq!(
+        names,
+        [
+            ".report.md.anofox-edit",
+            ".secret.csv",
+            "data",
+            "notes.txt",
+            "refs.bib",
+            "report.md"
+        ]
+    );
 
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
