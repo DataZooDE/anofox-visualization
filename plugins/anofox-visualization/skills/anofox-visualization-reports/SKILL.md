@@ -10,7 +10,7 @@ description: >
   PDF, paper and slides. Use when the user asks for a "report", a "PDF", a
   "Word document", "slides" or "a deck" from data, wants a document with
   prose around charts, or mentions report.md, .qmd or Quarto.
-version: 2026.12.3
+version: 2026.12.7
 user-invocable: false
 ---
 
