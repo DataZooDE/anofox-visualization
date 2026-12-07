@@ -250,6 +250,7 @@ pub(crate) fn plan_contract(stmt: &str) -> Option<(super::Panel, ContractCall)> 
         figure: None,
         materialize: false,
         appendix: false,
+        notes: None,
     };
     Some((panel, call))
 }

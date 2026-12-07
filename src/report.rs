@@ -238,6 +238,39 @@ enum Block {
     /// `::: {.callout-note}` … `:::` (#1468 R5): its kind as the app
     /// draws it (`note`, `success`, `warning`), its title and text.
     Callout(&'static str, Option<String>, String),
+    /// `::: notes` … `:::` (#1506 P3): speaker notes, on the slide only
+    Notes(String),
+}
+
+/// The lines of a `:::` div opened at line `i`, up to its closing `:::`
+/// (nested divs kept), and the line after it.
+fn div_body<'a>(lines: &[&'a str], i: usize) -> (Vec<&'a str>, usize) {
+    let mut j = i + 1;
+    let mut depth = 0;
+    let mut inner = Vec::new();
+    while j < lines.len() {
+        let l = lines[j].trim();
+        if l.starts_with(":::") {
+            if l.trim_start_matches(':').trim().is_empty() {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            } else {
+                depth += 1;
+            }
+        }
+        inner.push(lines[j]);
+        j += 1;
+    }
+    (inner, j + 1)
+}
+
+/// `notes` / `{.notes}` (what follows `:::`): Quarto's speaker notes div.
+fn notes_open(attrs: &str) -> bool {
+    let a = attrs.trim().trim_start_matches('{').trim_end_matches('}');
+    a.split_whitespace()
+        .any(|w| w.trim_start_matches('.') == "notes")
 }
 
 /// `{.callout-tip title="Mind the gap"}` / `callout-tip` (what follows
@@ -322,26 +355,18 @@ fn blocks(body: &str) -> Vec<Block> {
         }
         // ::: {.callout-note} … ::: (#1468 R5): a box; a `## Title` first
         // line inside is its title. Other divs (`::: {.x}`) are prose.
+        // ::: notes … ::: (#1506 P3): the slide's speaker notes
+        if t.strip_prefix(":::").is_some_and(notes_open) {
+            flush(&mut prose, &mut out);
+            let (inner, next) = div_body(&lines, i);
+            out.push(Block::Notes(inner.join("\n").trim().to_string()));
+            i = next;
+            continue;
+        }
         if let Some((kind, title)) = t.strip_prefix(":::").and_then(callout_open) {
             flush(&mut prose, &mut out);
-            let mut j = i + 1;
-            let mut depth = 0;
-            let mut inner = Vec::new();
-            while j < lines.len() {
-                let l = lines[j].trim();
-                if l.starts_with(":::") {
-                    if l.trim_start_matches(':').trim().is_empty() {
-                        if depth == 0 {
-                            break;
-                        }
-                        depth -= 1;
-                    } else {
-                        depth += 1;
-                    }
-                }
-                inner.push(lines[j]);
-                j += 1;
-            }
+            let (mut inner, j) = div_body(&lines, i);
+            let j = j - 1;
             let mut title = title;
             let first = inner.iter().position(|l| !l.trim().is_empty());
             if let Some(k) = first {
@@ -666,6 +691,7 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             out.push(format!("-- @abstract {}", l.trim()).trim_end().to_string());
         }
     }
+    let header_end = out.len();
     out.push(String::new());
 
     let mut appendices = 0u8;
@@ -714,6 +740,33 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                 ));
             }
             Block::Bib(_) => {}
+            // #1506 P3: as `-- @notes` lines inside the last statement shown
+            // (setup isn't), so no page shows them; before any, the title
+            // slide's (`-- @title-notes` in the header)
+            Block::Notes(text) if !text.is_empty() => {
+                let lines = |key: &str| -> String {
+                    text.lines()
+                        .map(|l| format!("-- @{key} {}", l.trim_end()).trim_end().to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let shown = out.iter().rposition(|l| {
+                    l.trim_end().ends_with(';')
+                        && crate::sql::plan(l).first().is_some_and(|p| !p.setup)
+                });
+                match shown {
+                    Some(k) => {
+                        let stmt = out[k]
+                            .trim_end()
+                            .trim_end_matches(';')
+                            .trim_end()
+                            .to_string();
+                        out[k] = format!("{stmt}\n{}\n;", lines("notes"));
+                    }
+                    None => out.insert(header_end, lines("title-notes")),
+                }
+            }
+            Block::Notes(_) => {}
             Block::Prose(p) => {
                 let p = crate::cite::mark(&p, &mut cites, &|k| bib.has(k), &mut warnings);
                 let p = footnote_refs(
@@ -1442,6 +1495,39 @@ Unknown @fig-nope here.
         );
         let c = md_to_dashboard("---\ntitle: T\nformat:\n  slides: true\n---\n# A\n");
         assert!(c.sql.contains("-- @format slides\n"), "{}", c.sql);
+    }
+
+    /// #1506 P3: `::: notes` — speaker notes inside the last statement
+    /// shown (setup isn't), the title slide's before any.
+    #[test]
+    fn speaker_notes() {
+        let md = "---\ntitle: T\n---\n::: notes\nWelcome everyone.\n:::\n# Results\nText.\n\n```{sql}\n#| include: false\nCREATE TEMP TABLE t AS SELECT 1 AS x\n```\n\n::: {.notes}\nStress the *drop*.\n\nThen pause.\n:::\n# Next\n";
+        let c = md_to_dashboard(md);
+        assert!(
+            c.sql.contains("-- @title-notes Welcome everyone.\n"),
+            "{}",
+            c.sql
+        );
+        assert!(
+            c.sql.contains("SELECT 'Text.'::MARKDOWN\n-- @notes Stress the *drop*.\n-- @notes\n-- @notes Then pause.\n;"),
+            "{}",
+            c.sql
+        );
+        // no page shows them: the notes are comments
+        assert!(!c.sql.contains("Stress the *drop*.'"), "{}", c.sql);
+        let meta = crate::host::serving::parse_dashboard_meta("r", &c.sql);
+        assert_eq!(meta.title_notes.as_deref(), Some("Welcome everyone."));
+        let plan = crate::sql::plan(&c.sql);
+        let p = plan
+            .iter()
+            .find(|p| p.notes.is_some())
+            .expect("a panel with notes");
+        assert_eq!(
+            p.notes.as_deref(),
+            Some("Stress the *drop*.\n\nThen pause.")
+        );
+        assert!(!p.setup);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
     }
 
     /// #1506 P2: `reference-doc:` (top level or under `format:`) becomes a

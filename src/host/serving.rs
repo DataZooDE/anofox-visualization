@@ -1329,6 +1329,10 @@ pub struct DashboardMeta {
     /// slides take; `None` for the built-in look (see
     /// [`crate::report::reference_doc_ok`]).
     pub reference_doc: Option<String>,
+    /// `-- @title-notes <text>` lines (#1506 P3): the speaker notes of the
+    /// title slide (a report's `::: notes` before its first part), joined
+    /// by `\n`.
+    pub title_notes: Option<String>,
 }
 
 /// One `-- @tour <id> [title]` block: an id (`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`,
@@ -1625,6 +1629,11 @@ pub fn parse_dashboard_meta(id: &str, script: &str) -> DashboardMeta {
                 !p.is_empty()
                     && p.len() <= 32
                     && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            });
+        } else if let Some(r) = header_value(l, "title-notes") {
+            m.title_notes = Some(match m.title_notes.take() {
+                Some(t) => format!("{t}\n{r}"),
+                None => r.to_string(),
             });
         } else if let Some(r) = header_value(l, "reference-doc") {
             m.reference_doc = Some(r.trim_matches(['\'', '"']).to_string())

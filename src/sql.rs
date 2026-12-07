@@ -100,6 +100,10 @@ pub struct Panel {
     /// the part is an appendix, which a typeset document (PDF, slides)
     /// doesn't number. See [`appendix_line`].
     pub appendix: bool,
+    /// `-- @notes <text>` lines in the statement (#1506 P3): a report's
+    /// `::: notes`, the speaker notes of the slide the statement is on
+    /// (lines joined by `\n`). See [`notes_lines`].
+    pub notes: Option<String>,
     /// The `-- @requires` of the `::TAB` / `::SUBTAB` whose section the
     /// statement is in (a `::SUBTAB` statement: its `::TAB`'s), see
     /// [`section_requires`]. A tab whose own requirements are not met is
@@ -372,6 +376,19 @@ pub fn appendix_line(raw: &str) -> bool {
         .any(|rest| rest.trim().is_empty())
 }
 
+/// The `-- @notes` lines of a statement (#1506 P3), joined by `\n` (an
+/// empty one is a paragraph break); `None` without any.
+pub fn notes_lines(raw: &str) -> Option<String> {
+    let lines: Vec<&str> = raw
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("--"))
+        .filter_map(|l| l.trim_start().strip_prefix("@notes"))
+        .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+        .map(|r| r.strip_prefix(' ').unwrap_or(r).trim_end())
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n").trim().to_string())
+}
+
 fn plan_statements(script: &str) -> Vec<Panel> {
     split_statements(script)
         .into_iter()
@@ -383,6 +400,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
             let name = name::parse(&raw);
             let materialize = materialize::parse(&raw);
             let appendix = appendix_line(&raw);
+            let notes = notes_lines(&raw);
             let clean = strip_comments(&raw);
             let clean = normalize_role_alias(clean.trim()).into_owned();
             let stmt = clean.trim();
@@ -397,6 +415,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                 panel.name = name;
                 panel.materialize = materialize;
                 panel.appendix = appendix;
+                panel.notes = notes;
                 return Some(panel);
             }
             let (sql, roles, names) = rewrite(stmt);
@@ -421,6 +440,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     name,
                     materialize,
                     appendix,
+                    notes: notes.clone(),
                     tab_requires: Vec::new(),
                     tabs: Vec::new(),
                     view: None,
@@ -442,6 +462,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     name,
                     materialize,
                     appendix,
+                    notes: notes.clone(),
                     tab_requires: Vec::new(),
                     tabs: Vec::new(),
                     view: None,

@@ -68,6 +68,7 @@ const SCRIPT: &str = "\
 -- @title Regions
 -- @author Sales
 -- @abstract Short.
+-- @title-notes Welcome.
 SELECT 'Results'::TAB;
 SELECT 'Revenue **grew**, see [Figure 1](#fig-rev).'::MARKDOWN;
 -- @name fig-rev
@@ -77,7 +78,9 @@ SELECT 6000::METRIC, 'customers'::LABEL;
 SELECT 'Detail'::SUBTAB;
 -- @name tbl-n
 SELECT region, revenue::MONEY, 1::TABLE FROM t;
-SELECT 'Careful.'::MARKDOWN, 'warning'::CALLOUT, 'Mind'::TITLE;
+SELECT 'Careful.'::MARKDOWN, 'warning'::CALLOUT, 'Mind'::TITLE
+-- @notes Say it slowly.
+;
 -- @appendix
 SELECT 'Appendix A: Data'::TAB;";
 
@@ -100,18 +103,23 @@ fn a_script_reads_as_a_document() {
             Block::Note(_) => "note",
             Block::Callout { .. } => "callout",
             Block::Appendix(_) => "appendix",
+            Block::SpeakerNotes(_) => "notes",
         })
         .collect();
     assert_eq!(
         kinds,
-        ["part", "prose", "figure", "kpi", "section", "table", "callout", "appendix"],
+        // #1506 P3: the title slide's notes first, a statement's after it
+        [
+            "notes", "part", "prose", "figure", "kpi", "section", "table", "callout", "notes",
+            "appendix"
+        ],
         "{:#?}",
         doc.blocks
     );
     // the caption went under its chart, with its name
     let Block::Figure {
         caption, name, svg, ..
-    } = &doc.blocks[2]
+    } = &doc.blocks[3]
     else {
         panic!()
     };
@@ -120,14 +128,14 @@ fn a_script_reads_as_a_document() {
     assert!(serde_json::to_string(caption)
         .unwrap()
         .contains("Figure 1."));
-    let Block::Table { text, name } = &doc.blocks[5] else {
+    let Block::Table { text, name } = &doc.blocks[6] else {
         panic!()
     };
     assert_eq!(name.as_deref(), Some("tbl-n"));
     assert_eq!(text.rows.len(), 3);
     assert_eq!(text.numeric.last(), Some(&true));
     // #1468 R5: a ::CALLOUT box keeps its kind and title
-    let Block::Callout { kind, title, .. } = &doc.blocks[6] else {
+    let Block::Callout { kind, title, .. } = &doc.blocks[7] else {
         panic!()
     };
     assert_eq!((kind.as_str(), title.as_deref()), ("warning", Some("Mind")));
