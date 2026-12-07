@@ -3264,6 +3264,8 @@ async function boot() {
   if (servedMode) $("dlpdf").hidden = true;
   // the typesetter ships with the site (Pages, a release's web build), not
   // in the builders the extension and `serve` embed: no file, no button
+  // (#1504: `dashboard edit` has none either; its Reports page typesets there)
+  else if (window.__anofoxEdit) $("dlpdf").hidden = true;
   else
     fetch("./pkg-typeset/anofox_viz_typeset_bg.wasm", { method: "HEAD" }).then(
       (r) => r.ok || ($("dlpdf").hidden = true),
@@ -6007,6 +6009,12 @@ function rpLoad(key, md) {
 function rpOpen() {
   rp.setupKey = null;
   rp.results.clear();
+  // #1504: `dashboard edit report.md` — the page is bound to that file
+  if (window.__anofoxEdit) {
+    if (rp.cur !== "edit") edStart();
+    else rpRenderSoon(0);
+    return;
+  }
   // a report handed over by the builder (rpGo)
   let handed = null;
   try {
@@ -6028,6 +6036,123 @@ function rpOpen() {
   if ($("rp-src").value) return rpFillPick(), rpRenderSoon(0);
   const first = rpList()[0];
   rpLoad(first ? first.key : "draft", first ? first.sql : REPORT_TEMPLATE);
+}
+// ---- dashboard edit (#1504): the Reports page on one file, edited together ----
+// The file is the source of truth: a change to it on disk (an AI CLI, an
+// editor) is loaded as it lands; what is typed here is saved back after a
+// pause (or Ctrl/⌘+S). When both changed, the page asks.
+async function editApi(path, opts = {}) {
+  const r = await fetch(path, { credentials: "same-origin", ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
+  if (!r.ok && r.status !== 409) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  return r;
+}
+function editTypesetter() {
+  let last = { md: null, warnings: [] };
+  const post = (what, body) => editApi(`/api/edit/${what}`, { method: "POST", body: JSON.stringify(body) });
+  const bytes = (what) => async (script, results, today) => new Uint8Array(await (await post(what, { script, results, today })).arrayBuffer());
+  return {
+    async report_to_dashboard(md) {
+      const c = await (await post("compile", { md })).json();
+      last = { md, warnings: c.warnings || [] };
+      return c.sql;
+    },
+    report_warnings: (md) => JSON.stringify(last.md === md ? last.warnings : []),
+    pages: async (script, results, today) => (await post("pages", { script, results, today })).text(),
+    typeset: bytes("pdf"),
+    docx: bytes("docx"),
+    pptx: bytes("pptx"),
+  };
+}
+const ed = { version: "", saved: "", timer: null, asking: false, saving: false };
+function edName() {
+  return window.__anofoxEdit?.file || "the file";
+}
+// put the file's text in the editor, the caret kept where it was (as far as
+// the text goes)
+function edShow(text, version, say) {
+  const ta = $("rp-src");
+  const at = Math.min(ta.selectionStart, text.length);
+  ed.version = version;
+  ed.saved = text;
+  if (ta.value !== text) {
+    ta.value = text;
+    ta.setSelectionRange(at, at);
+    rpHL();
+    rpRenderSoon(0);
+  }
+  if (say) rpSay(say);
+}
+async function edStart() {
+  rp.cur = "edit";
+  const pick = $("rp-pick");
+  const o = document.createElement("option");
+  o.value = "edit";
+  o.textContent = `${edName()} (the file)`;
+  pick.replaceChildren(o);
+  pick.disabled = true;
+  $("rp-new").hidden = true;
+  $("rp-save").title = `Save to ${edName()} (Ctrl/⌘+S; it also saves itself after a pause)`;
+  try {
+    const f = await (await editApi("/api/edit/file")).json();
+    edShow(f.text, f.version, `editing ${f.name} — changes to the file show here, what you type is saved to it`);
+  } catch (e) {
+    return rpSay(`the file didn't load: ${String(e?.message || e)}`);
+  }
+  edWatch();
+}
+// the next version of the file, as it lands (a long poll)
+async function edWatch() {
+  for (;;) {
+    try {
+      const { version } = await (await editApi(`/api/edit/wait?since=${encodeURIComponent(ed.version)}`)).json();
+      if (version && version !== ed.version && !ed.saving) await edChanged();
+    } catch (_) {
+      rpSay(`the edit server doesn't answer — is \`dashboard edit\` still running?`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+}
+async function edChanged() {
+  const f = await (await editApi("/api/edit/file")).json();
+  if (f.version === ed.version) return;
+  if ($("rp-src").value === ed.saved) return edShow(f.text, f.version, `${f.name} changed on disk — loaded`);
+  await edConflict(f);
+}
+// both changed: load the file's text, or keep the page's and save it over
+async function edConflict(f) {
+  if (ed.asking) return;
+  ed.asking = true;
+  let load;
+  try {
+    load = confirm(`${f.name || edName()} changed on disk while you were editing here.\n\nOK: load the file's version (your edits here are dropped)\nCancel: keep your edits and save them over the file`);
+  } finally {
+    ed.asking = false;
+  }
+  if (load) return edShow(f.text, f.version, `loaded ${edName()} from disk`);
+  ed.version = f.version; // theirs seen: ours goes over it
+  await edSave();
+}
+function edSaveSoon() {
+  clearTimeout(ed.timer);
+  ed.timer = setTimeout(edSave, 1200);
+}
+async function edSave() {
+  clearTimeout(ed.timer);
+  const text = $("rp-src").value;
+  if (text === ed.saved || ed.asking) return;
+  ed.saving = true;
+  try {
+    const r = await editApi("/api/edit/file", { method: "PUT", body: JSON.stringify({ text, base: ed.version }) });
+    const j = await r.json();
+    if (r.status === 409) return void (ed.saving = false, await edConflict(j));
+    ed.version = j.version;
+    ed.saved = text;
+    rpSay(`saved to ${edName()} ✓`);
+  } catch (e) {
+    rpSay(`not saved: ${String(e?.message || e)}`);
+  } finally {
+    ed.saving = false;
+  }
 }
 // The builder's way to the Reports page (reports.html), with `md` (a report
 // to open, unsaved) and a line to say there.
@@ -6138,7 +6263,7 @@ async function rpRender() {
   if (tok !== rp.tok) return;
   let script, stmts;
   try {
-    script = isReport(md) ? ts.report_to_dashboard(md) : md;
+    script = isReport(md) ? await ts.report_to_dashboard(md) : md;
     stmts = JSON.parse(plan(script));
   } catch (e) {
     return rpSay(`not typeset: ${String(e?.message || e)}`);
@@ -6152,7 +6277,7 @@ async function rpRender() {
   const t0 = performance.now();
   let out;
   try {
-    out = JSON.parse(ts.pages(script, JSON.stringify(results), rpToday()));
+    out = JSON.parse(await ts.pages(script, JSON.stringify(results), rpToday()));
   } catch (e) {
     // the last pages stay; say why these didn't come — a raw Typst block's
     // error at that block's line
@@ -6357,7 +6482,8 @@ async function rpPdf(word = false) {
   const btn = $(ppt ? "rp-pptx" : word ? "rp-docx" : "rp-pdf");
   // P2: a report's `reference-doc: brand.potx` — the browser can't read the
   // report's folder, so the reader picks the file once (kept for the page)
-  const ref = ppt ? /^-- @reference-doc\s+(.+)$/m.exec(rp.last.script)?.[1].trim() : null;
+  // (#1504: `dashboard edit` reads it from the report's folder itself)
+  const ref = ppt && !window.__anofoxEdit ? /^-- @reference-doc\s+(.+)$/m.exec(rp.last.script)?.[1].trim() : null;
   let template;
   if (ref) {
     rp.templates ||= new Map();
@@ -6371,7 +6497,7 @@ async function rpPdf(word = false) {
   try {
     const ts = await loadTypesetter();
     const args = [rp.last.script, JSON.stringify(rp.last.results), rpToday()];
-    const bytes = ppt ? ts.pptx(...args, template) : (word ? ts.docx : ts.typeset)(...args);
+    const bytes = await (ppt ? ts.pptx(...args, template) : (word ? ts.docx : ts.typeset)(...args));
     if (ref && !template) rpSay(`PowerPoint in the built-in look: ${ref} was not chosen.`);
     let name = "report";
     try {
@@ -6451,6 +6577,7 @@ function rpSetPaper(paper) {
 }
 // saved as the builder saves: in this browser, under the report's title
 function rpSave() {
+  if (window.__anofoxEdit) return edSave();
   const md = $("rp-src").value;
   let name = "";
   try {
@@ -6527,6 +6654,7 @@ function wireReports() {
   ta.addEventListener("input", () => {
     rpHL();
     rpRenderSoon();
+    if (window.__anofoxEdit) edSaveSoon();
   });
   ta.addEventListener("scroll", () => {
     $("rp-hl").scrollTop = ta.scrollTop;
@@ -22016,6 +22144,9 @@ async function inlineExportedImage(img) {
 // document as the CLI does and lays it out with Typst.
 let typesetMod = null;
 async function loadTypesetter() {
+  // #1504: `dashboard edit` typesets with the CLI's own Typst (the embedded
+  // app has no wasm typesetter): the same calls, over its /api/edit/*
+  if (window.__anofoxEdit) return (typesetMod ??= Promise.resolve(editTypesetter()));
   typesetMod ??= import("./pkg-typeset/anofox_viz_typeset.js").then(async (m) => (await m.default(), m));
   try {
     return await typesetMod;

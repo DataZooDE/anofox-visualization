@@ -26,6 +26,10 @@ A report compiles to a story dashboard: each `{sql}` chunk is the same annotated
 2. **Check it**: `dashboard --check report.md` until it prints `clean — every panel plans, runs, and renders`. The report's own warnings (an `@fig-x` with no chunk, an unknown chunk option, a footnote without its definition, a citation key in no bibliography) appear on the Reports page under the pages, each at its line.
 3. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, `deck.pptx` (PowerPoint, its look from the report's `::THEME`, or from a company template: `reference-doc: brand.potx` in the front matter, the file next to the report; `::: notes` … `:::` divs become the slides' speaker notes), or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
 
+## Working with the author live
+
+When the author has `dashboard edit report.md` open (or asks for it: they run it, it prints a URL and opens the browser), they see the report as you edit the file: every change you write to `report.md` shows in their page within a second, typeset. Edit the file in small steps, run `dashboard --check report.md` after each, and tell them what changed; they may type in the page too (it saves to the same file), so re-read the file before each edit rather than writing from memory.
+
 ## The source
 
 ````markdown

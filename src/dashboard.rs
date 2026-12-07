@@ -279,6 +279,43 @@ pub fn render_dashboard(
     render_inner(script, provider, opts)
 }
 
+/// The document of `script` (a dashboard or a report already compiled to
+/// its story) from results a page already ran: `results` is
+/// `{"<statement SQL>": [rows…]}`, each row an object as DuckDB-Wasm returns
+/// it (a statement without one counts as failed); `today` stands for
+/// `-- @date today`. The typesetter module (#1479) and `dashboard edit`
+/// (#1504) both build their pages from it.
+pub fn doc_from_results(
+    script: &str,
+    results: &str,
+    today: &str,
+) -> Result<crate::report_pdf::Doc, String> {
+    struct Replay(serde_json::Map<String, serde_json::Value>);
+    impl DataProvider for Replay {
+        fn execute(&mut self, _sql: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn query(&mut self, sql: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
+            let rows: Vec<serde_json::Map<String, serde_json::Value>> = self
+                .0
+                .get(sql.trim())
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .ok_or_else(|| "not run in this page".to_string())?;
+            Ok(crate::sql::result_columns(&rows))
+        }
+    }
+    let results = serde_json::from_str(results).unwrap_or_default();
+    let mut doc = render_dashboard_doc(script, &mut Replay(results), &DashboardOptions::default())?;
+    if doc
+        .date
+        .as_deref()
+        .is_some_and(|d| d.eq_ignore_ascii_case("today"))
+    {
+        doc.date = Some(today.to_string());
+    }
+    Ok(doc)
+}
+
 /// A script as a document to typeset (#1468 R3): run as
 /// [`render_dashboard`] runs it (`opts.only`, the theme), then read in
 /// order — `::TAB` / `::SUBTAB` / `::SECTION` as parts and sections,

@@ -74,6 +74,8 @@ How the table was built.
 
 `-P region=South` renders it for another value of a parameter; each render uses the defaults otherwise. The [dashboard CLI](../../deploy/cli/) needs a build with PDF support (the release binaries have it).
 
+**Edit together**: `dashboard edit report.md` opens the Reports page on that file. An AI CLI (or an editor) changes the file and the page shows it live; what you type in the page is saved back to the file, and when both changed the page asks. The SQL runs in the report's folder, the PDF and slides come from the CLI; the server listens on 127.0.0.1 only and writes only that file.
+
 The **Reports page** ([`reports.html`](../../app/reports.html)) is the editor: the source on the left, the pages on the right as the PDF lays them out, page breaks and all. The SQL runs in the browser (DuckDB-Wasm); typing re-lays out the pages without querying again. A parameter is a choice in the bar, the paper too. Problems — a failing chunk, a reference to no chunk, a citation key in no bibliography — are listed above the pages, each a click away from its line. Moving the cursor to a heading scrolls the pages there; a click on a page moves the cursor to its source.
 
 ## What a report can hold
