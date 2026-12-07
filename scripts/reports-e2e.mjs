@@ -73,7 +73,8 @@ try {
     t.setSelectionRange(n, t.value.length);
   }, bad);
   await p.keyboard.press("Delete");
-  check(await until(() => document.querySelector("#rp-errors").hidden), "… gone once the block is");
+  // (#1507: layout advice may stay listed; it is not a fault of the report)
+  check(await until(() => !document.querySelector("#rp-errors li:not(.rp-layout)")), "… gone once the block is");
 
   const end = (await p.inputValue("#rp-src")).length;
   await typeAt(end, "\n```{sql}\nSELECT nope::METRIC FROM no_such_table\n```\n");
