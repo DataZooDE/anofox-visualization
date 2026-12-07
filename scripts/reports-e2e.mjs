@@ -186,7 +186,9 @@ try {
   if (churn) {
     await p.selectOption("#rp-pick", churn[0]);
     check(await until(() => /\|References\|Notes\|Appendix A: How the data was made$/.test(document.querySelector("#rp-pages").dataset.parts || "") && /typeset in/.test(document.querySelector("#rp-status").textContent), null, 180000), "… typesets with its References, Notes and appendix last");
-    check(await p.evaluate(() => document.querySelector("#rp-errors").hidden), `… with no problems${await p.evaluate(() => document.querySelector("#rp-errors").hidden ? "" : ": " + document.querySelector("#rp-errors").textContent.slice(0, 300))}`);
+    // (layout advice — a nearly empty last page — is not a problem of the report)
+    const faults = () => [...document.querySelectorAll("#rp-errors li:not(.rp-layout)")].map((li) => li.textContent).join(" | ").slice(0, 300);
+    check((await p.evaluate(faults)) === "", `… with no problems${await p.evaluate(faults).then((t) => (t ? ": " + t : ""))}`);
   }
 
   // ?report=<id> opens that report

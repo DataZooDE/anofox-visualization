@@ -6350,7 +6350,7 @@ function rpLayoutProblems(md, layout) {
     const heading = /“([^”]+)”/.exec(w.message)?.[1] || /^#{1,2} (.+?) is at the foot/.exec(w.message)?.[1];
     let at = label ? md.search(new RegExp(`^#\\|\\s*label:\\s*${label}\\b`, "m")) : -1;
     if (at < 0 && heading) at = md.search(new RegExp(`^#{1,2} ${heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "m"));
-    return { text: `${w.code}: ${unit} ${w.page}: ${w.message}`, at, line: at < 0 ? 0 : md.slice(0, at).split("\n").length };
+    return { text: `${w.code}: ${unit} ${w.page}: ${w.message}`, at, line: at < 0 ? 0 : md.slice(0, at).split("\n").length, layout: true };
   });
 }
 // Where the `{sql}` chunk with the most of `sql`'s names begins (its first
@@ -6390,6 +6390,9 @@ function rpErrors(errors) {
   ul.replaceChildren(
     ...errors.map((e) => {
       const li = document.createElement("li");
+      // #1507: a layout warning is advice about where things landed, not a
+      // fault in the report
+      if (e.layout) li.className = "rp-layout";
       if (e.at < 0) li.textContent = e.text;
       else {
         // its line, a click away
