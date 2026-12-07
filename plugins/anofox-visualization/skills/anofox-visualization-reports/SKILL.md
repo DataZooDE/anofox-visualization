@@ -16,7 +16,7 @@ user-invocable: false
 
 # Anofox Visualization — Reports
 
-**Source:** one `report.md` | **Renders:** `dashboard report.md out.pdf | out.docx | out.html` (the dashboard CLI, built with `pdf`), the Reports page `reports.html` (⤓ PDF, ⤓ Word) | **Docs:** `docs/DOCS.md` (search "Reports") | **Charts and roles:** the dashboards skill
+**Source:** one `report.md` | **Renders:** `dashboard report.md out.pdf | out.docx | deck.pptx | out.html` (the dashboard CLI, built with `pdf`), `--layout` for where things land, the Reports page `reports.html` (⤓ PDF, ⤓ Word) | **Docs:** `docs/DOCS.md` (search "Reports") | **Charts and roles:** the dashboards skill
 
 A report compiles to a story dashboard: each `{sql}` chunk is the same annotated SQL a dashboard uses (`::XAXIS`, `::LINECHART`, `::TABLE`, `::METRIC`, …), so every chart the dashboards skill knows works in a chunk. The prose around the chunks carries the argument.
 
@@ -24,7 +24,8 @@ A report compiles to a story dashboard: each `{sql}` chunk is the same annotated
 
 1. **Write the source** (shape below): front matter, a `#` part per question the reader has, prose that states each finding before the chart that shows it, one `{sql}` chunk per figure or table, labelled when the prose refers to it.
 2. **Check it**: `dashboard --check report.md` until it prints `clean — every panel plans, runs, and renders`. The report's own warnings (an `@fig-x` with no chunk, an unknown chunk option, a footnote without its definition, a citation key in no bibliography) appear on the Reports page under the pages, each at its line.
-3. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, `deck.pptx` (PowerPoint, its look from the report's `::THEME`, or from a company template: `reference-doc: brand.potx` in the front matter, the file next to the report; `::: notes` … `:::` divs become the slides' speaker notes), or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
+3. **Check the layout** (#1507), before any image: `dashboard report.md --layout` (pages, or slides with `format: slides`) or `dashboard report.md deck.pptx --layout` (PowerPoint's slides) prints each page or slide — what is on it, how full it is — and warnings: `page/widow-figure` (a figure pushed to the next page, leaving a gap), `table/split`, `page/near-empty`, `slide/overfull` / `slide/continued` (too much for one slide), `slide/shrunk` (a chart drawn small to fit). Fix what it reports in the `.md` (a smaller figure, a top-N table, a `##` section to split a slide, a raw ```` ```{=typst} ```` `#pagebreak()`) and run it again until it prints `no layout warnings`. `--json` gives the same as data. Look at a rendered page only when the text isn't enough.
+4. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, `deck.pptx` (PowerPoint, its look from the report's `::THEME`, or from a company template: `reference-doc: brand.potx` in the front matter, the file next to the report; `::: notes` … `:::` divs become the slides' speaker notes), or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
 
 ## Working with the author live
 

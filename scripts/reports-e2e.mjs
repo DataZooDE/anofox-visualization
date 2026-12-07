@@ -166,6 +166,8 @@ try {
   const s2 = await p.inputValue("#rp-src");
   await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");
   check(await until(() => /slides · 16:9/.test(document.querySelector("#rp-count").textContent)), "format: slides turns the pages into 16:9 slides");
+  // #1507: the long paragraph typed above doesn't fit one slide — a layout warning with the problems
+  check(await until(() => [...document.querySelectorAll("#rp-errors li")].some((li) => /slide\/overfull: slide \d+: “[^”]+” doesn't fit on one slide/.test(li.textContent))), "… and an overfull slide is listed with the problems (layout report)");
 
   await p.keyboard.press("Control+s"); // Ctrl/⌘+S saves, as the button does
   check(await until(() => document.querySelector("#rp-pick").selectedOptions[0]?.textContent === "How did the regions do this year?"), "Ctrl+S saves it, listed as yours");

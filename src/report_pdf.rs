@@ -447,13 +447,15 @@ pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
 pub fn svg_pages(doc: &Doc) -> Result<Pages, String> {
     use typst::foundations::{Label, Selector};
     use typst::introspection::{Introspector, MetadataElem};
-    let out = typeset(&doc.json(), &doc.figures())?;
+    let json = doc.json();
+    let out = typeset(&json, &doc.figures())?;
     let opts = typst_svg::SvgOptions::default();
     let svgs = out
         .pages()
         .iter()
         .map(|p| typst_svg::svg(p, &opts))
         .collect();
+    let layout = layout_of(&json, &out);
     let intro = out.introspector();
     let marks = Label::new(typst::utils::PicoStr::intern("rp-mark"))
         .map(|l| intro.query(&Selector::Label(l)))
@@ -479,7 +481,11 @@ pub fn svg_pages(doc: &Doc) -> Result<Pages, String> {
         })
         .collect();
     forget_old();
-    Ok(Pages { svgs, marks })
+    Ok(Pages {
+        svgs,
+        marks,
+        layout,
+    })
 }
 
 /// A typeset document's pages ([`svg_pages`]).
@@ -489,6 +495,8 @@ pub struct Pages {
     pub svgs: Vec<String>,
     /// The parts' and sections' headings in order.
     pub marks: Vec<Mark>,
+    /// Where everything landed (#1507): the warnings the Reports page lists.
+    pub layout: Layout,
 }
 
 /// Where a heading landed: its page (from 1), how far down it (0 the top,
@@ -508,8 +516,380 @@ impl Pages {
             .iter()
             .map(|m| json!({"page": m.page, "y": m.y, "text": m.text}))
             .collect();
-        json!({"pages": self.svgs, "marks": marks})
+        json!({"pages": self.svgs, "marks": marks, "layout": self.layout.json()})
     }
+}
+
+/// Where things landed in a typeset document (#1507): each page or slide —
+/// what is on it and how full it is — and the warnings an author acts on
+/// (a figure pushed on and a page left half empty, a table split, an
+/// overfull slide). Text for a person or an AI ([`Layout::text`]), JSON
+/// for a program ([`Layout::json`]); no image needed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    /// `pages`, `slides` (the PDF's) or `pptx` (PowerPoint's)
+    pub format: String,
+    /// the paper (pages only)
+    pub paper: String,
+    pub pages: Vec<LayoutPage>,
+    pub warnings: Vec<LayoutWarning>,
+}
+
+/// A page or slide: its number (from 1), how full its content area is
+/// (0–1) and what is on it, in order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayoutPage {
+    pub n: usize,
+    pub fill: f64,
+    pub items: Vec<String>,
+}
+
+/// A layout warning: its code (`page/widow-figure`, `table/split`,
+/// `page/near-empty`, `slide/overfull`; PowerPoint's `slide/continued`
+/// and `slide/shrunk`), the page or slide and what to do about it. (No
+/// heading lands alone at the foot of a page: Typst keeps a heading with
+/// what follows it.)
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayoutWarning {
+    pub code: String,
+    pub page: usize,
+    pub message: String,
+}
+
+impl Layout {
+    fn warn(&mut self, code: &str, page: usize, message: String) {
+        self.warnings.push(LayoutWarning {
+            code: code.into(),
+            page,
+            message,
+        });
+    }
+
+    /// The report as text: a line per page or slide, then the warnings.
+    pub fn text(&self) -> String {
+        let (what, unit) = match self.format.as_str() {
+            "pages" => (format!("PDF, {}", self.paper), "page"),
+            "slides" => ("PDF slides, 16:9".to_string(), "slide"),
+            _ => ("PowerPoint".to_string(), "slide"),
+        };
+        let mut out = format!(
+            "{what}: {} {unit}{}\n",
+            self.pages.len(),
+            if self.pages.len() == 1 { "" } else { "s" }
+        );
+        for p in &self.pages {
+            // a title slide holds the title only: no fill to tell
+            let fill = if p.items == ["title"] {
+                "     —".to_string()
+            } else {
+                format!("{:>3} % full", (p.fill * 100.0).round())
+            };
+            out.push_str(&format!(
+                "{unit} {:<3} {fill}  {}\n",
+                p.n,
+                p.items.join(" · ")
+            ));
+        }
+        if self.warnings.is_empty() {
+            out.push_str("no layout warnings\n");
+        } else {
+            out.push_str(&format!("{} warning(s):\n", self.warnings.len()));
+            for w in &self.warnings {
+                out.push_str(&format!(
+                    "  {}: {} {}: {}\n",
+                    w.code, unit, w.page, w.message
+                ));
+            }
+        }
+        out
+    }
+
+    /// `{"format", "paper", "pages": [{"n", "fill", "items"}], "warnings": [{"code", "page", "message"}]}`
+    pub fn json(&self) -> Value {
+        json!({
+            "format": self.format,
+            "paper": self.paper,
+            "pages": self.pages.iter().map(|p| json!({"n": p.n, "fill": (p.fill * 100.0).round() / 100.0, "items": p.items})).collect::<Vec<_>>(),
+            "warnings": self.warnings.iter().map(|w| json!({"code": w.code, "page": w.page, "message": w.message})).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// The text of inline nodes.
+fn plain_text(nodes: &Value) -> String {
+    match nodes {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().map(plain_text).collect(),
+        Value::Object(m) => m.get("c").map(plain_text).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// The first words of a text, for a layout line.
+fn first_words(t: &str, n: usize) -> String {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    if words.len() <= n {
+        words.join(" ")
+    } else {
+        format!("{}…", words[..n].join(" "))
+    }
+}
+
+/// A block of [`Doc::json`] as a layout item: `# Part`, `Figure 2
+/// (fig-x)`, `table (tbl-y, 12 rows)`, `“Revenue grew…”`.
+fn json_item(b: &Value) -> String {
+    let text = |k: &str| b[k].as_str().unwrap_or("").to_string();
+    let name = |v: &Value| {
+        v["name"]
+            .as_str()
+            .map(|n| format!(" ({n})"))
+            .unwrap_or_default()
+    };
+    let figure = |v: &Value| {
+        let cap = plain_text(&v["caption"]);
+        let num = cap
+            .split('.')
+            .next()
+            .filter(|h| h.starts_with("Figure ") && h.len() < 14)
+            .map(str::to_string);
+        match num {
+            Some(n) => format!("{n}{}", name(v)),
+            None if !cap.trim().is_empty() => {
+                format!("figure “{}”{}", first_words(&cap, 5), name(v))
+            }
+            None => format!("figure{}", name(v)),
+        }
+    };
+    match b["t"].as_str().unwrap_or("") {
+        "part" => format!("# {}", text("text")),
+        "section" => format!("## {}", text("text")),
+        "figure" => figure(b),
+        "kpis" => format!("KPI ×{}", b["items"].as_array().map_or(0, Vec::len)),
+        "table" => {
+            format!(
+                "table{} {} rows",
+                b["name"]
+                    .as_str()
+                    .map(|n| format!(" ({n},"))
+                    .unwrap_or_else(|| " (".into()),
+                b["rows"].as_array().map_or(0, Vec::len)
+            ) + ")"
+        }
+        "callout" => match b["title"].as_str() {
+            Some(t) => format!("callout “{t}”"),
+            None => "callout".into(),
+        },
+        "note" => "note".into(),
+        _ => {
+            let t = plain_text(&b["c"]);
+            if t.trim().is_empty() {
+                "prose".into()
+            } else {
+                format!("“{}”", first_words(&t, 6))
+            }
+        }
+    }
+}
+
+/// The layout of a typeset document ([`Doc::json`] as typeset): where each
+/// block's `<rp-box>` marks landed.
+#[cfg(feature = "pdf")]
+fn layout_of(doc: &Value, out: &typst_layout::PagedDocument) -> Layout {
+    use typst::foundations::{Label, Selector};
+    use typst::introspection::Introspector;
+    use typst::introspection::MetadataElem;
+    let slides = doc["slides"].as_bool().unwrap_or(false);
+    const CM: f64 = 28.3465;
+    // the content area's margins in report.typ
+    let (top, bottom) = if slides {
+        (1.3 * CM, 1.4 * CM)
+    } else {
+        (2.6 * CM, 2.4 * CM)
+    };
+    let blocks = doc["blocks"].as_array().cloned().unwrap_or_default();
+    let intro = out.introspector();
+    // (block, "start"/"end") → (page, y in pt)
+    let mut ends: Vec<Option<(usize, f64)>> = vec![None; blocks.len()];
+    let mut starts: Vec<Option<(usize, f64)>> = vec![None; blocks.len()];
+    for c in Label::new(typst::utils::PicoStr::intern("rp-box"))
+        .map(|l| intro.query(&Selector::Label(l)))
+        .unwrap_or_default()
+        .iter()
+    {
+        let (Some(loc), Some(m)) = (c.location(), c.to_packed::<MetadataElem>()) else {
+            continue;
+        };
+        let Some(pos) = intro.position(loc) else {
+            continue;
+        };
+        let typst::foundations::Value::Dict(d) = &m.value else {
+            continue;
+        };
+        let i = d
+            .get("i")
+            .ok()
+            .and_then(|v| v.clone().cast::<i64>().ok())
+            .unwrap_or(-1);
+        let at = d
+            .get("at")
+            .ok()
+            .and_then(|v| v.clone().cast::<typst::foundations::Str>().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let Some(slot) = usize::try_from(i).ok().filter(|i| *i < blocks.len()) else {
+            continue;
+        };
+        let p = (pos.page.get(), pos.point.y.to_pt());
+        if at == "start" {
+            starts[slot] = Some(p);
+        } else {
+            ends[slot] = Some(p);
+        }
+    }
+    let n_pages = out.pages().len();
+    let height = |page: usize| {
+        out.pages()
+            .get(page - 1)
+            .map_or(1.0, |p| p.frame.height().to_pt())
+    };
+    let frac =
+        |page: usize, y: f64| ((y - top) / (height(page) - top - bottom).max(1.0)).clamp(0.0, 1.0);
+    let mut lay = Layout {
+        format: if slides { "slides" } else { "pages" }.into(),
+        paper: if slides {
+            String::new()
+        } else {
+            doc["paper"].as_str().unwrap_or("a4").to_string()
+        },
+        pages: (1..=n_pages)
+            .map(|n| LayoutPage {
+                n,
+                fill: 0.0,
+                items: Vec::new(),
+            })
+            .collect(),
+        warnings: Vec::new(),
+    };
+    if let Some(p) = lay.pages.first_mut() {
+        p.items.push("title".into());
+    }
+    let kind = |i: usize| blocks[i]["t"].as_str().unwrap_or("").to_string();
+    // each block from the page it starts on to the page it ends on
+    let mut prev_end = (1usize, top);
+    let mut span: Vec<Option<(usize, usize)>> = vec![None; blocks.len()];
+    for (i, b) in blocks.iter().enumerate() {
+        let Some((pe, ye)) = ends[i] else { continue };
+        let k = kind(i);
+        let ps = match (k.as_str(), starts[i]) {
+            ("table", Some((p, _))) => p,
+            ("figure" | "kpis" | "part" | "section", _) => pe,
+            _ => prev_end.0.min(pe),
+        };
+        span[i] = Some((ps, pe));
+        let item = json_item(b);
+        for p in ps..=pe {
+            let page = &mut lay.pages[p - 1];
+            page.items.push(if p < pe {
+                format!("{item} (continues)")
+            } else {
+                item.clone()
+            });
+            page.fill = if p < pe {
+                1.0
+            } else {
+                page.fill.max(frac(p, ye))
+            };
+        }
+        prev_end = (pe, ye);
+    }
+    // the warnings
+    let mut fig_prev: Option<(usize, f64)> = None;
+    for i in 0..blocks.len() {
+        let Some((ps, pe)) = span[i] else { continue };
+        let item = json_item(&blocks[i]);
+        match kind(i).as_str() {
+            "figure" | "kpis" if !slides => {
+                if let Some((q, y)) = fig_prev.filter(|(q, _)| *q + 1 == pe) {
+                    let empty = 1.0 - frac(q, y);
+                    if empty > 0.4 {
+                        lay.warn("page/widow-figure", q, format!(
+                            "{item} moved to page {pe} and left {} % of page {q} empty — make it smaller, or move text after it before it",
+                            (empty * 100.0).round()
+                        ));
+                    }
+                }
+            }
+            "table" if ps != pe => {
+                let what = if slides { "slides" } else { "pages" };
+                lay.warn(
+                    "table/split",
+                    ps,
+                    format!(
+                        "{item} breaks across {what} {ps}–{pe} — fewer rows (a top N), or {}",
+                        if slides {
+                            "a ## section of its own"
+                        } else {
+                            "a page break before it"
+                        }
+                    ),
+                );
+            }
+            _ => {}
+        }
+        fig_prev = ends[i];
+    }
+    if slides {
+        // every part and section starts a slide: a slide without one is
+        // the one before it running over
+        let mut title = String::new();
+        let mut run: Option<(usize, usize)> = None;
+        let flush = |lay: &mut Layout, run: Option<(usize, usize)>, title: &str| {
+            if let Some((from, to)) = run {
+                lay.warn("slide/overfull", from, format!(
+                    "“{title}” doesn't fit on one slide: it runs over slides {from}–{to} — less on it, or ## sections to split it"
+                ));
+            }
+        };
+        for p in 1..=n_pages {
+            let heading = (0..blocks.len()).find(|&i| {
+                matches!(kind(i).as_str(), "part" | "section") && ends[i].is_some_and(|e| e.0 == p)
+            });
+            match heading {
+                Some(i) => {
+                    flush(&mut lay, run.take(), &title);
+                    title = blocks[i]["text"].as_str().unwrap_or("").to_string();
+                }
+                None if p > 1 => run = Some((run.map_or(p - 1, |r| r.0), p)),
+                None => {}
+            }
+        }
+        flush(&mut lay, run, &title);
+    } else if n_pages > 1 {
+        let last = &lay.pages[n_pages - 1];
+        if last.fill < 0.15 {
+            lay.warn(
+                "page/near-empty",
+                n_pages,
+                format!(
+                    "the last page is only {} % full — trim a little so it fits on page {}",
+                    (last.fill * 100.0).round(),
+                    n_pages - 1
+                ),
+            );
+        }
+    }
+    lay
+}
+
+/// The layout of the typeset document (#1507): `dashboard report.md
+/// --layout`.
+#[cfg(feature = "pdf")]
+pub fn layout(doc: &Doc) -> Result<Layout, String> {
+    let json = doc.json();
+    let out = typeset(&json, &doc.figures())?;
+    let lay = layout_of(&json, &out);
+    forget_old();
+    Ok(lay)
 }
 
 /// The compiler's memo cache: what the last few documents needed stays
@@ -803,6 +1183,93 @@ mod tests {
     /// one to a figure it lacks, a titled chart, KPI tiles and a table long
     /// enough to break across pages.
     #[cfg(feature = "pdf")]
+    /// #1507: where the blocks landed, and the warnings.
+    #[test]
+    fn layout_report() {
+        let tall = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"520\"><rect width=\"100\" height=\"50\" fill=\"#123456\"/></svg>";
+        let para =
+            "<p>".to_string() + &"Revenue grew in every region this year. ".repeat(48) + "</p>";
+        let rows: Vec<Vec<String>> = (0..90)
+            .map(|i| vec![format!("r{i}"), format!("{i}")])
+            .collect();
+        let doc = Doc {
+            title: "Layout".into(),
+            lang: "en".into(),
+            blocks: vec![
+                Block::Part("Results".into()),
+                Block::Prose(None, html_nodes(&para)),
+                Block::Figure {
+                    svg: tall.into(),
+                    caption: html_nodes("<p><strong>Figure 1.</strong> Tall</p>"),
+                    name: Some("fig-tall".into()),
+                    kpi: false,
+                },
+                Block::Part("Numbers".into()),
+                Block::Table {
+                    text: TableText {
+                        heads: vec!["Row".into(), "N".into()],
+                        numeric: vec![false, true],
+                        rows,
+                        totals: None,
+                    },
+                    name: Some("tbl-n".into()),
+                },
+            ],
+            ..Default::default()
+        };
+        let lay = layout(&doc).expect("a layout");
+        let text = lay.text();
+        eprintln!("{text}");
+        assert_eq!(lay.format, "pages");
+        assert!(text.starts_with("PDF, a4: "), "{text}");
+        assert_eq!(
+            lay.pages[0].items[..2],
+            ["title".to_string(), "# Results".into()]
+        );
+        assert!(lay.pages.iter().all(|p| (0.0..=1.0).contains(&p.fill)));
+        let codes: Vec<&str> = lay.warnings.iter().map(|w| w.code.as_str()).collect();
+        assert!(codes.contains(&"page/widow-figure"), "{text}");
+        assert!(codes.contains(&"table/split"), "{text}");
+        let w = lay
+            .warnings
+            .iter()
+            .find(|w| w.code == "page/widow-figure")
+            .unwrap();
+        assert!(
+            w.message.starts_with("Figure 1 (fig-tall) moved to page "),
+            "{}",
+            w.message
+        );
+        assert!(
+            text.contains("table (tbl-n, 90 rows) (continues)"),
+            "{text}"
+        );
+        assert_eq!(
+            lay.json()["warnings"].as_array().unwrap().len(),
+            lay.warnings.len()
+        );
+        // as slides: the prose overfills its slide
+        let slides = layout(&Doc {
+            slides: true,
+            ..doc
+        })
+        .expect("slides");
+        let text = slides.text();
+        eprintln!("{text}");
+        assert!(text.starts_with("PDF slides, 16:9: "), "{text}");
+        let over: Vec<&str> = slides
+            .warnings
+            .iter()
+            .filter(|w| w.code == "slide/overfull")
+            .map(|w| w.message.as_str())
+            .collect();
+        assert!(
+            over[0].starts_with("“Results” doesn't fit on one slide: it runs over slides 2–4"),
+            "{text}"
+        );
+        assert!(text.contains("slide 1        —  title"), "{text}");
+    }
+
     #[test]
     fn typesets_a_report() {
         let chart = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"26\"><text x=\"4\" y=\"18\" font-family=\"Inter\">Title</text></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"200\"><rect width=\"100\" height=\"50\" fill=\"#123456\"/></svg>";
