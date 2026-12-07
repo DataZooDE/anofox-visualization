@@ -5,44 +5,13 @@
 //! (`dashboard::render_dashboard_doc`, the one the CLI and the servers use)
 //! and typesets it: as a PDF, or as pages of SVG for a live preview.
 
-use anofox_visualization::dashboard::{render_dashboard_doc, DashboardOptions, DataProvider};
 use anofox_visualization::report_pdf::Doc;
-use anofox_visualization::Value;
 use wasm_bindgen::prelude::*;
 
-/// The page's results, replayed: `{"<statement SQL>": [rows…]}`, each row an
-/// object as DuckDB-Wasm returns it; a statement without one counts as failed
-/// (left out, as on the page). Setup already ran in the page.
-struct Replay(serde_json::Map<String, serde_json::Value>);
-
-impl DataProvider for Replay {
-    fn execute(&mut self, _sql: &str) -> Result<(), String> {
-        Ok(())
-    }
-    fn query(&mut self, sql: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
-        let rows: Vec<serde_json::Map<String, serde_json::Value>> = self
-            .0
-            .get(sql.trim())
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .ok_or_else(|| "not run in this page".to_string())?;
-        Ok(anofox_visualization::sql::result_columns(&rows))
-    }
-}
-
-/// The document of `script` (a report already compiled to its story) from
-/// `results` (see [`Replay`]); `today` (the page's date as its viewer reads
-/// it) stands for `-- @date today`.
+/// The document of `script` from what the page ran
+/// ([`anofox_visualization::dashboard::doc_from_results`]).
 fn doc_of(script: &str, results: &str, today: &str) -> Result<Doc, String> {
-    let results = serde_json::from_str(results).unwrap_or_default();
-    let mut doc = render_dashboard_doc(script, &mut Replay(results), &DashboardOptions::default())?;
-    if doc
-        .date
-        .as_deref()
-        .is_some_and(|d| d.eq_ignore_ascii_case("today"))
-    {
-        doc.date = Some(today.to_string());
-    }
-    Ok(doc)
+    anofox_visualization::dashboard::doc_from_results(script, results, today)
 }
 
 /// `f`, a panic as an error (the page keeps working).

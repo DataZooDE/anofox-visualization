@@ -56,6 +56,10 @@ const USAGE: &str = "usage:\n  \
                                              in-process (P: a4, us-letter, a5, …; default a4)\n  \
      dashboard <file.sql|report.md> deck.pptx [-P name=value]\n  \
                                              the same document as PowerPoint slides\n  \
+     dashboard edit <report.md> [--port N] [--no-open]\n  \
+                                             edit a report together: the Reports page on\n  \
+                                             the file — changes to it (an AI CLI, an editor)\n  \
+                                             show live, what you type saves back\n  \
      dashboard <file.sql|report.md> out.docx [--paper P] [--data <dir>] [-P name=value]\n  \
                                              the same document for Word (charts as\n  \
                                              pictures, tables as Word tables)\n  \
@@ -203,6 +207,14 @@ pub fn main() {
         Some("--site") => cmd_site(&args[1..]),
         Some("--describe") => cmd_describe(&args[1..]),
         Some("state") => cmd_state(&args[1..]),
+        // #1504: a report file, edited together (the page and an AI CLI)
+        #[cfg(feature = "serve")]
+        Some("edit") => crate::cli::serve::edit_main(&args[1..]),
+        #[cfg(not(feature = "serve"))]
+        Some("edit") => {
+            eprintln!("error: dashboard edit needs a build with --features serve");
+            std::process::exit(2)
+        }
         Some("--roles") => print!("{}", crate::roles::text()),
         Some("--themes") => cmd_themes(),
         Some("--svg") => cmd_svg(&args[1..]),

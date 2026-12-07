@@ -929,7 +929,7 @@ fn handle_authoring(
     session: &Mutex<AuthoringSession>,
     assets_root: Option<&Path>,
     proxy: Option<&assist::Proxy>,
-    mut req: Request,
+    req: Request,
 ) {
     let url = req.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
@@ -954,50 +954,7 @@ fn handle_authoring(
         return assist_route(proxy, &path, req);
     }
     if path == "/query" {
-        if req.method() != &Method::Post {
-            return text(req, 405, "POST only");
-        }
-        let mut buf = Vec::new();
-        let _ = req
-            .as_reader()
-            .take(MAX_BODY as u64 + 1)
-            .read_to_end(&mut buf);
-        if buf.len() > MAX_BODY {
-            return text(req, 413, "request body too large");
-        }
-        let Ok(sql) = String::from_utf8(buf) else {
-            return text(req, 400, "body is not UTF-8");
-        };
-        // The CLI treats a line starting with `.` as a meta command (`.shell`,
-        // `.read`, `.output` …). SQL never needs one: refuse before the CLI
-        // ever sees the text.
-        if sv::has_dot_command(&sql) {
-            return text(req, 400, "CLI dot-commands are not allowed");
-        }
-        // #304: a read of the CLI's own stdin blocks forever (it's the pipe
-        // this session writes staged queries to), wedging the only
-        // authoring worker until the duckdb process is killed and
-        // restarted. Refuse before the CLI ever sees it.
-        if sv::reads_stdin(&sql) {
-            return text(
-                req,
-                400,
-                "reading /dev/stdin is not allowed here (it is this session's own query pipe \
-                 and would hang); read a file instead",
-            );
-        }
-        return match session.lock().unwrap_or_else(|p| p.into_inner()).run(&sql) {
-            Ok(body) => {
-                let body = if body.trim().is_empty() {
-                    "[]".into()
-                } else {
-                    // bare Infinity / NaN (non-finite doubles) → null
-                    sql::sanitize_json_numbers(body.trim()).into_owned()
-                };
-                respond(req, 200, "application/json", body.into_bytes())
-            }
-            Err(msg) => text(req, 400, &msg),
-        };
+        return authoring_query(session, req);
     }
     // #522: before the generic GET-only check below (this route also
     // answers HEAD) — `guard.check` above already gated every route this
@@ -1211,9 +1168,61 @@ fn install_cleanup_on_signal() {}
 /// commands: they still run in an aborted transaction). The nonce is fresh
 /// per request, so a query can't fake the end. If the CLI exits, the next
 /// query starts a new session.
+/// `POST /query` of an authoring server (and of `dashboard edit`, #1504):
+/// the SQL run in its DuckDB session, its rows as JSON.
+fn authoring_query(session: &Mutex<AuthoringSession>, mut req: Request) {
+    if req.method() != &Method::Post {
+        return text(req, 405, "POST only");
+    }
+    let mut buf = Vec::new();
+    let _ = req
+        .as_reader()
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut buf);
+    if buf.len() > MAX_BODY {
+        return text(req, 413, "request body too large");
+    }
+    let Ok(sql) = String::from_utf8(buf) else {
+        return text(req, 400, "body is not UTF-8");
+    };
+    // The CLI treats a line starting with `.` as a meta command (`.shell`,
+    // `.read`, `.output` …). SQL never needs one: refuse before the CLI
+    // ever sees the text.
+    if sv::has_dot_command(&sql) {
+        return text(req, 400, "CLI dot-commands are not allowed");
+    }
+    // #304: a read of the CLI's own stdin blocks forever (it's the pipe
+    // this session writes staged queries to), wedging the only
+    // authoring worker until the duckdb process is killed and
+    // restarted. Refuse before the CLI ever sees it.
+    if sv::reads_stdin(&sql) {
+        return text(
+            req,
+            400,
+            "reading /dev/stdin is not allowed here (it is this session's own query pipe \
+             and would hang); read a file instead",
+        );
+    }
+    return match session.lock().unwrap_or_else(|p| p.into_inner()).run(&sql) {
+        Ok(body) => {
+            let body = if body.trim().is_empty() {
+                "[]".into()
+            } else {
+                // bare Infinity / NaN (non-finite doubles) → null
+                sql::sanitize_json_numbers(body.trim()).into_owned()
+            };
+            respond(req, 200, "application/json", body.into_bytes())
+        }
+        Err(msg) => text(req, 400, &msg),
+    };
+}
+
 struct AuthoringSession {
     db: String,
     dir: PathBuf,
+    /// the DuckDB CLI's working directory (#1504: a report's folder, so its
+    /// `data/…` paths resolve); `None` for the server's own
+    cwd: Option<PathBuf>,
     live: Option<Live>,
     /// #304/sec-review-342 L1: a round that exceeds this is killed instead
     /// of wedging the only authoring worker forever.
@@ -1255,14 +1264,26 @@ impl AuthoringSession {
         AuthoringSession {
             db,
             dir,
+            cwd: None,
             live: None,
             round_timeout,
         }
     }
 
+    /// The same, its DuckDB run in `cwd`.
+    fn in_dir(mut self, cwd: &Path) -> Self {
+        self.cwd = Some(cwd.to_path_buf());
+        self
+    }
+
     fn run(&mut self, sql: &str) -> Result<String, String> {
         if self.live.is_none() {
-            self.live = Some(Live::spawn(&self.db, &self.dir, self.round_timeout)?);
+            self.live = Some(Live::spawn(
+                &self.db,
+                &self.dir,
+                self.cwd.as_deref(),
+                self.round_timeout,
+            )?);
         }
         let r =
             self.live
@@ -1319,9 +1340,17 @@ impl Drop for AuthoringSession {
 }
 
 impl Live {
-    fn spawn(db: &str, dir: &Path, round_timeout: Duration) -> Result<Live, String> {
+    fn spawn(
+        db: &str,
+        dir: &Path,
+        cwd: Option<&Path>,
+        round_timeout: Duration,
+    ) -> Result<Live, String> {
         let mut cmd = Command::new("duckdb");
         cmd.arg(db).arg("-json");
+        if let Some(c) = cwd {
+            cmd.current_dir(c);
+        }
         crate::host::duckdb_cli::prepare("duckdb", &mut cmd);
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -3791,6 +3820,374 @@ fn run_duckdb(db: &str, flags: &[&str], sql: &str, timeout: Duration) -> Result<
         Ok(out)
     } else {
         Err(String::from_utf8_lossy(&stderr).to_string())
+    }
+}
+
+// ---------- dashboard edit (#1504): a report file, edited together ----------
+
+/// `dashboard edit report.md [--port N] [--no-open]` (#1504): the Reports
+/// page bound to one file, for working on it together — with an AI CLI in a
+/// terminal, an editor, a colleague's script. The file is the source of
+/// truth: the page shows every change to it as it lands, and what is typed
+/// in the page is saved back to it; when both changed, the page asks.
+/// Loopback only, behind the authoring guard (a token in a cookie, Host and
+/// Origin checked); it writes that one file and nothing else, and serves
+/// the report's folder read-only (its data). Typesetting (the pages, the PDF,
+/// Word) runs here, with the CLI's own Typst.
+pub fn edit_main(args: &[String]) {
+    let mut file: Option<PathBuf> = None;
+    let (mut port, mut open_browser) = (0u16, true);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--port" => port = it.next().and_then(|p| p.parse().ok()).unwrap_or(0),
+            "--no-open" => open_browser = false,
+            f if file.is_none() && !f.starts_with('-') => file = Some(PathBuf::from(f)),
+            other => {
+                eprintln!("error: dashboard edit: unexpected {other:?}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("usage: dashboard edit <report.md> [--port N] [--no-open]");
+        std::process::exit(2);
+    };
+    if !crate::report::is_report_path(&file.to_string_lossy()) {
+        eprintln!("error: dashboard edit takes a report (.md / .qmd)");
+        std::process::exit(2);
+    }
+    if !file.exists() {
+        // a new report starts from a template
+        let _ = std::fs::write(
+            &file,
+            "---\ntitle: Untitled report\ndate: today\n---\n# Findings\n\nWhat the data shows.\n",
+        );
+    }
+    let file = std::fs::canonicalize(&file).unwrap_or_else(|e| {
+        eprintln!("error: {}: {e}", file.display());
+        std::process::exit(1)
+    });
+    let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let server = Server::http(format!("127.0.0.1:{port}")).unwrap_or_else(|e| {
+        eprintln!("error: bind 127.0.0.1:{port}: {e}");
+        std::process::exit(1)
+    });
+    let port = match server.server_addr() {
+        tiny_http::ListenAddr::IP(a) => a.port(),
+        #[cfg(unix)]
+        tiny_http::ListenAddr::Unix(_) => port,
+    };
+    let guard = AuthoringGuard::new(port);
+    let url = guard
+        .login_url("127.0.0.1")
+        .replacen("/?", "/?app=reports&", 1);
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    say(&format!(
+        "anofox-visualization: editing {} together\n  {url}\n  (the page shows every change to the file and saves what you type; loopback only; Ctrl-C to stop)",
+        file.display()
+    ));
+    if open_browser {
+        let _ = open::that(&url);
+    }
+    let session =
+        Mutex::new(AuthoringSession::new(":memory:".into(), Duration::from_secs(120)).in_dir(&dir));
+    let state = Arc::new(EditFile {
+        session,
+        file,
+        dir,
+        name,
+    });
+    // a few workers: the page's change watch holds one while it waits
+    run_workers(server, 4, move |req| handle_edit(&guard, &state, req));
+}
+
+struct EditFile {
+    /// the report's SQL runs here (`POST /query`), in its folder
+    session: Mutex<AuthoringSession>,
+    file: PathBuf,
+    /// the report's folder (canonical): read-only, its data and images
+    dir: PathBuf,
+    name: String,
+}
+
+impl EditFile {
+    /// The file's text and its version (a hash of the bytes; "" when gone).
+    fn read(&self) -> (String, String) {
+        match std::fs::read(&self.file) {
+            Ok(b) => {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                b.hash(&mut h);
+                (
+                    String::from_utf8_lossy(&b).into_owned(),
+                    format!("{:016x}", h.finish()),
+                )
+            }
+            Err(_) => (String::new(), String::new()),
+        }
+    }
+    /// Replace the file's text, atomically (a temporary file beside it, then
+    /// a rename), so a reader never sees half of it.
+    fn write(&self, text: &str) -> std::io::Result<()> {
+        let tmp = self
+            .file
+            .with_file_name(format!(".{}.anofox-edit", self.name));
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &self.file)
+    }
+}
+
+/// A file of the report's folder, read-only (#1504): its data and images.
+/// Only a relative path of plain names (no dot-files, no `..`, no `%`
+/// escapes), one of a few data and raster image types — never the report,
+/// a script or an SVG — that is still inside the folder once symbolic
+/// links are resolved, and at most 1 GiB.
+fn edit_folder_file(dir: &Path, rel: &str) -> Option<(&'static str, Vec<u8>)> {
+    if rel.is_empty()
+        || rel.len() > 512
+        || rel.contains(['\\', ':', '%', '\0'])
+        || rel.split('/').any(|p| p.is_empty() || p.starts_with('.'))
+    {
+        return None;
+    }
+    let ext = rel.rsplit_once('.')?.1.to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "csv" => "text/csv",
+        "tsv" => "text/tab-separated-values",
+        "parquet" => "application/vnd.apache.parquet",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => return None,
+    };
+    let path = dir.join(rel).canonicalize().ok()?;
+    if !path.starts_with(dir) {
+        return None;
+    }
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 1 << 30 {
+        return None;
+    }
+    std::fs::read(&path).ok().map(|b| (mime, b))
+}
+
+fn edit_json(req: Request, status: u16, v: serde_json::Value) {
+    respond(req, status, "application/json", v.to_string().into_bytes());
+}
+
+fn handle_edit(guard: &AuthoringGuard, st: &EditFile, mut req: Request) {
+    let url = req.url().to_string();
+    let path = url.split('?').next().unwrap_or("/").to_string();
+    let m = meta(&req);
+    if guard.check_origin(&m).is_ok() {
+        if let Some((location, cookie)) = guard.bootstrap(&url) {
+            let resp = Response::empty(303)
+                .with_header(header("Location", &location))
+                .with_header(header("Set-Cookie", &cookie))
+                .with_header(header("Cache-Control", "no-store"));
+            let _ = req.respond(resp);
+            return;
+        }
+    }
+    if let Err(d) = guard.check(&m) {
+        return text(req, d.status(), d.message());
+    }
+    let body = |req: &mut Request| -> Result<serde_json::Value, String> {
+        let mut buf = Vec::new();
+        let _ = req
+            .as_reader()
+            .take(MAX_BODY as u64 + 1)
+            .read_to_end(&mut buf);
+        if buf.len() > MAX_BODY {
+            return Err("request body too large".into());
+        }
+        serde_json::from_slice(&buf).map_err(|e| format!("not JSON: {e}"))
+    };
+    if path == "/query" {
+        // the report's SQL, in its folder (`data/…` resolve there)
+        return authoring_query(&st.session, req);
+    }
+    match (req.method().clone(), path.as_str()) {
+        (Method::Get, "/api/edit/file") => {
+            let (text, version) = st.read();
+            edit_json(
+                req,
+                200,
+                serde_json::json!({"name": st.name, "text": text, "version": version}),
+            )
+        }
+        (Method::Put, "/api/edit/file") => {
+            let b = match body(&mut req) {
+                Ok(b) => b,
+                Err(e) => return text(req, 400, &e),
+            };
+            let (Some(new), Some(base)) = (b["text"].as_str(), b["base"].as_str()) else {
+                return text(req, 400, "expected {text, base}");
+            };
+            let (cur, version) = st.read();
+            if base != version {
+                // changed since the page loaded it: the page decides
+                return edit_json(
+                    req,
+                    409,
+                    serde_json::json!({"text": cur, "version": version}),
+                );
+            }
+            match st.write(new) {
+                Ok(()) => edit_json(req, 200, serde_json::json!({"version": st.read().1})),
+                Err(e) => text(req, 500, &format!("could not save: {e}")),
+            }
+        }
+        (Method::Get, "/api/edit/wait") => {
+            // the next version other than `since` (or the same after 25 s)
+            let since = sv::parse_query(&url)
+                .get("since")
+                .cloned()
+                .unwrap_or_default();
+            let end = Instant::now() + Duration::from_secs(25);
+            let mut v = st.read().1;
+            while v == since && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(250));
+                v = st.read().1;
+            }
+            edit_json(req, 200, serde_json::json!({"version": v}))
+        }
+        (Method::Post, p) if p.starts_with("/api/edit/") => {
+            let b = match body(&mut req) {
+                Ok(b) => b,
+                Err(e) => return text(req, 400, &e),
+            };
+            edit_typeset(req, st, &p["/api/edit/".len()..], &b)
+        }
+        (Method::Get, _) => {
+            let asset = path.trim_start_matches('/');
+            let asset = if asset.is_empty() {
+                "index.html"
+            } else {
+                asset
+            };
+            if let Some(f) = WEB
+                .get_file(asset)
+                .filter(|_| asset != app_brand::STATIC_CONFIG)
+            {
+                if asset == "index.html" {
+                    // the page learns it edits a file
+                    let info = serde_json::json!({ "file": st.name })
+                        .to_string()
+                        .replace('<', "\\u003c");
+                    let html = String::from_utf8_lossy(f.contents()).replacen(
+                        "</head>",
+                        &format!("<script>window.__anofoxEdit={info};</script></head>"),
+                        1,
+                    );
+                    return respond(req, 200, sv::content_type(asset), html.into_bytes());
+                }
+                return respond(req, 200, sv::content_type(asset), f.contents().to_vec());
+            }
+            // the report's own folder, read-only: its data and images
+            match edit_folder_file(&st.dir, asset) {
+                Some((mime, bytes)) => respond(req, 200, mime, bytes),
+                None => text(req, 404, "not found"),
+            }
+        }
+        _ => text(req, 405, "method not allowed"),
+    }
+}
+
+/// `compile` (the report's dashboard SQL and its warnings, bibliography
+/// files read from its folder), `pages`, `pdf`, `docx`, `pptx` (#1504).
+// the `return` ends the `pdf` build's branch; without it the other one runs
+#[allow(clippy::needless_return)]
+fn edit_typeset(req: Request, st: &EditFile, what: &str, b: &serde_json::Value) {
+    let s = |k: &str| b[k].as_str().unwrap_or("").to_string();
+    if what == "compile" {
+        let c = crate::report::md_to_dashboard_with(&s("md"), &|n: &str| {
+            crate::cite::readable_name(n)
+                .then(|| std::fs::read_to_string(st.dir.join(n.trim())).ok())
+                .flatten()
+        });
+        return edit_json(
+            req,
+            200,
+            serde_json::json!({"sql": c.sql, "warnings": c.warnings}),
+        );
+    }
+    #[cfg(feature = "pdf")]
+    {
+        let doc = match crate::dashboard::doc_from_results(&s("script"), &s("results"), &s("today"))
+        {
+            Ok(d) => d,
+            Err(e) => return text(req, 422, &e),
+        };
+        return match what {
+            "pages" => match crate::report_pdf::svg_pages(&doc) {
+                Ok(p) => edit_json(req, 200, p.json()),
+                Err(e) => text(req, 422, &e),
+            },
+            "pdf" => match crate::report_pdf::pdf(&doc) {
+                Ok(bytes) => respond(req, 200, "application/pdf", bytes),
+                Err(e) => text(req, 422, &e),
+            },
+            // #1506: PowerPoint, its reference-doc read from the report's folder
+            "pptx" => {
+                let template = match doc.reference_doc.as_str() {
+                    "" => None,
+                    n if crate::report::reference_doc_ok(n) => {
+                        match std::fs::read(st.dir.join(n)) {
+                            Ok(b) => Some(b),
+                            Err(e) => {
+                                return text(
+                                    req,
+                                    422,
+                                    &format!("reference-doc {n} could not be read: {e}"),
+                                )
+                            }
+                        }
+                    }
+                    n => {
+                        return text(
+                            req,
+                            422,
+                            &format!("reference-doc {n}: not a file in the report's folder"),
+                        )
+                    }
+                };
+                match crate::report_pptx::pptx_with(&doc, template.as_deref()) {
+                    Ok(bytes) => respond(
+                        req,
+                        200,
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        bytes,
+                    ),
+                    Err(e) => text(req, 422, &e),
+                }
+            }
+            "docx" => match crate::report_docx::docx(&doc) {
+                Ok(bytes) => respond(
+                    req,
+                    200,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    bytes,
+                ),
+                Err(e) => text(req, 422, &e),
+            },
+            _ => text(req, 404, "not found"),
+        };
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = st;
+        text(
+            req,
+            501,
+            "this build has no typesetter (build with --features pdf)",
+        )
     }
 }
 
