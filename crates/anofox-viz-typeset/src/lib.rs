@@ -94,8 +94,19 @@ pub fn docx(script: &str, results: &str, today: &str) -> Result<Vec<u8>, JsValue
 }
 
 /// The same document as PowerPoint slides, a `.pptx` (#1506: the Reports
-/// page's ⤓ PowerPoint).
+/// page's ⤓ PowerPoint); `template` the bytes of the report's
+/// `reference-doc` (P2), chosen by the reader, else the built-in look.
 #[wasm_bindgen]
-pub fn pptx(script: &str, results: &str, today: &str) -> Result<Vec<u8>, JsValue> {
-    guarded(|| anofox_visualization::report_pptx::pptx(&doc_of(script, results, today)?))
+pub fn pptx(
+    script: &str,
+    results: &str,
+    today: &str,
+    template: Option<Vec<u8>>,
+) -> Result<Vec<u8>, JsValue> {
+    guarded(|| {
+        anofox_visualization::report_pptx::pptx_with(
+            &doc_of(script, results, today)?,
+            template.as_deref(),
+        )
+    })
 }
