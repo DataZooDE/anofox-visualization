@@ -55,6 +55,8 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL_GLOB = "plugins/anofox-visualization/skills/*/SKILL.md"
+# #1518: sections a skill reads on demand
+REF_GLOB = "plugins/anofox-visualization/skills/*/references/*.md"
 DOCS = ["docs/DOCS.md"]
 
 # ```sql[ tags]\n body \n``` — tags: "skip", "dashboard".
@@ -215,7 +217,7 @@ def main() -> int:
     if a.file:
         files = [in_repo(f) for f in a.file]
     else:
-        files = sorted(glob.glob(os.path.join(REPO, SKILL_GLOB)))
+        files = sorted(glob.glob(os.path.join(REPO, SKILL_GLOB))) + sorted(glob.glob(os.path.join(REPO, REF_GLOB)))
         if a.docs:
             files += [os.path.join(REPO, d) for d in DOCS]
     if not files:
