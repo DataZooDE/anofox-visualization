@@ -86,7 +86,13 @@ pub fn render(src: &str, o: &mut Opts) -> String {
             close_list(&mut html, &mut list);
             // #1479 P3: ```{=typst} is raw Typst for a typeset document
             // (PDF, the Reports page): kept, but never shown in a page
-            let raw = line.trim_start_matches('`').trim() == "{=typst}";
+            // #1516: ```{=shapes} — a slide's boxes and arrows, the same
+            let fence = line.trim_start_matches('`').trim();
+            let raw = match fence {
+                "{=typst}" => Some("typst"),
+                "{=shapes}" => Some("shapes"),
+                _ => None,
+            };
             i += 1;
             let mut code = String::new();
             while i < lines.len() && !lines[i].starts_with("```") {
@@ -95,9 +101,9 @@ pub fn render(src: &str, o: &mut Opts) -> String {
                 i += 1;
             }
             i += 1;
-            if raw {
+            if let Some(kind) = raw {
                 html.push_str(&format!(
-                    "<pre class=\"md-raw\" data-raw=\"typst\" hidden><code>{code}</code></pre>"
+                    "<pre class=\"md-raw\" data-raw=\"{kind}\" hidden><code>{code}</code></pre>"
                 ));
             } else {
                 html.push_str(&format!("<pre><code>{code}</code></pre>"));

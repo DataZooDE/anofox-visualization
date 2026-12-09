@@ -124,9 +124,24 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                 if let Some(t) = title {
                     d.text_block(&[para(vec![run(t, true, false, false)], 0)], 16.0, None);
                 }
-                let paras = paras_of(nodes);
-                if !paras.is_empty() {
-                    d.text_block(&paras, 16.0, None);
+                // #1516: a ```{=shapes} block draws its boxes and arrows where
+                // it stands; the text around it flows as before
+                let mut text: Vec<Value> = Vec::new();
+                for n in nodes.iter().chain(std::iter::once(&Value::Null)) {
+                    let shapes = (n.get("raw").and_then(Value::as_str) == Some("shapes"))
+                        .then(|| serde_json::from_str::<Value>(&text_of(n)).ok())
+                        .flatten();
+                    if shapes.is_some() || n.is_null() {
+                        let paras = paras_of(&std::mem::take(&mut text));
+                        if !paras.is_empty() {
+                            d.text_block(&paras, 16.0, None);
+                        }
+                        if let Some(v) = shapes {
+                            d.shapes(&crate::shapes::Shapes::from_json(&v));
+                        }
+                    } else {
+                        text.push(n.clone());
+                    }
                 }
             }
             Block::Figure { caption, kpi, .. } => {
@@ -274,6 +289,19 @@ fn runs_of(nodes: &[Value], b: bool, i: bool, code: bool, out: &mut Vec<Run>) {
     }
 }
 
+/// A box's Markdown text as paragraphs (#1516).
+fn box_paras(md: &str) -> Vec<Para> {
+    let mut image = |_: &str| None;
+    let mut o = crate::markdown_html::Opts {
+        breaks: true,
+        tex_text: true,
+        image: &mut image,
+    };
+    paras_of(&crate::report_pdf::html_nodes(
+        &crate::markdown_html::render(md, &mut o),
+    ))
+}
+
 /// Block nodes as paragraphs (lists as bullets, code as monospace lines);
 /// raw Typst is for the PDF only.
 fn paras_of(nodes: &[Value]) -> Vec<Para> {
@@ -298,7 +326,8 @@ fn paras_of(nodes: &[Value]) -> Vec<Para> {
                 }
             }
             "pre" => {
-                if m.get("raw").and_then(Value::as_str) == Some("typst") {
+                // raw Typst is the PDF's; shapes are drawn by Deck::shapes
+                if m.get("raw").is_some() {
                     continue;
                 }
                 for line in text_of(n).trim_end_matches('\n').split('\n') {
@@ -337,12 +366,19 @@ fn text_height(paras: &[Para], pt: f64, width: f64) -> f64 {
     lines * pt * 1.25 / 72.0 + 0.25
 }
 
+/// A box drawn on a slide (#1516): its id, the shape's id in the slide,
+/// its place (inches: x, y, w, h) and kind.
+type PlacedBox = (String, u32, (f64, f64, f64, f64), String);
+
 struct Slide {
     shapes: String,
     images: Vec<(String, Vec<u8>)>,
     title_slide: bool,
     /// speaker notes (P3, `::: notes`), each a block of lines
     notes: Vec<String>,
+    /// #1516: its boxes so far — id, the shape's id in the slide, place
+    /// (inches: x, y, w, h) and kind — for the arrows that connect them
+    boxes: Vec<PlacedBox>,
     /// for the layout report (#1507): its title, what is on it, how full
     title: String,
     items: Vec<String>,
@@ -525,6 +561,7 @@ impl Deck {
             images: Vec::new(),
             title_slide: false,
             notes: Vec::new(),
+            boxes: Vec::new(),
             title: title.to_string(),
             items: Vec::new(),
             fill: 0.0,
@@ -581,6 +618,193 @@ impl Deck {
             s.fill = s.fill.max(fill);
             if !self.item.is_empty() && s.items.last() != Some(&self.item) {
                 s.items.push(self.item.clone());
+            }
+        }
+        self.fresh = false;
+    }
+
+    /// A colour of a box (#1516): a theme name or `RRGGBB` as the look
+    /// draws it; `None` for `none`.
+    fn box_colour(&self, c: &str) -> Option<String> {
+        let l = &self.look;
+        Some(match c {
+            "none" => return None,
+            "accent" => l.accent.clone(),
+            "ink" => l.ink.clone(),
+            "muted" => l.muted.clone(),
+            "card" => l.card.clone(),
+            "bg" => l.bg.clone(),
+            "line" => l.line.clone(),
+            "heading" => l.heading.clone(),
+            "success" => "15803D".into(),
+            "warning" => "B45309".into(),
+            hex => hex.to_string(),
+        })
+    }
+
+    /// Boxes and arrows (#1516): native shapes with their text, and
+    /// connectors glued to the boxes they join (they follow when a box is
+    /// moved in PowerPoint). Placed boxes go where they say; the others in
+    /// a row under what is on the slide, which then continues below them.
+    fn shapes(&mut self, sh: &crate::shapes::Shapes) {
+        if sh.is_empty() {
+            return;
+        }
+        let unplaced = sh.shapes.iter().any(|s| s.x.is_none() || s.y.is_none());
+        self.room(if unplaced { 1.2 } else { 0.0 });
+        let f = self.f;
+        let (mx, top, bottom) = (f.x / f.w, self.y / f.h, f.bottom / f.h);
+        let mut xml = String::new();
+        for ((id, x, y, w, h), s) in sh.placed(mx, top, bottom).into_iter().zip(&sh.shapes) {
+            let r = (x * f.w, y * f.h, w * f.w, h * f.h);
+            let geom = match s.kind.as_str() {
+                "round" => "roundRect",
+                "ellipse" => "ellipse",
+                "diamond" => "diamond",
+                _ => "rect",
+            };
+            let fill = match s
+                .fill
+                .as_deref()
+                .map_or(Some(self.look.card.clone()), |c| self.box_colour(c))
+            {
+                Some(c) => format!("<a:solidFill>{}</a:solidFill>", clr(&c)),
+                None => "<a:noFill/>".into(),
+            };
+            // a filled box has no border unless it asks for one
+            let dflt = if s.fill.is_some() {
+                None
+            } else {
+                Some(self.look.accent.clone())
+            };
+            let line = match s.line.as_deref().map_or(dflt, |c| self.box_colour(c)) {
+                Some(c) => format!(
+                    "<a:ln w=\"15875\"><a:solidFill>{}</a:solidFill></a:ln>",
+                    clr(&c)
+                ),
+                None => "<a:ln><a:noFill/></a:ln>".into(),
+            };
+            let ink = s
+                .color
+                .as_deref()
+                .and_then(|c| self.box_colour(c))
+                .unwrap_or_else(|| self.look.ink.clone());
+            let algn = match s.align.as_deref() {
+                Some("left") => "l",
+                Some("right") => "r",
+                _ => "ctr",
+            };
+            let body = self
+                .paras_xml(&box_paras(&s.text), s.size.unwrap_or(16.0), &ink)
+                .replace("<a:pPr ", &format!("<a:pPr algn=\"{algn}\" "));
+            let body = if body.is_empty() {
+                "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>".to_string()
+            } else {
+                body
+            };
+            let sid = self.id();
+            xml.push_str(&format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}{line}</p:spPr>\
+<p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>",
+                esc(&id), e(r.0), e(r.1), e(r.2), e(r.3)
+            ));
+            if let Some(sl) = self.slides.last_mut() {
+                sl.boxes.retain(|b| b.0 != id);
+                sl.boxes.push((id, sid, r, s.kind.clone()));
+            }
+        }
+        for a in &sh.arrows {
+            let find = |k: &str| {
+                self.slides
+                    .last()
+                    .and_then(|sl| sl.boxes.iter().find(|b| b.0 == k).cloned())
+            };
+            let (Some(from), Some(to)) = (find(&a.from), find(&a.to)) else {
+                continue;
+            };
+            let (p, q) = crate::shapes::arrow_ends(from.2, to.2);
+            // a rectangle's connection sites: 0 top, 1 left, 2 bottom,
+            // 3 right; an ellipse has eight, from the top anticlockwise
+            let site = |b: &PlacedBox, pt| {
+                let s = crate::shapes::side(b.2, pt);
+                if b.3 == "ellipse" {
+                    s * 2
+                } else {
+                    s
+                }
+            };
+            let colour = a
+                .color
+                .as_deref()
+                .and_then(|c| self.box_colour(c))
+                .unwrap_or_else(|| self.look.muted.clone());
+            let dash = if a.dashed {
+                "<a:prstDash val=\"dash\"/>"
+            } else {
+                ""
+            };
+            let cid = self.id();
+            xml.push_str(&format!(
+                "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"{cid}\" name=\"Arrow {}→{}\"/><p:cNvCxnSpPr><a:stCxn id=\"{}\" idx=\"{}\"/><a:endCxn id=\"{}\" idx=\"{}\"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr>\
+<p:spPr><a:xfrm{}{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"straightConnector1\"><a:avLst/></a:prstGeom>\
+<a:ln w=\"19050\"><a:solidFill>{}</a:solidFill>{dash}<a:tailEnd type=\"triangle\" w=\"med\" len=\"med\"/></a:ln></p:spPr></p:cxnSp>",
+                esc(&a.from), esc(&a.to),
+                from.1, site(&from, p), to.1, site(&to, q),
+                if q.0 < p.0 { " flipH=\"1\"" } else { "" },
+                if q.1 < p.1 { " flipV=\"1\"" } else { "" },
+                e(p.0.min(q.0)), e(p.1.min(q.1)), e((q.0 - p.0).abs()), e((q.1 - p.1).abs()),
+                clr(&colour)
+            ));
+            if let Some(label) = &a.label {
+                let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+                let muted = self.look.muted.clone();
+                let body = self
+                    .paras_xml(
+                        &[para(vec![run(label, false, false, false)], 0)],
+                        12.0,
+                        &muted,
+                    )
+                    .replace("<a:pPr ", "<a:pPr algn=\"ctr\" ");
+                xml.push_str(&self.text_shape(
+                    mid.0 - 0.9,
+                    mid.1 - 0.36,
+                    1.8,
+                    0.32,
+                    &body,
+                    None,
+                    None,
+                ));
+            }
+        }
+        // the flow continues under the row; placed boxes leave it alone
+        let below = if unplaced {
+            sh.row_bottom(mx, top, bottom) * f.h + 0.15 - self.y
+        } else {
+            0.0
+        };
+        self.item = format!(
+            "{} box{}{}",
+            sh.shapes.len(),
+            if sh.shapes.len() == 1 { "" } else { "es" },
+            match sh.arrows.len() {
+                0 => String::new(),
+                1 => ", 1 arrow".into(),
+                n => format!(", {n} arrows"),
+            }
+        );
+        if let Some(sl) = self.slides.last_mut() {
+            sl.shapes.push_str(&xml);
+            if sl.items.last() != Some(&self.item) {
+                sl.items.push(self.item.clone());
+            }
+        }
+        if below > 0.0 {
+            self.y += below;
+            if let Some(sl) = self.slides.last_mut() {
+                sl.fill = sl
+                    .fill
+                    .max(((self.y - f.top) / (f.bottom - f.top)).clamp(0.0, 1.0));
             }
         }
         self.fresh = false;
@@ -922,6 +1146,7 @@ impl Deck {
             images: Vec::new(),
             title_slide: true,
             notes: Vec::new(),
+            boxes: Vec::new(),
             title: doc.title.clone(),
             items: vec!["title".into()],
             fill: 0.0,
@@ -1893,6 +2118,104 @@ mod tests {
         // without notes, no notes parts
         let b = pptx(&sample_doc()).unwrap();
         assert!(!b.windows(9).any(|w| w == b"notesMast"));
+    }
+
+    /// #1516: boxes are shapes with their text, arrows connectors glued to
+    /// them; an unplaced row pushes the text after it down.
+    #[test]
+    fn boxes_and_arrows_are_native_shapes() {
+        let md = "::: {#a .box}\nCall **us**\n:::\n::: {#b .box shape=ellipse fill=warning}\nFix\n:::\n::: {#c .box .absolute left=1in top=6in width=2in height=0.5in shape=diamond}\nC\n:::\n[2 h]{.arrow from=a to=b .dashed}\n[]{.arrow from=a to=c}\n";
+        let c = crate::report::md_to_dashboard(md);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let fence = c.sql[at..c.sql[at..].find("'::MARKDOWN").unwrap() + at].replace("''", "'");
+        let mut image = |_: &str| None;
+        let mut o = crate::markdown_html::Opts {
+            breaks: false,
+            tex_text: true,
+            image: &mut image,
+        };
+        let doc = Doc {
+            title: "T".into(),
+            slides: true,
+            blocks: vec![
+                Block::Part("Flow".into()),
+                Block::Prose(
+                    None,
+                    html_nodes(&crate::markdown_html::render(
+                        &format!("Before.\n\n{fence}\n\nAfter."),
+                        &mut o,
+                    )),
+                ),
+            ],
+            ..Default::default()
+        };
+        let files = unzip(&pptx(&doc).unwrap()).unwrap();
+        let s2 = files
+            .iter()
+            .find(|(n, _)| n == "ppt/slides/slide2.xml")
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+            .unwrap();
+        for want in [
+            "name=\"a\"",
+            "prst=\"ellipse\"",
+            "prst=\"diamond\"",
+            "<a:t>us</a:t>",
+            "straightConnector1",
+            "<a:prstDash val=\"dash\"/>",
+            "<a:t>2 h</a:t>",
+        ] {
+            assert!(s2.contains(want), "{want}");
+        }
+        // glued: the first connector starts on a's right side, ends on b's left
+        let id = |name: &str| {
+            s2.split(&format!("name=\"{name}\""))
+                .next()
+                .unwrap()
+                .rsplit("id=\"")
+                .next()
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        assert!(
+            s2.contains(&format!(
+                "<a:stCxn id=\"{}\" idx=\"3\"/><a:endCxn id=\"{}\" idx=\"2\"/>",
+                id("a"),
+                id("b")
+            )),
+            "{s2}"
+        );
+        // a filled box has no border; "After." comes under the row
+        assert!(s2
+            .split("name=\"b\"")
+            .nth(1)
+            .unwrap()
+            .split("</p:spPr>")
+            .next()
+            .unwrap()
+            .contains("<a:ln><a:noFill/></a:ln>"));
+        let y = |text: &str| {
+            let before = s2.split(&format!("<a:t>{text}</a:t>")).next().unwrap();
+            let off = before.rsplit("<a:off ").next().unwrap();
+            off.split("y=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .parse::<i64>()
+                .unwrap()
+        };
+        assert!(
+            y("After.") > y("us") + 914_400 / 2,
+            "the text goes under the row"
+        );
+        assert_eq!(
+            pptx_layout(&doc, None).unwrap().pages[1].items[2],
+            "3 boxes, 2 arrows"
+        );
     }
 
     /// #1507: the slides' layout — items, fill, a continued slide.

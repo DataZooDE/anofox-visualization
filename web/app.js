@@ -6289,6 +6289,7 @@ async function rpRender() {
     return rpSay("not typeset — see the problem above the pages");
   }
   rpShow(out.pages, script);
+  rpBoxes(out.boxes || []);
   rp.marks = rpPair(rpHeadings(md), out.marks || []);
   $("rp-pages").dataset.parts = (out.marks || []).map((m) => m.text).join("|");
   rpErrors([...[...rpWarnings(md, ts), ...errors].map((e) => rpLocate(md, e)), ...rpLayoutProblems(md, out.layout)]);
@@ -6323,6 +6324,127 @@ function rpShow(pages, script) {
     ? `${pages.length} slide${pages.length === 1 ? "" : "s"} · 16:9`
     : `${pages.length} page${pages.length === 1 ? "" : "s"} · ${paper.toUpperCase().replace("US-LETTER", "US Letter")}`;
   $("rp-pages").classList.toggle("is-slides", slides);
+}
+// ---- boxes on slides (#1516): drag a box to move it, its corner to size it ----
+// Each box the pages show gets a handle over it; letting go writes
+// left= / top= (and width= / height=) into its `::: {#id .box …}` line,
+// in the unit the line already uses (else inches) — an edit of the text,
+// undoable, as typing is.
+const RP_SLIDE_IN = { x: 13.333, y: 7.5 }; // src/shapes.rs SLIDE_W / SLIDE_H
+function rpBoxes(boxes) {
+  const pages = $("rp-pages").children;
+  for (const h of $("rp-pages").querySelectorAll(".rp-box-handle")) h.remove();
+  for (const b of boxes) {
+    const page = pages[b.page - 1];
+    if (!page) continue;
+    const h = document.createElement("div");
+    h.className = "rp-box-handle";
+    h.title = `#${b.id} — drag to move, the corner to resize`;
+    h.dataset.id = b.id;
+    const put = (r) => Object.assign(h.style, { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+    put(b);
+    const grip = document.createElement("span");
+    grip.className = "rp-box-grip";
+    h.appendChild(grip);
+    h.addEventListener("click", (e) => e.stopPropagation());
+    h.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const resize = e.target === grip;
+      const pr = page.getBoundingClientRect();
+      const start = { x: e.clientX, y: e.clientY };
+      const r = { ...b };
+      h.setPointerCapture(e.pointerId);
+      h.classList.add("dragging");
+      const move = (ev) => {
+        const dx = (ev.clientX - start.x) / pr.width;
+        const dy = (ev.clientY - start.y) / pr.height;
+        if (resize) Object.assign(r, { w: Math.max(0.03, b.w + dx), h: Math.max(0.03, b.h + dy) });
+        else Object.assign(r, { x: Math.min(Math.max(0, b.x + dx), 1 - b.w), y: Math.min(Math.max(0, b.y + dy), 1 - b.h) });
+        put(r);
+      };
+      const up = (ev) => {
+        h.removeEventListener("pointermove", move);
+        h.removeEventListener("pointerup", up);
+        h.classList.remove("dragging");
+        if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) < 3) return put(b);
+        // a box of a row leaves it: the row's other boxes keep their places
+        const row = b.placed ? [] : boxes.filter((o) => o !== b && !o.placed && o.page === b.page && Math.abs(o.y - b.y) < 1e-6);
+        rpMoveBox([[b.id, r], ...row.map((o) => [o.id, o])]);
+      };
+      h.addEventListener("pointermove", move);
+      h.addEventListener("pointerup", up);
+    });
+    page.appendChild(h);
+  }
+}
+// a fraction of the slide in the unit `like` uses ("1in", "40%", "120"…)
+function rpBoxLen(frac, axis, like) {
+  const unit = (/[a-z%]+$/i.exec(String(like || "").trim()) || [""])[0].toLowerCase() || (like ? "px" : "in");
+  const inches = frac * RP_SLIDE_IN[axis];
+  const v = { "%": frac * 100, in: inches, cm: inches * 2.54, mm: inches * 25.4, pt: inches * 72, px: inches * 96 }[unit];
+  if (v === undefined) return `${+inches.toFixed(2)}in`;
+  return `${+v.toFixed(unit === "px" || unit === "pt" ? 0 : 2)}${unit === "px" && !/px$/i.test(like || "") ? "" : unit}`;
+}
+// the `::: {…}` line of box `id` (a box without an id is boxN, the Nth)
+function rpBoxLine(md, id) {
+  let off = 0,
+    n = 0;
+  for (const line of md.split("\n")) {
+    const m = /^(\s*:::+\s*)(\{[^}]*\}|[^{\s].*)?\s*$/.exec(line);
+    if (m && m[2] && /(^|[\s{])\.?box(?=[\s}]|$)/.test(m[2])) {
+      n++;
+      const own = /#([\w-]+)/.exec(m[2]);
+      if ((own && own[1] === id) || (!own && id === `box${n}`)) return { from: off, to: off + line.length, line };
+    }
+    off += line.length + 1;
+  }
+  return null;
+}
+// `moves`: [[id, {x, y, w, h}], …] — the first the box dragged, the others
+// pinned where they are; one edit of the text (one undo)
+function rpMoveBox(moves) {
+  const ta = $("rp-src");
+  const md = ta.value;
+  const edits = [];
+  for (const [id, r] of moves) {
+    const at = rpBoxLine(md, id);
+    if (!at) {
+      rpSay(`#${id}: its ::: line wasn't found`);
+      continue;
+    }
+    let line = at.line;
+    // `::: box` → braces to hold the attributes
+    if (!/\{.*\}/.test(line)) line = line.replace(/(:::+\s*)\.?box\s*$/, "$1{.box}");
+    const get = (k) => (new RegExp(`(?:\\s|\\{)${k}=("[^"]*"|'[^']*'|[^\\s}]+)`).exec(line) || [])[1]?.replace(/^["']|["']$/g, "");
+    const set = (k, v) => {
+      const re = new RegExp(`((?:\\s|\\{))${k}=("[^"]*"|'[^']*'|[^\\s}]+)`);
+      line = re.test(line) ? line.replace(re, `$1${k}=${v}`) : line.replace(/\}\s*$/, ` ${k}=${v}}`);
+    };
+    if (!/\.absolute\b/.test(line)) line = line.replace(/\.box\b/, ".box .absolute");
+    set("left", rpBoxLen(r.x, "x", get("left")));
+    set("top", rpBoxLen(r.y, "y", get("top")));
+    set("width", rpBoxLen(r.w, "x", get("width") || get("left")));
+    set("height", rpBoxLen(r.h, "y", get("height") || get("top")));
+    edits.push({ ...at, text: line });
+  }
+  if (!edits.length) return;
+  edits.sort((a, b) => a.from - b.from);
+  const from = edits[0].from,
+    to = edits[edits.length - 1].to;
+  let text = "",
+    pos = from;
+  for (const e of edits) {
+    text += md.slice(pos, e.from) + e.text;
+    pos = e.to;
+  }
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(from, to);
+  if (!document.execCommand?.("insertText", false, text)) {
+    ta.setRangeText(text, from, to, "end");
+    ta.dispatchEvent(new Event("input"));
+  }
+  rpSay(`#${moves[0][0]} moved — Ctrl/⌘+Z puts it back`);
 }
 // A problem — {text, sql} from the database, {text, token} from the
 // report's own checks — with the line of the report it comes from: where
@@ -20831,12 +20953,13 @@ function renderMarkdown(src, opts) {
       closeList();
       // #1479 P3: ```{=typst} is raw Typst for a typeset document — kept,
       // never shown in a page (src/markdown_html.rs, the same rule)
-      const raw = line.replace(/^`+/, "").trim() === "{=typst}";
+      // #1516: ```{=shapes} — a slide's boxes and arrows, the same
+      const raw = { "{=typst}": "typst", "{=shapes}": "shapes" }[line.replace(/^`+/, "").trim()];
       i++;
       let code = "";
       while (i < lines.length && !/^```/.test(lines[i])) code += esc(lines[i++]) + "\n";
       i++;
-      html += raw ? `<pre class="md-raw" data-raw="typst" hidden><code>${code}</code></pre>` : `<pre><code>${code}</code></pre>`;
+      html += raw ? `<pre class="md-raw" data-raw="${raw}" hidden><code>${code}</code></pre>` : `<pre><code>${code}</code></pre>`;
       continue;
     }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
