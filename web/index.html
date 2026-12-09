@@ -259,6 +259,10 @@ body.mode-reports #run,body.mode-reports #save,body.mode-reports #cols,body.mode
 .rp-page{width:min(100%,820px);box-shadow:var(--ui-shadow-hi);position:relative}
 .rp-page svg{display:block;width:100%;height:auto}
 .rp-pages.is-slides .rp-page{width:min(100%,960px)}
+.rp-box-handle{position:absolute;box-sizing:border-box;cursor:move;border:1px dashed transparent;touch-action:none}
+.rp-box-handle:hover,.rp-box-handle.dragging{border-color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 6%,transparent)}
+.rp-box-grip{position:absolute;right:-5px;bottom:-5px;width:10px;height:10px;border-radius:2px;background:var(--ui-accent);cursor:nwse-resize;opacity:0}
+.rp-box-handle:hover .rp-box-grip,.rp-box-handle.dragging .rp-box-grip{opacity:1}
 .rp-page::after{content:attr(data-n);position:absolute;right:-2.2rem;bottom:.2rem;font-size:.72rem;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 .rp-errors{align-self:stretch;margin:0;padding:.5rem .8rem .5rem 1.8rem;border:1px solid var(--ui-danger);border-radius:8px;background:var(--ui-card);font-size:.82rem}
 .rp-errors li{margin:.15rem 0;white-space:pre-wrap;overflow-wrap:anywhere}

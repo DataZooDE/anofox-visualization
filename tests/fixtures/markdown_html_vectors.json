@@ -176,6 +176,10 @@
   {
    "md": "\\![not an image](x.png) and \\# not and **bold \\* star**",
    "html": "<p>&#33;<a href=\"x.png\" target=\"_blank\" rel=\"noopener\">not an image</a> and &#35; not and <strong>bold &#42; star</strong></p>"
+  },
+  {
+   "md": "Text\n\n```{=shapes}\n{\"shapes\":[{\"id\":\"a\",\"text\":\"<b>\"}],\"arrows\":[]}\n```\n",
+   "html": "<p>Text</p><pre class=\"md-raw\" data-raw=\"shapes\" hidden><code>{&quot;shapes&quot;:[{&quot;id&quot;:&quot;a&quot;,&quot;text&quot;:&quot;&lt;b&gt;&quot;}],&quot;arrows&quot;:[]}\n</code></pre>"
   }
  ]
 }

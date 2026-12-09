@@ -394,8 +394,8 @@ impl Writer {
                     self.para("Quote", ppr, &r);
                 }
                 "pre" => {
-                    // ```{=typst}: for the PDF only
-                    if m.get("raw").and_then(Value::as_str) == Some("typst") {
+                    // ```{=typst}: for the PDF only; ```{=shapes}: slides (#1516)
+                    if m.get("raw").is_some() {
                         continue;
                     }
                     let code = text_of(c);

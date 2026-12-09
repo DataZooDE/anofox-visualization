@@ -167,6 +167,20 @@ try {
   const s2 = await p.inputValue("#rp-src");
   await typeAt(s2.indexOf("\n", s2.indexOf("title:")), "\nformat: slides");
   check(await until(() => /slides · 16:9/.test(document.querySelector("#rp-count").textContent)), "format: slides turns the pages into 16:9 slides");
+  // #1516: a box and an arrow on a slide — drawn, a handle over each box;
+  // dragging one writes left= / top= into its ::: line
+  await typeAt((await p.inputValue("#rp-src")).length, "\n# Flow\n::: {#ask .box}\nAsk\n:::\n::: {#answer .box fill=accent color=bg}\nAnswer\n:::\n[]{.arrow from=ask to=answer}\n");
+  check(await until(() => document.querySelectorAll('#rp-pages .rp-box-handle[data-id="answer"]').length === 1), "a ::: {.box} is drawn on its slide, with a handle to drag it");
+  const hd = await p.$('#rp-pages .rp-box-handle[data-id="answer"]');
+  await hd.scrollIntoViewIfNeeded();
+  await hd.hover();
+  const hb = await hd.boundingBox();
+  await p.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(hb.x + hb.width / 2 + 30, hb.y + hb.height / 2 + 40, { steps: 6 });
+  await p.mouse.up();
+  check(await until(() => /::: \{#answer \.box \.absolute fill=accent color=bg left=[\d.]+in top=[\d.]+in width=[\d.]+in height=[\d.]+in\}/.test(document.querySelector("#rp-src").value)), "… dragging it writes its place into the source");
+  check(await until(() => /::: \{#ask \.box \.absolute left=/.test(document.querySelector("#rp-src").value)), "… and pins the other box of its row where it was");
   // #1507: the long paragraph typed above doesn't fit one slide — a layout warning with the problems
   check(await until(() => [...document.querySelectorAll("#rp-errors li")].some((li) => /slide\/overfull: slide \d+: “[^”]+” doesn't fit on one slide/.test(li.textContent))), "… and an overfull slide is listed with the problems (layout report)");
 

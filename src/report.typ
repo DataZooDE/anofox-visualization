@@ -110,6 +110,8 @@
     let code = n.c.map(x => if type(x) == str { x } else { x.c.filter(y => type(y) == str).join(default: "") }).join(default: "")
     // ```{=typst}: the report's own Typst markup, as written (#1479 P3)
     if n.at("raw", default: none) == "typst" { return eval(code, mode: "markup") }
+    // ```{=shapes} (#1516): a slide's boxes and arrows, drawn by shapes() below
+    if n.at("raw", default: none) == "shapes" { return none }
     block(fill: luma(246), inset: 8pt, radius: 3pt, width: 100%, raw(code, block: true))
   }
   else if t == "hr" { line(length: 100%, stroke: 0.5pt + rule) }
@@ -127,6 +129,102 @@
     )
   }
   else { n.c.map(inl).join() }
+}
+
+// ---- boxes and arrows (#1516): ```{=shapes}, places as fractions of the page ----
+#let look = doc.at("look", default: (:))
+// a theme name (the report's look, else a plain default) or RRGGBB
+#let theme-default = (accent: "1D4ED8", ink: "1F2937", muted: "6B7280", card: "F3F4F6", bg: "FFFFFF", line: "D1D5DB", heading: "111827", success: "15803D", warning: "B45309")
+#let shape-colour(c, dflt) = {
+  if c == none { return dflt }
+  if c == "none" { return none }
+  if c in theme-default {
+    let l = look.at(c, default: "")
+    return rgb("#" + if l == none or l == "" { theme-default.at(c) } else { l })
+  }
+  if c.match(regex("^[0-9A-Fa-f]{6}$")) != none { return rgb("#" + c) }
+  dflt
+}
+#let draw-shapes(n, inline) = context {
+  let (W, H) = (page.width, page.height)
+  // the content area's corner (the margins of the slides / pages above)
+  let (mx, my) = if slides { (1.7cm, 1.3cm) } else { (2.5cm, 2.6cm) }
+  let y0 = here().position().y
+  let free = n.shapes.filter(s => s.x == none or s.y == none)
+  let k-n = calc.max(free.len(), 1)
+  let gap = 0.04 * W
+  let row-w = (W - 2 * mx - gap * (k-n - 1)) / k-n
+  let row-h = calc.max(0.16 * H, ..free.map(s => if s.h == none { 0pt } else { s.h * H }))
+  let accent = shape-colour("accent", rgb("#1d4ed8"))
+  let card = shape-colour("card", luma(243))
+  let ink = shape-colour("ink", luma(30))
+  let k = 0
+  let rects = (:)
+  for s in n.shapes {
+    let (x, y, w, h) = if s.x != none and s.y != none {
+      (s.x * W, s.y * H, if s.w == none { 3 / 13.333 * W } else { s.w * W }, if s.h == none { 1 / 7.5 * H } else { s.h * H })
+    } else {
+      let w = if s.w == none { row-w } else { calc.min(s.w * W, row-w) }
+      let x = mx + k * (row-w + gap) + (row-w - w) / 2
+      k += 1
+      (x, y0, w, if s.h == none { row-h } else { s.h * H })
+    }
+    rects.insert(s.id, (x, y, w, h))
+    let fill = shape-colour(s.fill, card)
+    // a filled box has no border unless it asks for one
+    let stroke = { let c = shape-colour(s.line, if s.fill != none { none } else { accent }); if c == none { none } else { 1.25pt + c } }
+    let body = {
+      set text(size: if s.size == none { if slides { 16pt } else { 10pt } } else { s.size * 1pt }, fill: shape-colour(s.color, ink))
+      set par(justify: false)
+      let al = if s.align == "left" { left } else if s.align == "right" { right } else { center }
+      align(al + horizon, s.c.map(blk).join())
+    }
+    let shape = if s.kind == "ellipse" {
+      ellipse(width: w, height: h, fill: fill, stroke: stroke, inset: 8pt, body)
+    } else if s.kind == "diamond" {
+      box(width: w, height: h, {
+        place(polygon(fill: fill, stroke: stroke, (w / 2, 0pt), (w, h / 2), (w / 2, h), (0pt, h / 2)))
+        box(width: w, height: h, inset: (x: w / 5, y: h / 5), body)
+      })
+    } else {
+      rect(width: w, height: h, fill: fill, stroke: stroke, radius: if s.kind == "round" { 8pt } else { 0pt }, inset: 8pt, body)
+    }
+    place(top + left, dx: x - mx, dy: y - my, shape)
+    // where the box is, for dragging it on the Reports page
+    [#metadata((id: s.id, x: x / W, y: y / H, w: w / W, h: h / H, placed: s.x != none and s.y != none)) <rp-shape>]
+  }
+  // the arrows: from border to border along the line between the centres
+  let cut(r, dx, dy) = {
+    let (cx, cy) = (r.at(0) + r.at(2) / 2, r.at(1) + r.at(3) / 2)
+    let tx = if calc.abs(dx.pt()) > 0.001 { (r.at(2) / 2).pt() / calc.abs(dx.pt()) } else { 1e9 }
+    let ty = if calc.abs(dy.pt()) > 0.001 { (r.at(3) / 2).pt() / calc.abs(dy.pt()) } else { 1e9 }
+    let t = calc.min(tx, ty)
+    (cx + dx * t, cy + dy * t)
+  }
+  for a in n.arrows {
+    let (ra, rb) = (rects.at(a.from, default: none), rects.at(a.to, default: none))
+    if ra == none or rb == none { continue }
+    let dx = (rb.at(0) + rb.at(2) / 2) - (ra.at(0) + ra.at(2) / 2)
+    let dy = (rb.at(1) + rb.at(3) / 2) - (ra.at(1) + ra.at(3) / 2)
+    let p = cut(ra, dx, dy)
+    let q = cut(rb, -dx, -dy)
+    let col = shape-colour(a.color, shape-colour("muted", luma(90)))
+    let len = calc.sqrt(calc.pow((q.at(0) - p.at(0)).pt(), 2) + calc.pow((q.at(1) - p.at(1)).pt(), 2))
+    if len < 1 { continue }
+    let (ux, uy) = ((q.at(0) - p.at(0)).pt() / len, (q.at(1) - p.at(1)).pt() / len)
+    let head = 9
+    let back = (q.at(0) - ux * head * 1pt, q.at(1) - uy * head * 1pt)
+    let side = (-uy * head * 0.45 * 1pt, ux * head * 0.45 * 1pt)
+    let o(pt) = (pt.at(0) - mx, pt.at(1) - my)
+    place(top + left, line(start: o(p), end: o(back), stroke: (paint: col, thickness: 1.5pt, dash: if a.dashed { "dashed" } else { none })))
+    place(top + left, polygon(fill: col, o(q), o((back.at(0) + side.at(0), back.at(1) + side.at(1))), o((back.at(0) - side.at(0), back.at(1) - side.at(1)))))
+    if a.label != none {
+      let m = o(((p.at(0) + q.at(0)) / 2, (p.at(1) + q.at(1)) / 2))
+      place(top + left, dx: m.at(0) - 2cm, dy: m.at(1) - 0.75cm, box(width: 4cm, align(center, text(size: if slides { 12pt } else { 8pt }, fill: shape-colour("muted", luma(90)), a.label))))
+    }
+  }
+  // the flow continues under a row of unplaced boxes
+  if free.len() > 0 { v(row-h + 0.3cm) }
 }
 
 // ---- the title block (on slides: the title slide) ----
@@ -207,11 +305,12 @@
   else if b.t == "prose" {
     let body = {
       if b.title != none { block(below: 0.5em, text(font: sans, weight: "semibold", b.title)) }
-      for n in b.c { blk(n) }
+      for n in b.c { if type(n) == dictionary and n.t == "shapes" { draw-shapes(n, true) } else { blk(n) } }
     }
     // raw Typst may break the page, which no container allows: its mark
     // follows it (and may travel with the next block)
-    if b.c.any(n => type(n) == dictionary and n.at("raw", default: none) != none) {
+    // (#1516: boxes are placed on the page, not in a block either)
+    if b.c.any(n => type(n) == dictionary and (n.at("raw", default: none) != none or n.t == "shapes")) {
       body; box-mark(i, "end")
     } else {
       block(width: 100%, above: 1.05em, below: 1.05em, { body; box-mark(i, "end") })

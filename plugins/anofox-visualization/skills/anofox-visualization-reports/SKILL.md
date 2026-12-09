@@ -27,6 +27,23 @@ A report compiles to a story dashboard: each `{sql}` chunk is the same annotated
 3. **Check the layout** (#1507), before any image: `dashboard report.md --layout` (pages, or slides with `format: slides`) or `dashboard report.md deck.pptx --layout` (PowerPoint's slides) prints each page or slide — what is on it, how full it is — and warnings: `page/widow-figure` (a figure pushed to the next page, leaving a gap), `table/split`, `page/near-empty`, `slide/overfull` / `slide/continued` (too much for one slide), `slide/shrunk` (a chart drawn small to fit). Fix what it reports in the `.md` (a smaller figure, a top-N table, a `##` section to split a slide, a raw ```` ```{=typst} ```` `#pagebreak()`) and run it again until it prints `no layout warnings`. `--json` gives the same as data. Look at a rendered page only when the text isn't enough.
 4. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, `deck.pptx` (PowerPoint, its look from the report's `::THEME`, or from a company template: `reference-doc: brand.potx` in the front matter, the file next to the report; `::: notes` … `:::` divs become the slides' speaker notes), or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
 
+## Boxes and arrows on slides
+
+For a process, a comparison or a callout drawing, use boxes and arrows instead of a chart:
+
+````markdown
+# How a call is handled
+::: {#call .box}
+Customer **calls**
+:::
+::: {#fix .box fill=accent color=bg}
+We fix it
+:::
+[2 h]{.arrow from=call to=fix}
+````
+
+Boxes without `left=` / `top=` sit side by side in a row (the easy default for a flow); add `left= top= width= height=` (`in`, `cm`, `%`) only for a deliberate layout — a placed box takes no room in the text, so keep the text out from under it. `shape=round|ellipse|diamond`, `fill=`/`line=`/`color=` take theme names (`accent`, `muted`, `card`, `success`, `warning`, `none`) or `#RRGGBB`. Check with `dashboard report.md --layout`: it warns about `box/overlap`, `box/off-slide` and `box/covers-text`.
+
 ## Working with the author live
 
 When the author has `dashboard edit report.md` open (or asks for it: they run it, it prints a URL and opens the browser), they see the report as you edit the file: every change you write to `report.md` shows in their page within a second, typeset. Edit the file in small steps, run `dashboard --check report.md` after each, and tell them what changed; they may type in the page too (it saves to the same file), so re-read the file before each edit rather than writing from memory.

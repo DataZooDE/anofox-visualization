@@ -103,6 +103,7 @@ In the prose:
 - **Footnotes**: `text[^1]` and a line `[^1]: the note`, collected in a *Notes* part.
 - **Citations**, as Pandoc writes them: `[@smith2020]`, `[@smith2020, p. 12]`, `[see @a; @b]`, `[-@smith2020]` (the year only), `@smith2020 shows …`. The works cited are listed in a *References* part. In the browser, put the entries in a ```` ```{=bibtex} ```` block in the report itself.
 - **Callouts**: `::: {.callout-note}` … `:::` — also `tip`, `important`, `warning`, `caution` — with `title="…"`.
+- **Boxes and arrows** (slides): `::: {#call .box fill=accent}` … `:::` is a box, `[2 h]{.arrow from=call to=fix}` an arrow between two boxes; `left=1in top=2in width=3in` places a box (else boxes go side by side in a row), `shape=round|ellipse|diamond`. PowerPoint gets native shapes and glued connectors; on the Reports page you drag a box (or its corner) and the numbers are written into the source.
 - **Speaker notes**: `::: notes` … `:::` — the notes of the slide it is on, in PowerPoint's presenter view; no page shows them.
 - **Appendices**: `# Data {.appendix}` becomes *Appendix A: Data*, after the References and Notes, without a number.
 - **Raw Typst**: a ```` ```{=typst} ```` block goes into the PDF as written — `#pagebreak()`, `#columns(2)[…]` — and nowhere else.

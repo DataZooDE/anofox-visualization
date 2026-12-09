@@ -112,7 +112,9 @@ impl Doc {
                 Block::Part(t) => json!({"t": "part", "text": t}),
                 Block::Section(t) if !parts => json!({"t": "part", "text": t}),
                 Block::Section(t) => json!({"t": "section", "text": t}),
-                Block::Prose(title, nodes) => json!({"t": "prose", "title": title, "c": nodes}),
+                Block::Prose(title, nodes) => {
+                    json!({"t": "prose", "title": title, "c": shape_nodes(nodes)})
+                }
                 Block::Figure {
                     caption, name, kpi, ..
                 } => {
@@ -153,6 +155,12 @@ impl Doc {
             "date": self.date, "abstract": paras, "lang": self.lang,
             "paper": if self.paper.is_empty() { "a4" } else { &self.paper },
             "slides": self.slides,
+            // #1516: the theme's colours, for boxes named by them
+            "look": {
+                "accent": self.look.accent, "ink": self.look.ink, "muted": self.look.muted,
+                "card": self.look.card, "bg": self.look.bg, "line": self.look.line,
+                "heading": self.look.heading,
+            },
             "parts": blocks.iter().filter(|b| b["t"] == "part").count(),
             "blocks": blocks,
         })
@@ -169,6 +177,50 @@ impl Doc {
             })
             .collect()
     }
+}
+
+/// Prose nodes for the template (#1516): a ```` ```{=shapes} ```` block
+/// becomes `{"t": "shapes", "shapes": […], "arrows": […]}`, each box's
+/// Markdown text as nodes (`c`), as prose has them.
+fn shape_nodes(nodes: &[Value]) -> Vec<Value> {
+    nodes
+        .iter()
+        .map(|n| {
+            if n.get("raw").and_then(Value::as_str) != Some("shapes") {
+                return n.clone();
+            }
+            fn text(v: &Value) -> String {
+                match v {
+                    Value::String(s) => s.clone(),
+                    Value::Array(a) => a.iter().map(text).collect(),
+                    Value::Object(m) => m.get("c").map(text).unwrap_or_default(),
+                    _ => String::new(),
+                }
+            }
+            let code = text(&n["c"]);
+            let Ok(v) = serde_json::from_str::<Value>(&code) else {
+                return json!({"t": "hr"});
+            };
+            let sh = crate::shapes::Shapes::from_json(&v);
+            let mut image = |_: &str| None;
+            let mut nodes_of = |md: &str| {
+                let mut o = crate::markdown_html::Opts {
+                    breaks: true,
+                    tex_text: true,
+                    image: &mut image,
+                };
+                html_nodes(&crate::markdown_html::render(md, &mut o))
+            };
+            let mut j = sh.json();
+            if let Some(a) = j["shapes"].as_array_mut() {
+                for (x, s) in a.iter_mut().zip(&sh.shapes) {
+                    x["c"] = Value::Array(nodes_of(&s.text));
+                }
+            }
+            j["t"] = json!("shapes");
+            j
+        })
+        .collect()
 }
 
 /// A panel's drawing as one SVG document: a title bar and its chart (two
@@ -480,11 +532,44 @@ pub fn svg_pages(doc: &Doc) -> Result<Pages, String> {
             })
         })
         .collect();
+    // #1516: where each box landed, for dragging on the Reports page
+    let boxes = Label::new(typst::utils::PicoStr::intern("rp-shape"))
+        .map(|l| intro.query(&Selector::Label(l)))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            let pos = intro.position(c.location()?)?;
+            let typst::foundations::Value::Dict(d) = &c.to_packed::<MetadataElem>()?.value else {
+                return None;
+            };
+            let f = |k: &str| d.get(k).ok().and_then(|v| v.clone().cast::<f64>().ok());
+            Some(BoxMark {
+                page: pos.page.get(),
+                id: d
+                    .get("id")
+                    .ok()?
+                    .clone()
+                    .cast::<typst::foundations::Str>()
+                    .ok()?
+                    .to_string(),
+                x: f("x")?,
+                y: f("y")?,
+                w: f("w")?,
+                h: f("h")?,
+                placed: d
+                    .get("placed")
+                    .ok()
+                    .and_then(|v| v.clone().cast::<bool>().ok())
+                    .unwrap_or(false),
+            })
+        })
+        .collect();
     forget_old();
     Ok(Pages {
         svgs,
         marks,
         layout,
+        boxes,
     })
 }
 
@@ -497,6 +582,22 @@ pub struct Pages {
     pub marks: Vec<Mark>,
     /// Where everything landed (#1507): the warnings the Reports page lists.
     pub layout: Layout,
+    /// The boxes (#1516), for dragging them on the Reports page.
+    pub boxes: Vec<BoxMark>,
+}
+
+/// Where a box landed (#1516): its page (from 1), id, place and size as
+/// fractions of the page, and whether the report placed it (`left`/`top`)
+/// or it sits in a row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoxMark {
+    pub page: usize,
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub placed: bool,
 }
 
 /// Where a heading landed: its page (from 1), how far down it (0 the top,
@@ -516,7 +617,12 @@ impl Pages {
             .iter()
             .map(|m| json!({"page": m.page, "y": m.y, "text": m.text}))
             .collect();
-        json!({"pages": self.svgs, "marks": marks, "layout": self.layout.json()})
+        let boxes: Vec<Value> = self
+            .boxes
+            .iter()
+            .map(|b| json!({"page": b.page, "id": b.id, "x": b.x, "y": b.y, "w": b.w, "h": b.h, "placed": b.placed}))
+            .collect();
+        json!({"pages": self.svgs, "marks": marks, "layout": self.layout.json(), "boxes": boxes})
     }
 }
 
@@ -546,7 +652,8 @@ pub struct LayoutPage {
 
 /// A layout warning: its code (`page/widow-figure`, `table/split`,
 /// `page/near-empty`, `slide/overfull`; PowerPoint's `slide/continued`
-/// and `slide/shrunk`), the page or slide and what to do about it. (No
+/// and `slide/shrunk`; boxes (#1516): `box/off-slide`, `box/overlap`,
+/// `box/covers-text`), the page or slide and what to do about it. (No
 /// heading lands alone at the foot of a page: Typst keeps a heading with
 /// what follows it.)
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -684,6 +791,31 @@ fn json_item(b: &Value) -> String {
             None => "callout".into(),
         },
         "note" => "note".into(),
+        // #1516: a block of boxes and arrows
+        _ if b["c"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|n| n["t"] == "shapes")) =>
+        {
+            let (mut boxes, mut arrows) = (0, 0);
+            for n in b["c"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|n| n["t"] == "shapes")
+            {
+                boxes += n["shapes"].as_array().map_or(0, Vec::len);
+                arrows += n["arrows"].as_array().map_or(0, Vec::len);
+            }
+            format!(
+                "{boxes} box{}{}",
+                if boxes == 1 { "" } else { "es" },
+                match arrows {
+                    0 => String::new(),
+                    1 => ", 1 arrow".into(),
+                    n => format!(", {n} arrows"),
+                }
+            )
+        }
         _ => {
             let t = plain_text(&b["c"]);
             if t.trim().is_empty() {
@@ -841,6 +973,82 @@ fn layout_of(doc: &Value, out: &typst_layout::PagedDocument) -> Layout {
             _ => {}
         }
         fig_prev = ends[i];
+    }
+    // #1516: boxes — off the slide, on top of each other, over the text
+    let boxes: Vec<(usize, String, f64, f64, f64, f64)> =
+        Label::new(typst::utils::PicoStr::intern("rp-shape"))
+            .map(|l| intro.query(&Selector::Label(l)))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|c| {
+                let pos = intro.position(c.location()?)?;
+                let typst::foundations::Value::Dict(d) = &c.to_packed::<MetadataElem>()?.value
+                else {
+                    return None;
+                };
+                let f = |k: &str| d.get(k).ok().and_then(|v| v.clone().cast::<f64>().ok());
+                let id = d
+                    .get("id")
+                    .ok()?
+                    .clone()
+                    .cast::<typst::foundations::Str>()
+                    .ok()?;
+                Some((
+                    pos.page.get(),
+                    id.to_string(),
+                    f("x")?,
+                    f("y")?,
+                    f("w")?,
+                    f("h")?,
+                ))
+            })
+            .collect();
+    let unit = if slides { "slide" } else { "page" };
+    for (k, b) in boxes.iter().enumerate() {
+        if b.2 < -0.001 || b.3 < -0.001 || b.2 + b.4 > 1.001 || b.3 + b.5 > 1.001 {
+            lay.warn(
+                "box/off-slide",
+                b.0,
+                format!(
+                "box #{} reaches past the edge of the {unit} — a smaller left/top or width/height",
+                b.1
+            ),
+            );
+        }
+        for o in &boxes[k + 1..] {
+            let ix = (b.2 + b.4).min(o.2 + o.4) - b.2.max(o.2);
+            let iy = (b.3 + b.5).min(o.3 + o.5) - b.3.max(o.3);
+            let small = (b.4 * b.5).min(o.4 * o.5).max(1e-9);
+            if o.0 == b.0 && ix > 0.0 && iy > 0.0 && ix * iy / small > 0.1 {
+                lay.warn(
+                    "box/overlap",
+                    b.0,
+                    format!(
+                        "boxes #{} and #{} lie on top of each other — move one",
+                        b.1, o.1
+                    ),
+                );
+            }
+        }
+    }
+    // text under a box: a block of prose ending inside a box's height (the
+    // text runs the full width of the content area)
+    for (i, e) in ends.iter().enumerate() {
+        let Some((p, y)) = e else { continue };
+        if !matches!(kind(i).as_str(), "prose" | "callout" | "note") {
+            continue;
+        }
+        let fy = *y / height(*p);
+        if let Some(b) = boxes
+            .iter()
+            .find(|b| b.0 == *p && fy > b.3 + 0.005 && fy < b.3 + b.5 - 0.005)
+        {
+            lay.warn("box/covers-text", *p, format!(
+                "box #{} lies over {} — a box with left/top takes no room in the text; move it, or the text below it",
+                b.1,
+                json_item(&blocks[i])
+            ));
+        }
     }
     if slides {
         // every part and section starts a slide: a slide without one is
@@ -1269,6 +1477,59 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("slide 1        —  title"), "{text}");
+    }
+
+    /// #1516: boxes in the typeset slides — where they landed (for
+    /// dragging) and the layout warnings about them.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn boxes_in_the_slides() {
+        let md = "::: {#a .box .absolute left=1in top=1in width=4in height=3in}\nA\n:::\n::: {#b .box .absolute left=3in top=2in width=4in height=2in}\nB\n:::\n::: {#c .box .absolute left=12in top=6in width=3in height=1in}\nC\n:::\n[]{.arrow from=a to=c}\n";
+        let c = crate::report::md_to_dashboard(md);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let fence = c.sql[at..c.sql[at..].find("'::MARKDOWN").unwrap() + at].replace("''", "'");
+        let mut image = |_: &str| None;
+        let mut o = crate::markdown_html::Opts {
+            breaks: false,
+            tex_text: true,
+            image: &mut image,
+        };
+        let doc = Doc {
+            title: "T".into(),
+            lang: "en".into(),
+            slides: true,
+            blocks: vec![
+                Block::Part("Boxes".into()),
+                Block::Prose(
+                    None,
+                    html_nodes(&crate::markdown_html::render(&fence, &mut o)),
+                ),
+                Block::Prose(None, html_nodes("<p>Text that box a lies over.</p>")),
+            ],
+            ..Default::default()
+        };
+        let pages = svg_pages(&doc).expect("slides");
+        let ids: Vec<(&str, usize)> = pages
+            .boxes
+            .iter()
+            .map(|b| (b.id.as_str(), b.page))
+            .collect();
+        assert_eq!(ids, [("a", 2), ("b", 2), ("c", 2)]);
+        let a = &pages.boxes[0];
+        assert!(
+            (a.x - 1.0 / 13.333).abs() < 1e-3 && (a.y - 1.0 / 7.5).abs() < 1e-3 && a.placed,
+            "{a:?}"
+        );
+        let codes: Vec<&str> = pages
+            .layout
+            .warnings
+            .iter()
+            .map(|w| w.code.as_str())
+            .collect();
+        for want in ["box/off-slide", "box/overlap", "box/covers-text"] {
+            assert!(codes.contains(&want), "{want}: {}", pages.layout.text());
+        }
+        assert!(pages.json()["boxes"].as_array().unwrap().len() == 3);
     }
 
     /// A whole report typesets: parts, prose with a link to a figure and

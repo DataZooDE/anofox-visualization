@@ -240,6 +240,11 @@ enum Block {
     Callout(&'static str, Option<String>, String),
     /// `::: notes` … `:::` (#1506 P3): speaker notes, on the slide only
     Notes(String),
+    /// `::: {#id .box …}` … `:::` (#1516): a box on the slide, its
+    /// attributes and text
+    BoxDiv(crate::shapes::Attrs, String),
+    /// `[]{.arrow from=a to=b}` on a line of its own (#1516)
+    ArrowLine(crate::shapes::Arrow),
 }
 
 /// The lines of a `:::` div opened at line `i`, up to its closing `:::`
@@ -355,6 +360,25 @@ fn blocks(body: &str) -> Vec<Block> {
         }
         // ::: {.callout-note} … ::: (#1468 R5): a box; a `## Title` first
         // line inside is its title. Other divs (`::: {.x}`) are prose.
+        // #1516: a box (`::: {#id .box …}`), an arrow line
+        if let Some(a) = t
+            .strip_prefix(":::")
+            .filter(|r| !r.starts_with(':'))
+            .map(crate::shapes::attrs)
+            .filter(|a| a.has("box"))
+        {
+            flush(&mut prose, &mut out);
+            let (inner, next) = div_body(&lines, i);
+            out.push(Block::BoxDiv(a, inner.join("\n")));
+            i = next;
+            continue;
+        }
+        if let Some(ar) = crate::shapes::arrow_line(t) {
+            flush(&mut prose, &mut out);
+            out.push(Block::ArrowLine(ar));
+            i += 1;
+            continue;
+        }
         // ::: notes … ::: (#1506 P3): the slide's speaker notes
         if t.strip_prefix(":::").is_some_and(notes_open) {
             flush(&mut prose, &mut out);
@@ -694,13 +718,43 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
     let header_end = out.len();
     out.push(String::new());
 
+    // #1516: a run of boxes and arrows is one ```{=shapes} block
+    let mut shapes = crate::shapes::Shapes::default();
+    let mut box_ids: Vec<String> = Vec::new();
+    let mut arrows_all: Vec<crate::shapes::Arrow> = Vec::new();
+    let flush_shapes = |shapes: &mut crate::shapes::Shapes, out: &mut Vec<String>| {
+        if !shapes.is_empty() {
+            out.push(format!(
+                "SELECT {}::MARKDOWN;",
+                sql_text(&format!("```{{=shapes}}\n{}\n```", shapes.json()))
+            ));
+            *shapes = crate::shapes::Shapes::default();
+        }
+    };
     let mut appendices = 0u8;
     // #1468 R7: appendices go after the References and Notes, as in Quarto:
     // what an appendix part compiled to is cut out here and put back last
     let mut app_from: Option<usize> = None;
     let mut app: Vec<String> = Vec::new();
     for b in blocks {
+        match &b {
+            Block::BoxDiv(..) | Block::ArrowLine(_) => {}
+            _ => flush_shapes(&mut shapes, &mut out),
+        }
         match b {
+            Block::BoxDiv(a, text) => {
+                let n = box_ids.len() + 1;
+                let sh = crate::shapes::shape_of(&a, &text, n, &mut warnings);
+                if box_ids.contains(&sh.id) {
+                    warnings.push(format!("report/box: #{} is used by two boxes", sh.id));
+                }
+                box_ids.push(sh.id.clone());
+                shapes.shapes.push(sh);
+            }
+            Block::ArrowLine(ar) => {
+                arrows_all.push(ar.clone());
+                shapes.arrows.push(ar);
+            }
             Block::Heading(1, t) => {
                 // #1468 R5: `# Data {.appendix}` → "Appendix A: Data", a part
                 // the typeset document doesn't number
@@ -861,6 +915,17 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                         sql_text(&text)
                     ));
                 }
+            }
+        }
+    }
+    flush_shapes(&mut shapes, &mut out);
+    for ar in &arrows_all {
+        for end in [&ar.from, &ar.to] {
+            if !box_ids.contains(end) {
+                warnings.push(format!(
+                    "report/arrow: no box #{end} (from={} to={})",
+                    ar.from, ar.to
+                ));
             }
         }
     }
@@ -1528,6 +1593,43 @@ Unknown @fig-nope here.
         );
         assert!(!p.setup);
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    }
+
+    /// #1516: boxes and arrows become one ```{=shapes} block per run;
+    /// an arrow to no box and a doubled id are reported.
+    #[test]
+    fn boxes_and_arrows() {
+        let md = "---\ntitle: T\nformat: slides\n---\n# A\nLead.\n\n::: {#call .box fill=accent}\nCustomer **calls**\n:::\n\n::: {#fix .box .absolute left=6in top=50%}\nFix\n:::\n[2 h]{.arrow from=call to=fix}\n[]{.arrow from=call to=gone}\n\nAfter.\n\n::: {#fix .box}\nAgain\n:::\n";
+        let c = md_to_dashboard(md);
+        let blocks: Vec<&str> = c.sql.matches("```{=shapes}").collect();
+        assert_eq!(blocks.len(), 2, "{}", c.sql);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let json_text = &c.sql[at + 13..at + c.sql[at..].find("\n```'").unwrap()];
+        let v: serde_json::Value = serde_json::from_str(&json_text.replace("''", "'")).unwrap();
+        let sh = crate::shapes::Shapes::from_json(&v);
+        assert_eq!(
+            sh.shapes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["call", "fix"]
+        );
+        assert_eq!((sh.shapes[1].x.unwrap() * 13.333).round(), 6.0);
+        assert_eq!(sh.shapes[1].y, Some(0.5));
+        assert_eq!(sh.shapes[0].fill.as_deref(), Some("accent"));
+        assert_eq!(sh.arrows[0].label.as_deref(), Some("2 h"));
+        assert!(c.sql.find("'Lead.'").unwrap() < at && at < c.sql.find("'After.'").unwrap());
+        assert!(
+            c.warnings
+                .iter()
+                .any(|w| w == "report/arrow: no box #gone (from=call to=gone)"),
+            "{:?}",
+            c.warnings
+        );
+        assert!(
+            c.warnings
+                .iter()
+                .any(|w| w == "report/box: #fix is used by two boxes"),
+            "{:?}",
+            c.warnings
+        );
     }
 
     /// #1506 P2: `reference-doc:` (top level or under `format:`) becomes a
