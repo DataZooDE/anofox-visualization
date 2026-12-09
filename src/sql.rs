@@ -104,6 +104,10 @@ pub struct Panel {
     /// `::: notes`, the speaker notes of the slide the statement is on
     /// (lines joined by `\n`). See [`notes_lines`].
     pub notes: Option<String>,
+    /// A `-- @slide {layout="…" subtitle="…"}` line above a `::TAB` /
+    /// `::SUBTAB` statement (#1521): the template layout and subtitle of the
+    /// slide its heading starts, as the attribute text. See [`slide_line`].
+    pub slide: Option<String>,
     /// The `-- @requires` of the `::TAB` / `::SUBTAB` whose section the
     /// statement is in (a `::SUBTAB` statement: its `::TAB`'s), see
     /// [`section_requires`]. A tab whose own requirements are not met is
@@ -389,6 +393,17 @@ pub fn notes_lines(raw: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n").trim().to_string())
 }
 
+/// The attributes of a `-- @slide {…}` line (#1521), the last one if
+/// there are several; `None` without one.
+pub fn slide_line(raw: &str) -> Option<String> {
+    raw.lines()
+        .filter_map(|l| l.trim().strip_prefix("--"))
+        .filter_map(|l| l.trim_start().strip_prefix("@slide"))
+        .filter(|r| r.starts_with(char::is_whitespace) && !r.trim().is_empty())
+        .map(|r| r.trim().to_string())
+        .next_back()
+}
+
 fn plan_statements(script: &str) -> Vec<Panel> {
     split_statements(script)
         .into_iter()
@@ -401,6 +416,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
             let materialize = materialize::parse(&raw);
             let appendix = appendix_line(&raw);
             let notes = notes_lines(&raw);
+            let slide = slide_line(&raw);
             let clean = strip_comments(&raw);
             let clean = normalize_role_alias(clean.trim()).into_owned();
             let stmt = clean.trim();
@@ -416,6 +432,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                 panel.materialize = materialize;
                 panel.appendix = appendix;
                 panel.notes = notes;
+                panel.slide = slide;
                 return Some(panel);
             }
             let (sql, roles, names) = rewrite(stmt);
@@ -441,6 +458,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     materialize,
                     appendix,
                     notes: notes.clone(),
+                    slide: slide.clone(),
                     tab_requires: Vec::new(),
                     tabs: Vec::new(),
                     view: None,
@@ -463,6 +481,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     materialize,
                     appendix,
                     notes: notes.clone(),
+                    slide: slide.clone(),
                     tab_requires: Vec::new(),
                     tabs: Vec::new(),
                     view: None,

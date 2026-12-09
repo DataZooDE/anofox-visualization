@@ -55,6 +55,13 @@ pub enum Block {
     /// Speaker notes (#1506 P3, `::: notes`): the current slide's, in
     /// PowerPoint; no page shows them.
     SpeakerNotes(String),
+    /// The next heading's slide (#1521, `# Intro {layout="Section Header"
+    /// subtitle="…"}`): its template layout (by name) and subtitle, in
+    /// PowerPoint; no page shows it.
+    Slide {
+        layout: Option<String>,
+        subtitle: Option<String>,
+    },
 }
 
 /// A report to typeset: the header's title block and its blocks.
@@ -108,7 +115,7 @@ impl Doc {
         for b in &self.blocks {
             let v = match b {
                 // for the slides in PowerPoint only
-                Block::SpeakerNotes(_) => continue,
+                Block::SpeakerNotes(_) | Block::Slide { .. } => continue,
                 Block::Part(t) => json!({"t": "part", "text": t}),
                 Block::Section(t) if !parts => json!({"t": "part", "text": t}),
                 Block::Section(t) => json!({"t": "section", "text": t}),
