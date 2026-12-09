@@ -842,9 +842,9 @@ dependencies = [
 
 [[package]]
 name = "ggplot-rs"
-version = "0.71.0"
+version = "0.74.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d79f6bc455cfb09d35e910cb211115f2ffaa79f2658b1a8e29c3ebd199510fe5"
+checksum = "108585f30859fb1bbe6178e657a33e93a1657a52a71588b7cd60722ec00d3a03"
 dependencies = [
  "indexmap",
 ]
@@ -3644,7 +3644,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
