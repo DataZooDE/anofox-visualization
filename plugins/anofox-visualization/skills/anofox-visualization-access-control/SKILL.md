@@ -1,25 +1,16 @@
 ---
 name: anofox-visualization-access-control
 description: >
-  Who may see which dashboard rows and columns on an anofox-visualization
-  locked server: login (options.auth / serve --auth) through an auth proxy
-  (oauth2-proxy, Caddy forward_auth, nginx auth_request, Cloudflare Access,
-  shared secret, trusted_proxies), built-in JWT bearer tokens, OIDC login
-  (PKCE, sessions, logout, revocation_file), signed embed links for iframes
-  (Metabase / Superset-style guest embedding), hashed API keys (serve api-key
-  new / revoke / list), the reserved claim variables (__claim_user,
-  __claim_groups, __claim_<name>), -- @vars, row and column access policies
-  (policy.json: row filters, deny / null / mask / hash columns,
-  table_functions, functions, policy_key_env), what a policy refuses,
-  `dashboard --check --policy` (policy/* lints), the request log and the
-  audit log, and which identities may submit through options.state's
-  ::SUBMIT (a personal sign-in only — no API key, no embed link without
-  its own user, #517). Use when the user asks for "login / SSO / OIDC / Keycloak /
+  Who may see which dashboard rows and columns on a locked
+  anofox-visualization server: login through an auth proxy, JWT bearer
+  tokens or OIDC; signed embed links; API keys; claim variables
+  (__claim_user, __claim_groups); row and column access policies (filters,
+  deny / mask / hash columns); `dashboard --check --policy`; request and
+  audit logs. Use when the user asks for "login / SSO / OIDC / Keycloak /
   Entra / Auth0", "row-level security", "each customer / tenant / region
   sees only its rows", "hide or mask a column", "embed a dashboard in our
-  app", "API key for a script", "audit who looked at what", or gets a 401 /
-  a refused start from auth or policy. Serving modes, options and deployment
-  are in the serving skill.
+  app", "API key for a script", "audit who looked at what", or gets a 401 or
+  a refused start from auth or policy. Serving itself: the serving skill.
 version: 2026.12.7
 user-invocable: false
 ---

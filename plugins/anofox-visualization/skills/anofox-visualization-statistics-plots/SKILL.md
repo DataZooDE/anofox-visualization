@@ -1,54 +1,18 @@
 ---
 name: anofox-visualization-statistics-plots
 description: >
-  Plot model and test output of anofox-statistics (v0.11) and anofox-forecast
-  with the anofox_visualization contract macros: anofox_plot_terms
-  (coefficient forest, lambda / LARS paths, quantile process, rolling
-  coefficients), anofox_plot_summary (model comparison of glance metrics),
-  anofox_plot_obs and anofox_plot_diagnostics (residuals vs fitted, QQ,
-  scale-location, leverage, Cook's distance, the plot.lm 2x2),
-  anofox_plot_prediction (fit + band, train / test / future split,
-  forecasts, effect plots, model differences), anofox_plot_curve (ROC, PR,
-  calibration, Kaplan-Meier, ACF / PACF, CV error with lambda.min /
-  lambda.1se), anofox_plot_tests (post-hoc comparison forest),
-  anofox_plot_compare (box / violin / points with significance brackets),
-  anofox_plot_partial (component + residual, added-variable),
-  anofox_plot_cv (cross-validation fold timeline, provisional),
-  anofox_plot_schedule (Gantt chart: one lane per resource, bars coloured by
-  status, a due-date mark, faceted by model_id to compare algorithms),
-  forecast), anofox_plot_checks (anofox-tabular data-quality checks: a band
-  of pass/warn/fail dots against their acceptance range, or a status strip
-  over time), anofox_plot_decomposition (time-series decomposition panels:
-  observed, level, trend, seasonal, remainder; provisional), anofox_plot_matrix
-  (correlation-style heatmap: row/col/value, a diverging scale around 0,
-  anofox-tabular profile_correlations as it comes, mirrored to the full
-  matrix), anofox_plot_diagram
-  (a process / pipeline graph from node and edge tables), anofox_plot_assignment
-  (anofox-optimize bin packing / wave batching: items stacked per bin or
-  wave, capacity as a reference line), anofox_plot_distribution
-  (anofox-decide categorical distributions: bars per id, a 100% stacked bar
-  over several ids) and anofox_plot
-  (auto), with every option (title, x_label,
-  y_label, highlight, lambda_min, lambda_1se, facet, reference, band, kind,
-  events, base_rate, metrics,
-  baseline, label_top, alpha, value, label, factor, tests, hide_ns, components,
-  domain, mirror, labels,
-  width, height), anofox_contract_version(), the alias-the-row calling convention,
-  GROUP BY for one plot per group, the producer to macro table, and using
-  them in ::ROLE dashboards and the browser builder. Use when the user wants
-  to plot a regression, coefficients, residual diagnostics, a forecast, a
-  ROC curve, survival curves, test results, a correlation / confusion matrix
-  or a data-quality check result
-  (anofox-tabular run_checks / agg_check / null_rate / profile_correlations /
-  …), asks "how do I
-  plot ols_tidy_by / ts_forecast_by / statsforecast / run_checks /
-  profile_correlations output", or
-  a contract plot call errors. Also for results computed in Python or R: the anofox_viz
-  Python package (from_statsmodels, from_sklearn, from_estimator,
-  from_scipy, from_pingouin, from_lifelines, from_statsforecast,
-  from_prophet, plot), pandas / polars DataFrames in-process through the
-  duckdb package, Jupyter, R broom tables, and Parquet files into a
-  dashboard.
+  Plot model, test and forecast output (anofox-statistics, anofox-forecast,
+  anofox-tabular, anofox-optimize, anofox-decide) with the anofox_plot_*
+  contract macros: coefficient forests, residual diagnostics, forecasts with
+  bands, ROC / PR / calibration / Kaplan-Meier curves, test brackets,
+  correlation and confusion matrices, data-quality checks, decompositions,
+  schedules. Use when the user wants to plot a regression, residuals, a
+  forecast, a ROC or survival curve, test results or a data-quality check,
+  asks "how do I plot ols_tidy_by / ts_forecast_by / run_checks /
+  profile_correlations output", a contract plot call errors, or the results
+  come from Python or R (the anofox_viz package: from_statsmodels,
+  from_sklearn, from_lifelines, from_statsforecast, …; pandas / polars,
+  Jupyter, R broom tables).
 version: 2026.12.7
 user-invocable: false
 ---
@@ -103,162 +67,6 @@ Every macro also takes `theme :=` (a built-in name, `'a+b'`, or theme JSON) and 
 
 Errors are SQL errors naming the problem (missing column, unknown `kind`, mixed `curve_type`, the contract version); no rows give a "No data" SVG. A missing-column error lists the columns it got, then either the near miss ("did you mean \`estimat\` for estimate?") or the other names the column accepts ("estimate is also read from coef, params, coefficient"); for a table of another schema it adds "the columns follow the prediction schema (anofox_plot_prediction)". `anofox_plot(t)` names the schema it detected ("detected the curve schema"), and when none matches, the closest one and what it misses ("closest: terms, missing estimate") — only from a column that identifies the schema (a short one like `term` only as itself or with a suffix — `team` is no near miss), never from a generic name like `kind` or `value` alone. Tests naming groups that are not in the rows of `anofox_plot_compare` are skipped and reported on the SVG root (`data-warnings`).
 
-## Without anofox_statistics: contract-shaped tables
-
-Any table with the contract columns works, e.g. your own coefficients:
-
-```sql
-SELECT anofox_plot_terms(c, title := 'Two models', x_label := 'effect (k€)')
-FROM (VALUES ('area', 'ols', 3.3, 2.9, 3.7), ('area', 'huber', 3.1, 2.8, 3.4),
-             ('age', 'ols', -0.9, -1.4, -0.4), ('age', 'huber', -0.8, -1.2, -0.4))
-     c(term, model_id, estimate, conf_low, conf_high);
-
-SELECT anofox_plot_curve(r, base_rate := 0.3)
-FROM (VALUES ('pr', 0.0, 1.0), ('pr', 0.5, 0.7), ('pr', 1.0, 0.3)) r(curve_type, x, y);
-
-SELECT anofox_plot_summary(s, baseline := 'zero')
-FROM (VALUES ('ols', 'r_squared', 0.81), ('ridge', 'r_squared', 0.79),
-             ('ols', 'aic', 72.4), ('ridge', 'aic', 75.0)) s(model_id, metric, value);
-
-SELECT anofox_plot_tests(t, alpha := 0.01, label := 'stars')
-FROM (VALUES ('b-a', 'a', 'b', 1.2, 0.4, 2.0, 0.003), ('c-a', 'a', 'c', 0.3, -0.5, 1.1, 0.41))
-     t(test_id, group1, group2, estimate, conf_low, conf_high, p_adj);
-
-SELECT anofox_contract_version();   -- '1'
-```
-
-**anofox-tabular's data-quality checks** (`check` schema): `run_checks` /
-`agg_check` plot as they come; the other one-row checks need their measure
-named `value` and their bounds `lower_threshold` / `upper_threshold`:
-
-```sql
-SELECT anofox_plot_checks(c) FROM (VALUES ('rows', 'pass', 120.0, 100.0, NULL),
-       ('customer present', 'fail', 0.083, NULL, 0.05))
-     c(check_name, status, value, lower_threshold, upper_threshold);
-```
-
-**A correlation matrix** (`matrix` schema): `profile_correlations` plots as it
-comes, a pair list mirrored to the full matrix with a diagonal of 1:
-
-```sql
-SELECT anofox_plot_matrix(m) FROM (VALUES ('amount', 'qty', 0.08, 0.09, 120),
-       ('id', 'amount', -0.01, -0.01, 120))
-     m(column_a, column_b, pearson, spearman, n);
--- SELECT anofox_plot_matrix(t) FROM anofox_tab_profile_correlations('d') t;  -- as it comes
-```
-
-**Events and integer periods** (a digital twin's projection and alarms): `period` is the x when there is no `ds`, one row per level draws a nested fan, and `events :=` puts the alarms on it:
-
-```sql
-CREATE TABLE alarms AS SELECT * FROM (VALUES
-  (4, 'stockout', 'on hand 0', 'alarm', 0.0, 5.0, 'SKU-1'),
-  (9, 'drift', 'CUSUM', 'warning', 4.2, 4.0, 'SKU-1')) t(period, kind, label, severity, value, threshold, series);
-SELECT anofox_plot_prediction(p, events := (SELECT list(e) FROM alarms e), y_label := 'on hand')
-FROM (SELECT p AS period, CASE WHEN p <= 8 THEN 20.0 - p END AS y, 20.0 - p AS yhat,
-             20.0 - p - w AS yhat_lower, 20.0 - p + w AS yhat_upper, l AS level
-      FROM range(1, 17) r(p), (VALUES (0.8, 2.0), (0.95, 3.5)) v(l, w)) p;
-SELECT anofox_plot_events(e) FROM alarms e;   -- the timeline on its own
-```
-
-**A pipeline from a node and an edge table** (`graph` schema; Grafana node-graph names):
-
-```sql
-CREATE TABLE stages AS SELECT * FROM (VALUES
-  ('ingest', 'Ingest', 10000, 'ok'), ('build', 'Build twin', 9800, 'ok'), ('monitor', 'Monitor', 412, 'alarm')) t(id, title, mainstat, status);
-CREATE TABLE flows AS SELECT * FROM (VALUES ('ingest', 'build', 9800), ('build', 'monitor', 412)) t(source, target, value);
-SELECT anofox_plot_diagram(n, edges := (SELECT list(e) FROM flows e)) FROM stages n;
-```
-
-**An optimizer's bin/wave assignment** (`assignment` schema; anofox-optimize `pack_*` / `wave_*`): items stack per bin, the capacity as a quiet reference line — or, when capacity varies by bin/model, a marker at each bin instead of one misleading shared line:
-
-```sql
-SELECT anofox_plot_assignment(a) FROM (VALUES
-  (1, 'c01', 4, 10), (1, 'c02', 5, 10), (2, 'c03', 7, 10))
-     a(bin, item, size, capacity);
-```
-
-With `pack_by`/`wave_by`'s `group_col := '…'` (one packing per instance, e.g. a warehouse), every group's bin numbers restart at 1 — without a facet, group A's bin 1 and group B's bin 1 would stack into one bar and look over capacity. `anofox_plot_assignment` facets by the group column too (alone, or as one `"group · model_id"` title when several `model_id`s are also present), so each group keeps its own panel:
-
-```sql
-SELECT anofox_plot_assignment(a) FROM (VALUES
-  ('site_a', 1, 'c01', 4, 10), ('site_a', 1, 'c02', 5, 10),
-  ('site_b', 1, 'c03', 5, 10), ('site_b', 1, 'c04', 4, 10))
-     a(site, bin, item, size, capacity);
-```
-
-**Which items an optimizer picked** (`selection` schema, #499; anofox-optimize knapsack `selected`, assortment `listed`): picked items first, in the theme's good colour:
-
-```sql
-SELECT anofox_plot_selection(s) FROM (VALUES
-  ('a', 10, 5, true, 10), ('b', 40, 4, true, 10), ('c', 30, 6, false, 10))
-     s(item, value, weight, selected, capacity);
-```
-
-**A categorical distribution** (`distribution` schema; anofox-decide's `decide_choice_distribution` MAP and `decide_table.distribution`): `unnest(map_entries(…))` needs the unnested STRUCT named one level in (`AS u(e)`, then `u.e.key` / `u.e.value` — a bare `u.key` does not parse) to reach `option` / `probability`; `question_id` and `model` (decide's own spellings) are read as `id` / `model_id`, so the bridge can skip renaming those:
-
-```sql
-CREATE TABLE decide_table AS SELECT * FROM (VALUES
-  ('stub', 'q1', MAP {'yes': 0.7, 'no': 0.3}),
-  ('stub', 'q2', MAP {'yes': 0.4, 'no': 0.6}))
-     t(model, question_id, distribution);
-SELECT anofox_plot_distribution(d) FROM (
-  SELECT t.model, t.question_id AS id, u.e.key AS option, u.e.value AS probability
-  FROM decide_table t, unnest(map_entries(t.distribution)) AS u(e)) d;
-```
-
-**Other producers' column names are read as contract columns**, so raw statsmodels / R / broom / pingouin tables plot without renaming. Names compare with case, `.`, spaces and symbols ignored (`Std. Error` = `std.error` = `std_error`, broom's `.fitted` = `fitted`), plus these spellings (the first present wins; a column the contract name already has, or one an option names, is left alone; `anofox_plot_compare` reads its rows as given):
-
-| Contract column | Also read from |
-|---|---|
-| `estimate` | `coef`, `params`, `coefficient` |
-| `std_error` | `std_err`, `bse`, `std_errors`, `se` |
-| `statistic` | `t`, `z`, `tvalues`, `zvalues`, `t value`, `z value`, `t_stat` |
-| `p_value` | `P>\|t\|`, `P>\|z\|`, `Pr(>\|t\|)`, `Pr(>\|z\|)`, `p-val`, `p-unc`, `pvalues`, `pval`, `p` |
-| `p_adj` | `p-corr`, `padj`, `p_adjusted` |
-| `conf_low` / `conf_high` | `[0.025` / `0.975]` (any level), `ci_lower` / `ci_upper`, `lower` / `upper`, `mean_ci_lower` / `mean_ci_upper`, `conf_lower` / `conf_upper` |
-| `fitted`, `residual`, `std_residual` | `fittedvalues`; `resid`, `residuals`; `std_resid`, `standard_resid` |
-| `leverage`, `cooks_d` | `hat`, `hat_diag`; `cooksd`, `cooks_distance`, `cook_d` |
-
-In a table with `yhat`, the interval columns (`lower` / `upper`, `mean_ci_*`, `ci_*`, `conf_*`, `[0.025` / `0.975]`) become `yhat_lower` / `yhat_upper`. Also read without reshaping:
-
-- an interval in **one** column — a `[low, high]` LIST or two-field STRUCT named `conf_int`, `ci`, `confint` or `CI95%` (pingouin; the level in the name fills `conf_level`);
-- `level` / `conf_level` 95 = 0.95;
-- **statsforecast's wide forecast** (`unique_id, ds, AutoARIMA, AutoARIMA-lo-95, AutoARIMA-hi-95, …`, also mlforecast / neuralforecast): one row per model and level, so `anofox_plot_prediction(f)` draws a line per model and a nested fan. Without `level=` there are no `-lo-` columns: `UNPIVOT f ON COLUMNS(* EXCLUDE (unique_id, ds)) INTO NAME model_id VALUE yhat` first;
-- `unique_id` = `id` (panels).
-- **Intervals per level or as quantiles** (`lo_80, hi_80, lo_95, hi_95`, or `q0.05, q0.1, q0.5, q0.9, q0.95`): `anofox_plot_prediction` reads them as a nested fan directly (q0.05 with q0.95 → 90 %; `q0.5` is the line without `yhat`), no UNPIVOT.
-
-`anofox_plot_summary` marks the best model for metrics with a known direction: R², explained variance, AUC, average precision, accuracy, F1, precision, recall, MCC, Cohen's κ, Jaccard (higher); RMSE, MSE, MAE, MAPE, sMAPE, MASE, CRPS, Brier score, log loss, the hinge / pinball / Poisson / gamma / Tweedie losses, max error, AIC, BIC (lower). scikit-learn's long names (`mean_absolute_error`, `roc_auc_score`) work, and a scorer's `neg_` prefix flips the direction. In `anofox_plot_tests` a text column whose values are all numbers (pingouin's `BF10`) is a value, not a panel key. A statsmodels coefficient frame still needs its index as `term`:
-
-```python
-tbl = res.summary2().tables[1].reset_index(names="term")   # Coef., Std.Err., t, P>|t|, [0.025, 0.975]
-duckdb.sql("SELECT anofox_plot_terms(t) FROM tbl t")
-```
-
-## From Python (and R)
-
-The macros read any contract-shaped table, wherever it was computed (`docs/python-r.md`). In-process, the `duckdb` package scans a pandas / polars / Arrow frame by its variable name; the extension is unsigned, so allow that before `LOAD`:
-
-```python
-import duckdb
-con = duckdb.connect(config={"allow_unsigned_extensions": "true"})
-con.execute("LOAD './anofox_visualization.duckdb_extension'")
-svg = con.execute("SELECT anofox_plot_terms(r) FROM coefs AS r").fetchone()[0]   # coefs: a DataFrame
-```
-
-The **`anofox_viz` package** (`pip install "git+https://github.com/DataZooDE/anofox-visualization#subdirectory=python"`) does the reshaping and the round trip; `plot()` returns an SVG that Jupyter shows inline (`.save("x.svg")`):
-
-```python
-import anofox_viz as av
-av.connect("./anofox_visualization.duckdb_extension")   # or $ANOFOX_VIZ_EXTENSION
-t = av.from_statsmodels(res)                 # {"terms", "obs", "summary", "prediction"}
-av.plot(t, "diagnostics")                    # the plot.lm 2x2; options are macro arguments
-c = av.from_sklearn(y_true, y_score, model_id="logistic")   # {"curve", "summary"}
-roc = av.plot(c["curve"], "curve", by="curve_type")["roc"]
-av.plot(av.from_statsforecast(fc, level=95, history=hist), "prediction")
-```
-
-Converters: `from_statsmodels` (OLS, GLM, Logit, linearmodels; Tukey HSD), `from_estimator` (any fitted scikit-learn estimator), `from_sklearn`, `from_scipy` (`scipy.stats` tests), `from_pingouin`, `from_lifelines` (Kaplan–Meier), `from_statsforecast` (`forecast()` / `cross_validation()`), `from_prophet`. Without `chart`, `plot` uses `anofox_plot` (auto). R: `broom::tidy` / `augment` / `glance` tables plot as they are (`std.error`, `.fitted`, `.cooksd` are aliases). For dashboards and locked servers, write the tables to Parquet and read them in the dashboard SQL. End to end: `examples/python/plot-results.ipynb`.
-
 ## Producer → macro (anofox-statistics v0.11, anofox-forecast)
 
 | Producer | Schema | Macro |
@@ -294,136 +102,6 @@ LOAD anofox_statistics;
 SELECT DISTINCT function_name, tags['anofox.output'] AS output
 FROM duckdb_functions() WHERE tags['anofox.contract'] = '1'
 ORDER BY output, function_name LIMIT 10;
-```
-
-## Worked examples (anofox_statistics)
-
-```sql
-LOAD anofox_statistics;
-CREATE TABLE d AS
-SELECT i AS id, CASE WHEN i % 2 = 0 THEN 'A' ELSE 'B' END AS grp, i::DOUBLE AS x1,
-       ((i * 3) % 7)::DOUBLE AS x2, 1.0 + 0.5 * i - 0.3 * ((i * 3) % 7) + sin(i) AS y,
-       round(exp(0.2 + 0.05 * i))::DOUBLE AS y_count, (sin(i) + 0.05 * i > 0.5) AS label,
-       1.0 / (1.0 + exp(-(sin(i) + 0.05 * i - 0.5))) AS prob,
-       (ARRAY['a', 'b', 'c'])[1 + i % 3] AS level3, 2.0 + (i % 3) + cos(i) AS score
-FROM range(1, 61) t(i);
-
--- terms: OLS vs Huber for group A
-SELECT anofox_plot_terms(t)
-FROM (SELECT * FROM ols_tidy_by('d', grp, y, [x1, x2], names := ['trend', 'cycle'])
-      UNION ALL BY NAME
-      SELECT * FROM huber_tidy_by('d', grp, y, [x1, x2], names := ['trend', 'cycle'])) t
-WHERE grp = 'A';
-
--- summary: two models, chosen metrics
-SELECT anofox_plot_summary(s, metrics := ['r_squared', 'aic'])
-FROM (SELECT * FROM ols_glance_by('d', grp, y, [x1, x2])
-      UNION ALL BY NAME SELECT * FROM huber_glance_by('d', grp, y, [x1, x2])) s
-WHERE grp = 'A';
-
--- obs: plot.lm 2x2 and one panel per group
-SELECT anofox_plot_diagnostics(o) FROM ols_augment_by('d', grp, y, [x1, x2]) o WHERE grp = 'A';
-SELECT grp, anofox_plot_obs(o, kind := 'cooks', label_top := 5)
-FROM ols_augment_by('d', grp, y, [x1, x2]) o GROUP BY grp ORDER BY grp;
-
--- prediction: 90% band, the last rows held out; two models' difference; effect plot
-SELECT anofox_plot_prediction(p)
-FROM ols_prediction_by('d', grp, id, y, [x1, x2], level := 0.9,
-                       split := CASE WHEN id > 50 THEN 'test' ELSE 'train' END) p;
-SELECT anofox_plot_prediction(p, kind := 'difference', band := 'ols')
-FROM (SELECT * FROM ols_prediction_by('d', grp, id, y_count, [x1, x2])
-      UNION ALL BY NAME SELECT * FROM poisson_prediction_by('d', grp, id, y_count, [x1, x2])) p
-WHERE grp = 'A';
-SELECT anofox_plot_prediction(p) FROM poisson_effects_by('d', grp, y_count, [x1, x2], focal := 1) p;
-SELECT anofox_plot_prediction(p, x := 'x1', facet := 'grp')
-FROM ols_fit_predict_by('d', grp, y, [x1, x2]) p;
-
--- curve: one plot per curve_type; CV error with lambda.min / lambda.1se
-SELECT curve_type, anofox_plot_curve(c)
-FROM (SELECT * FROM roc_curve_by('d', grp, label, prob)
-      UNION ALL SELECT * FROM calibration_curve_by('d', grp, label, prob, n_bins := 4)) c
-GROUP BY curve_type ORDER BY curve_type;
-SELECT anofox_plot_curve(c) FROM ridge_cv_by('d', grp, y, [x1, x2]) c WHERE grp = 'A';
-
--- paths: ridge lambda path with highlighted terms
-SELECT anofox_plot_terms(t, highlight := ['x1'])
-FROM ridge_path_by('d', grp, y, [x1, x2], names := ['x1', 'x2']) t WHERE grp = 'A';
-
--- tests: comparison forest per group; one-row tests per group; brackets on raw values
-SELECT anofox_plot_tests(t) FROM tukey_hsd_by('d', grp, score, level3) t;
-SELECT anofox_plot_tests(t, value := 'p')
-FROM (SELECT grp, unnest(shapiro_wilk_agg(y)) FROM d GROUP BY grp) t;
-SELECT anofox_plot_compare(r, value := 'score', factor := 'level3', kind := 'violin',
-         tests := (SELECT list(t) FROM tukey_hsd_by('d', grp, score, level3) t WHERE t.grp = 'A'))
-FROM d r WHERE grp = 'A';
-SELECT grp, anofox_plot_compare(r, value := 'score', factor := 'level3', kind := 'points',
-         label := 'p = {p.adj}', tests := (SELECT list(t) FROM dunn_test_by('d', grp, score, level3) t WHERE t.grp = r.grp))
-FROM d r GROUP BY grp ORDER BY grp;
-
--- partial residuals
-SELECT anofox_plot_partial(p, kind := 'added_variable')
-FROM ols_partial_residuals_by('d', grp, y, [x1, x2]) p WHERE grp = 'A';
-
--- auto
-SELECT anofox_plot(t) FROM ols_tidy_by('d', grp, y, [x1, x2]) t WHERE grp = 'B';
-```
-
-## Forecasts (anofox_forecast)
-
-`ts_forecast_by(table, id, ds, y, model, horizon, freq)` returns `id, forecast_step, ds, yhat, yhat_lower, yhat_upper, model_name` (no `y`). Union the history so the plot shows actuals, then the forecast fan; several ids become panels, `GROUP BY id` gives one SVG each.
-
-```sql
-LOAD anofox_forecast;
-CREATE TABLE sales AS
-SELECT store AS id, (DATE '2024-01-01' + INTERVAL (i) DAY)::TIMESTAMP AS ds,
-       base + 0.4 * i + 6 * sin(i * 2 * pi() / 7) AS y
-FROM (VALUES ('north', 50.0), ('south', 80.0)) s(store, base), range(70) r(i);
-
-SELECT anofox_plot_prediction(p, y_label := 'units')
-FROM (SELECT id, ds, y, NULL::DOUBLE AS yhat, NULL::DOUBLE AS yhat_lower,
-             NULL::DOUBLE AS yhat_upper, NULL AS model_name
-      FROM sales WHERE ds >= TIMESTAMP '2024-02-15'
-      UNION ALL
-      SELECT id, ds, NULL, yhat, yhat_lower, yhat_upper, model_name
-      FROM ts_forecast_by('sales', id, ds, y, 'AutoETS', 14, '1d')) p;
-
-SELECT id, anofox_plot_prediction(f) FROM ts_forecast_by('sales', id, ds, y, 'AutoETS', 14, '1d') f
-GROUP BY id ORDER BY id;
-
--- decomposition (provisional): ts_mstl_decomposition_by's LIST output as it comes
-LOAD anofox_forecast;
-SELECT anofox_plot_decomposition(m)
-FROM ts_mstl_decomposition_by('sales', id, ds, y, MAP{'seasonal_periods': '[7]'}) m
-WHERE id = 'north';
-```
-
-## Cross-validation folds (anofox_forecast, provisional)
-
-`ts_cv_folds_by(table, id, ds, y, n_folds, horizon, params)` returns one row per `(id, ds)` tagged with its `fold_id` and `split` (`train`/`test`); training windows expand. `anofox_plot_cv(f)` draws one lane per fold, the train and test windows as bars, with a caption on fold count, overlap and gaps. This schema is provisional (DataZooDE/anofox-orchestration#539 is not settled yet).
-
-```sql
-LOAD anofox_forecast;
-CREATE TABLE sales AS
-SELECT store AS id, (DATE '2024-01-01' + INTERVAL (i) DAY)::TIMESTAMP AS ds,
-       base + 0.4 * i + 6 * sin(i * 2 * pi() / 7) AS y
-FROM (VALUES ('north', 50.0)) s(store, base), range(70) r(i);
-
-SELECT anofox_plot_cv(f) FROM ts_cv_folds_by('sales', id, ds, y, 3, 7, MAP{}) f WHERE id = 'north';
-```
-
-## Schedules (Gantt, anofox-optimize)
-
-`anofox_plot_schedule(s)` draws one row-per-task `schedule` table (**resource, task, start, end**, optional `model_id`, `due`, `status`) as a real Gantt: one lane per resource (natural order: `L2` before `L10`), bars coloured by status (`on time`/`late`, else muted); a late task gets a connector from where it finished to its `due` date (an on-time task keeps `due` in its tooltip only — a dot for every task on a lane several tasks share couldn't be matched back to one), faceted by `model_id` when there are several algorithms to compare (up to 6). NULL start/end is dropped, `end` before `start` is dropped, `start = end` is widened to a minimum visible bar — each warned about; a NULL `resource` draws on its own "(unassigned)" lane. anofox-optimize's `schedule_*` solvers (e.g. `opt_schedule_atcs`) return only `STRUCT("order" UBIGINT[], total_weighted_tardiness DOUBLE, makespan DOUBLE)` today — build start/end from the job order plus your own processing times and setups (a long-form `*_by` producer emitting this shape directly is proposed upstream, DataZooDE/anofox-optimize#6). This replaces drawing a schedule as a scatter with xmin/xmax ("error bars").
-
-```sql
--- start/end built from a solved job order (processing_min, cumulative)
-CREATE TABLE sched AS SELECT * FROM (VALUES
-    ('line 1', 'job 1', 0, 40, 'on time'),
-    ('line 1', 'job 2', 40, 65, 'on time'),
-    ('line 1', 'job 3', 65, 130, 'late')
-) s(resource, task, start, "end", status);
-
-SELECT anofox_plot_schedule(s) FROM sched s;
 ```
 
 ## In dashboards and the browser builder
@@ -463,6 +141,16 @@ LOAD '/path/anofox_visualization.duckdb_extension';      -- or INSTALL … FROM 
 ```
 
 Both the erpl.io build and a local anofox_visualization build are unsigned: without `-unsigned` the `LOAD` fails with "signature is either missing or invalid".
+
+## More, when you need it
+
+Read only the file the task needs (paths relative to this skill):
+
+| File | Read it when |
+|---|---|
+| `references/tables.md` | when the rows come from your own SQL, another tool or a file, not from anofox_statistics — the columns each macro expects |
+| `references/python-r.md` | when the results come from Python (statsmodels, scikit-learn, lifelines, statsforecast, … through the anofox_viz package) or R (broom tables) |
+| `references/examples.md` | for complete calls to copy: regressions, forecasts, cross-validation folds, schedules (Gantt) |
 
 ## Gotchas
 

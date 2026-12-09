@@ -1078,6 +1078,14 @@ mod tests {
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-access-control/SKILL.md"),
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-statistics-plots/SKILL.md"),
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-reports/SKILL.md"),
+            // #1518: the dashboards skill's sections read on demand
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/inputs.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/tables.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/themes.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/examples.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/design.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/diagrams.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/check-codes.md"),
         ]
         .concat();
         let named = |n: &str| {

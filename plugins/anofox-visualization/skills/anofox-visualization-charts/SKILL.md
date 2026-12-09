@@ -1,22 +1,16 @@
 ---
 name: anofox-visualization-charts
 description: >
-  SQL to SVG with the anofox_visualization DuckDB extension: the
-  anofox_render(spec) scalar (rows + ::ROLE annotations as JSON, width /
-  height, brand colour, category cap, line downsampling), the column macros
-  anofox_bar, anofox_line, anofox_scatter, anofox_area, anofox_xy(x, y,
-  kind :=) and anofox_xyc(x, y, series, kind :=), which chart kinds `kind :=`
-  accepts (bar, stacked / percent bars, line, area, step, scatter, bubble,
-  jitter, histogram, density, boxplot, violin, QQ, pie, donut, radar,
-  sparkline, heatmap, calendar), one SVG per GROUP BY group, saving the SVG
-  to a file, the error messages, and the community (render-only) build versus
-  the full-toolkit C-API build (a GitHub release or from source: render +
-  serving). Use when the user wants "a
-  chart from this query", "render an SVG in DuckDB", "plot these columns",
-  "a bar / line / scatter chart in SQL", asks what anofox_render expects,
-  how to install or load anofox_visualization, or why a chart call fails.
-  For model output tables (coefficients, residuals, ROC, forecasts) see the
-  statistics-plots skill; for ::ROLE dashboards the dashboards skill.
+  SQL to SVG in DuckDB with the anofox_visualization extension:
+  anofox_render(spec) and the column macros anofox_bar, anofox_line,
+  anofox_scatter, anofox_area, anofox_xy, anofox_xyc (bar, line, area,
+  scatter, histogram, boxplot, pie, heatmap, … via kind :=), one SVG per
+  GROUP BY group, installing and loading the extension, and its error
+  messages. Use when the user wants "a chart from this query", "render an
+  SVG in DuckDB", "plot these columns", "a bar / line / scatter chart in
+  SQL", asks what anofox_render expects, how to install or load
+  anofox_visualization, or why a chart call fails. Model output tables: the
+  statistics-plots skill; ::ROLE dashboards: the dashboards skill.
 version: 2026.12.7
 user-invocable: false
 ---
