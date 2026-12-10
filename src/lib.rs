@@ -59,6 +59,8 @@ pub mod period;
 pub mod plugin;
 pub mod report;
 #[cfg(feature = "pdf")]
+pub mod report_compare;
+#[cfg(feature = "pdf")]
 pub mod report_docx;
 #[cfg(feature = "pdf")]
 pub mod report_import;

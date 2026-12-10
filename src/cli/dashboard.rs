@@ -221,6 +221,8 @@ pub fn main() {
         Some("template") => cmd_template(&args[1..]),
         // #1530: a PowerPoint deck as a Markdown deck
         Some("import") => cmd_import(&args[1..]),
+        // #1538: a deck and its rebuild side by side
+        Some("compare") => cmd_compare(&args[1..]),
         // #1504: a report file, edited together (the page and an AI CLI)
         #[cfg(feature = "serve")]
         Some("edit") => crate::cli::serve::edit_main(&args[1..]),
@@ -1008,6 +1010,58 @@ fn cmd_import(args: &[String]) {
     {
         let _ = (bytes, dir, force);
         eprintln!("error: dashboard import needs a build with --features pdf");
+        std::process::exit(2)
+    }
+}
+
+/// `dashboard compare original.pptx rebuilt.pptx [-o dir]` (#1538): both
+/// decks rendered, each slide pair side by side in `dir`, a difference per
+/// slide, the largest first.
+fn cmd_compare(args: &[String]) {
+    let decks: Vec<&String> = args
+        .iter()
+        .filter(|a| a.to_ascii_lowercase().ends_with(".pptx"))
+        .collect();
+    let [a, b] = decks[..] else {
+        eprintln!("usage: dashboard compare <original.pptx> <rebuilt.pptx> [-o dir]");
+        std::process::exit(2);
+    };
+    let out = args
+        .iter()
+        .position(|x| x == "-o")
+        .and_then(|i| args.get(i + 1))
+        .map_or_else(|| PathBuf::from("compare"), PathBuf::from);
+    #[cfg(feature = "pdf")]
+    {
+        match crate::report_compare::compare(Path::new(a), Path::new(b), &out) {
+            Ok((mut pairs, na, nb)) => {
+                if na != nb {
+                    println!("the decks differ in length: {na} and {nb} slides — pairs as far as both go");
+                }
+                pairs.sort_by(|x, y| {
+                    y.diff
+                        .partial_cmp(&x.diff)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                println!(
+                    "slide  difference  (largest first; side by side in {})",
+                    out.display()
+                );
+                for p in &pairs {
+                    println!("{:>5}  {:>9.1} %  {}", p.n, p.diff, p.file.display());
+                }
+                println!("all pairs: {}", out.join("sheet.png").display());
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1)
+            }
+        }
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = (a, b, out);
+        eprintln!("error: dashboard compare needs a build with --features pdf");
         std::process::exit(2)
     }
 }
