@@ -3293,6 +3293,52 @@ mod tests {
         assert!(!names.contains(&"ppt/slides/slide4.xml"));
     }
 
+    /// #1523: cards are groups (box, badge, title, rule, text, picture),
+    /// eight of them wrap into two rows of four; a bold-led numbered list
+    /// is an agenda.
+    #[test]
+    fn cards_and_agendas() {
+        let card = |n: usize| crate::shapes::Shape {
+            id: format!("c{n}"),
+            card: true,
+            kind: "round".into(),
+            number: Some(format!("0{n}")),
+            text: "### Title\nSome text.".into(),
+            ..Default::default()
+        };
+        let sh = crate::shapes::Shapes {
+            shapes: (1..=8).map(card).collect(),
+            arrows: vec![],
+        };
+        let placed = sh.placed(0.05, 0.2, 0.9);
+        assert_eq!(placed[0].2, placed[3].2, "four in the first row");
+        assert!(
+            placed[4].2 > placed[0].2 + placed[0].4,
+            "the fifth starts the second row"
+        );
+        assert!((placed[4].1 - placed[0].1).abs() < 1e-9);
+        let mut d = Deck::new(template_look(), None);
+        d.new_slide("Cards");
+        d.shapes(&crate::shapes::Shapes {
+            shapes: vec![card(1)],
+            arrows: vec![],
+        });
+        let x = &d.slides[0].shapes;
+        assert_eq!(x.matches("<p:grpSp>").count(), 1, "{x}");
+        assert!(x.contains("prst=\"ellipse\"") && x.contains(">01<"));
+        assert!(x.contains(">Title<") && x.contains(">Some text.<"));
+        assert!(x.contains("name=\"Rule "));
+        let items = numbered_items(&html_nodes("<ol><li><strong>Intro</strong> What to expect</li><li><strong>Two</strong></li></ol>")[0]).unwrap();
+        assert_eq!(
+            items,
+            [
+                ("Intro".to_string(), "What to expect".to_string()),
+                ("Two".to_string(), String::new())
+            ]
+        );
+        assert!(numbered_items(&html_nodes("<ol><li>plain</li></ol>")[0]).is_none());
+    }
+
     /// #1521: a section header's number placeholder — named so, or in large
     /// type — takes "01", "02", … counted per layout.
     #[test]

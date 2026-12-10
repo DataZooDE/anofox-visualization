@@ -1698,6 +1698,13 @@ mod tests {
             "{}",
             &pages.svgs[0][..200]
         );
+        // #1523: a card row and an agenda typeset (no error)
+        let mut cards = doc.clone();
+        cards.blocks.push(Block::Prose(
+            None,
+            html_nodes("<ol><li><strong>Intro</strong> What</li></ol><pre data-raw=\"shapes\"><code>{\"shapes\":[{\"id\":\"a\",\"text\":\"### T\\nx\",\"kind\":\"round\",\"card\":true,\"number\":\"01\"}],\"arrows\":[]}</code></pre>"),
+        ));
+        assert!(svg_pages(&cards).is_ok());
         // without a template: the built-in 16:9 slides
         let plain = Doc {
             template: None,
