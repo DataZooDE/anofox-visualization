@@ -600,7 +600,9 @@ impl Deck {
             .iter()
             .enumerate()
             .filter_map(|(i, it)| match it {
-                Item::Text { rect, .. } if !used.contains(&i) && rect.2 < w * 0.45 => Some((i, *rect)),
+                Item::Text { rect, .. } if !used.contains(&i) && rect.2 < w * 0.45 => {
+                    Some((i, *rect))
+                }
                 _ => None,
             })
             .collect();
@@ -614,8 +616,15 @@ impl Deck {
         let mut col_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
         if lefts.len() >= 2 {
             let span = |k: usize| {
-                let rs: Vec<&(f64, f64, f64, f64)> = narrow.iter().filter(|(_, r)| (r.0 - lefts[k]).abs() < 0.4).map(|(_, r)| r).collect();
-                (rs.iter().map(|r| r.1).fold(f64::MAX, f64::min), rs.iter().map(|r| r.1 + r.3).fold(0.0, f64::max))
+                let rs: Vec<&(f64, f64, f64, f64)> = narrow
+                    .iter()
+                    .filter(|(_, r)| (r.0 - lefts[k]).abs() < 0.4)
+                    .map(|(_, r)| r)
+                    .collect();
+                (
+                    rs.iter().map(|r| r.1).fold(f64::MAX, f64::min),
+                    rs.iter().map(|r| r.1 + r.3).fold(0.0, f64::max),
+                )
             };
             let (a0, a1) = span(0);
             if (1..lefts.len()).all(|k| {
@@ -713,7 +722,10 @@ impl Deck {
                 .map(|c| format!("::: {{.column}}\n{}\n:::", c.join("\n\n")))
                 .collect::<Vec<_>>()
                 .join("\n");
-            body.insert(at.min(body.len()), format!(":::: {{.columns}}\n{block}\n::::"));
+            body.insert(
+                at.min(body.len()),
+                format!(":::: {{.columns}}\n{block}\n::::"),
+            );
         }
         let heading = if title.is_empty() {
             self.report
