@@ -61,6 +61,11 @@ pub enum Block {
     Slide {
         layout: Option<String>,
         subtitle: Option<String>,
+        /// #1522: `picture=` (its layout's picture placeholder) and
+        /// `background-image=` (behind the slide), as `data:` URIs read
+        /// from the report's `assets/`
+        picture: Option<String>,
+        background: Option<String>,
     },
 }
 
@@ -405,7 +410,8 @@ fn element(tag: &str, attrs: serde_json::Map<String, Value>, c: Vec<Value>) -> V
     vec![Value::Object(m)]
 }
 
-/// The attributes the template reads: `href`, `alt`, and a cell's
+/// The attributes the template reads: `href`, `alt`, an image's `data:`
+/// `src`, and a cell's
 /// `text-align` as `align`.
 fn attributes(s: &str) -> serde_json::Map<String, Value> {
     let mut m = serde_json::Map::new();
@@ -421,6 +427,10 @@ fn attributes(s: &str) -> serde_json::Map<String, Value> {
         let val = unescape(&after[..end]);
         match key {
             "href" | "alt" => {
+                m.insert(key.into(), Value::String(val));
+            }
+            // #1522: a picture inlined from the report's assets/ (slides)
+            "src" if val.starts_with("data:image/") => {
                 m.insert(key.into(), Value::String(val));
             }
             // #1479 P3: a ```{=typst} block, raw Typst for the template

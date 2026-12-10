@@ -131,13 +131,25 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                     let shapes = (n.get("raw").and_then(Value::as_str) == Some("shapes"))
                         .then(|| serde_json::from_str::<Value>(&text_of(n)).ok())
                         .flatten();
-                    if shapes.is_some() || n.is_null() {
+                    // #1522: a paragraph of pictures only (`![alt](assets/x.jpg)`)
+                    let pics = image_paragraph(n);
+                    if shapes.is_some() || pics.is_some() || n.is_null() {
                         let paras = paras_of(&std::mem::take(&mut text));
                         if !paras.is_empty() {
                             d.text_block(&paras, 16.0, None);
                         }
                         if let Some(v) = shapes {
                             d.shapes(&crate::shapes::Shapes::from_json(&v));
+                        }
+                        for (src, alt) in pics.unwrap_or_default() {
+                            match pic_of(&src) {
+                                Some(p) => d.slide_picture(p, &alt),
+                                None => d.text_block(
+                                    &[para(vec![run(&alt, false, true, false)], 0)],
+                                    16.0,
+                                    None,
+                                ),
+                            }
                         }
                     } else {
                         text.push(n.clone());
@@ -152,7 +164,15 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                     kpis.push((png, w, h));
                 } else {
                     let cap: String = caption.iter().map(text_of).collect::<Vec<_>>().join(" ");
-                    d.picture(png, w, h, cap.trim());
+                    d.picture(
+                        Pic {
+                            bytes: png,
+                            ext: "png",
+                            w,
+                            h,
+                        },
+                        cap.trim(),
+                    );
                 }
             }
             Block::Table { text, .. } => d.table(text),
@@ -160,8 +180,18 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                 d.text_block(&[para(vec![run(t, false, true, false)], 0)], 11.0, None)
             }
             Block::SpeakerNotes(t) => d.speaker_notes(t),
-            Block::Slide { layout, subtitle } => {
-                d.next_slide = Some((layout.clone(), subtitle.clone()))
+            Block::Slide {
+                layout,
+                subtitle,
+                picture,
+                background,
+            } => {
+                d.next_slide = Some(NextSlide {
+                    layout: layout.clone(),
+                    subtitle: subtitle.clone(),
+                    picture: picture.clone(),
+                    background: background.clone(),
+                })
             }
             Block::Callout { kind, title, nodes } => {
                 let mut paras = Vec::new();
@@ -380,6 +410,8 @@ struct Slide {
     /// its template layout (#1521, a file in `ppt/slideLayouts/`), if not
     /// the content layout
     layout: Option<String>,
+    /// picture placeholders of its layout filled so far (#1522)
+    pics_placed: usize,
     /// speaker notes (P3, `::: notes`), each a block of lines
     notes: Vec<String>,
     /// #1516: its boxes so far — id, the shape's id in the slide, place
@@ -389,6 +421,84 @@ struct Slide {
     title: String,
     items: Vec<String>,
     fill: f64,
+}
+
+/// The next heading's slide (#1521, #1522): its layout name, subtitle,
+/// picture and background picture (`data:` URIs).
+#[derive(Default)]
+struct NextSlide {
+    layout: Option<String>,
+    subtitle: Option<String>,
+    picture: Option<String>,
+    background: Option<String>,
+}
+
+/// A picture for a slide: its bytes, file extension (`png`, `jpeg`,
+/// `gif`) and size in pixels.
+struct Pic {
+    bytes: Vec<u8>,
+    ext: &'static str,
+    w: f64,
+    h: f64,
+}
+
+/// A `data:` URI as a picture PowerPoint shows (#1522): PNG, JPEG and GIF
+/// as they are, SVG drawn to PNG; `None` for anything else.
+fn pic_of(src: &str) -> Option<Pic> {
+    let (mime, bytes) = crate::image::decode_data_uri(src)?;
+    let mime = mime.to_ascii_lowercase();
+    if mime == "image/svg+xml" {
+        let (png, w, h) = rasterize(std::str::from_utf8(&bytes).ok()?).ok()?;
+        return Some(Pic {
+            bytes: png,
+            ext: "png",
+            w,
+            h,
+        });
+    }
+    let ext = match mime.as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpeg",
+        "image/gif" => "gif",
+        _ => return None,
+    };
+    let (w, h) = crate::image::intrinsic_size(&bytes, &mime)?;
+    Some(Pic { bytes, ext, w, h })
+}
+
+/// A paragraph holding only pictures (#1522): their `src` and alt text.
+fn image_paragraph(n: &Value) -> Option<Vec<(String, String)>> {
+    if n.get("t").and_then(Value::as_str) != Some("p") {
+        return None;
+    }
+    let mut out = Vec::new();
+    for c in n.get("c").and_then(Value::as_array)? {
+        match c {
+            Value::String(s) if s.trim().is_empty() => {}
+            Value::Object(m) if m.get("t").and_then(Value::as_str) == Some("img") => {
+                let get = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                out.push((get("src"), get("alt")));
+            }
+            _ => return None,
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// `<a:srcRect>` cropping a `pw` × `ph` picture to fill a `w` × `h` frame
+/// (centred), empty when the shapes match.
+fn cover_crop(pw: f64, ph: f64, w: f64, h: f64) -> String {
+    let (ia, ta) = (pw / ph.max(1.0), w / h.max(1e-6));
+    let cut = |keep: f64| (((1.0 - keep) / 2.0) * 100_000.0).round() as i64;
+    if (ia - ta).abs() < 1e-3 {
+        String::new()
+    } else if ia > ta {
+        let c = cut(ta / ia);
+        format!("<a:srcRect l=\"{c}\" r=\"{c}\"/>")
+    } else {
+        let c = cut(ia / ta);
+        format!("<a:srcRect t=\"{c}\" b=\"{c}\"/>")
+    }
 }
 
 /// Where a slide's blocks go (inches): the slide's size, the content
@@ -431,7 +541,7 @@ struct Deck {
     /// charts drawn smaller than their size to fit: (slide, item, share)
     shrunk: Vec<(usize, String, f64)>,
     /// the next heading's slide (#1521): its layout name and subtitle
-    next_slide: Option<(Option<String>, Option<String>)>,
+    next_slide: Option<NextSlide>,
     /// layouts asked for that the template lacks: (slide, name)
     missing_layouts: Vec<(usize, String)>,
 }
@@ -573,6 +683,7 @@ impl Deck {
             images: Vec::new(),
             title_slide: false,
             layout: None,
+            pics_placed: 0,
             notes: Vec::new(),
             boxes: Vec::new(),
             title: title.to_string(),
@@ -597,9 +708,15 @@ impl Deck {
 
     fn heading(&mut self, t: &str, part: bool) {
         // #1521: a heading with a layout or subtitle starts its own slide
-        if let Some((layout, subtitle)) = self.next_slide.take() {
+        if let Some(n) = self.next_slide.take() {
             self.new_slide(t);
-            self.slide_layout(t, layout.as_deref(), subtitle.as_deref());
+            self.slide_layout(t, n.layout.as_deref(), n.subtitle.as_deref());
+            if let Some(p) = n.background.as_deref().and_then(pic_of) {
+                self.background(p);
+            }
+            if let Some(p) = n.picture.as_deref().and_then(pic_of) {
+                self.slide_picture(p, "");
+            }
             return;
         }
         // a section right under its part's heading shares its slide
@@ -993,22 +1110,91 @@ impl Deck {
     }
 
     fn image_xml(&mut self, png: Vec<u8>, x: f64, y: f64, w: f64, h: f64, alt: &str) -> String {
+        let xfrm = format!(
+            "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+            e(x), e(y), e(w), e(h)
+        );
+        self.pic_xml(png, "png", &xfrm, "", "", alt)
+    }
+
+    /// A picture on the slide being filled: `sp_pr` its place (empty in a
+    /// placeholder), `crop` an `<a:srcRect>`, `ph` a `<p:ph …/>`.
+    fn pic_xml(
+        &mut self,
+        bytes: Vec<u8>,
+        ext: &str,
+        sp_pr: &str,
+        crop: &str,
+        ph: &str,
+        alt: &str,
+    ) -> String {
         self.pics += 1;
         // a name no template's own media has
-        let name = format!("anofox-image{}.png", self.pics);
+        let name = format!("anofox-image{}.{ext}", self.pics);
         let slide = self.slides.last_mut().expect("a slide");
-        slide.images.push((name.clone(), png));
+        slide.images.push((name.clone(), bytes));
         let rid = format!("rIdImg{}", slide.images.len());
         let id = self.id();
+        let lock = if ph.is_empty() { "" } else { " noGrp=\"1\"" };
         format!(
-            "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"{name}\" descr=\"{}\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>\
-<p:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
-<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
-            esc(alt), e(x), e(y), e(w), e(h)
+            "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"{name}\" descr=\"{}\"/><p:cNvPicPr><a:picLocks{lock} noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr>{ph}</p:nvPr></p:nvPicPr>\
+<p:blipFill><a:blip r:embed=\"{rid}\"/>{crop}<a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+<p:spPr>{sp_pr}</p:spPr></p:pic>",
+            esc(alt)
         )
     }
 
-    fn picture(&mut self, png: Vec<u8>, wpx: f64, hpx: f64, caption: &str) {
+    /// A picture behind the slide being filled (#1522, `background-image=`),
+    /// cropped to cover it.
+    fn background(&mut self, p: Pic) {
+        let f = self.f;
+        let xfrm = format!(
+            "<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+            e(f.w), e(f.h)
+        );
+        let crop = cover_crop(p.w, p.h, f.w, f.h);
+        let sh = self.pic_xml(p.bytes, p.ext, &xfrm, &crop, "", "");
+        if let Some(s) = self.slides.last_mut() {
+            s.shapes.insert_str(0, &sh);
+        }
+    }
+
+    /// A picture on the slide (#1522): in the next free picture placeholder
+    /// of the slide's template layout (cropped to fill it), else placed as
+    /// a chart is.
+    fn slide_picture(&mut self, p: Pic, alt: &str) {
+        let free = self
+            .tpl
+            .as_ref()
+            .zip(self.slides.last())
+            .and_then(|(t, s)| {
+                if s.title_slide {
+                    return None;
+                }
+                let file = s.layout.as_deref().unwrap_or(&t.content_layout);
+                let l = t.layouts.iter().find(|l| l.file == file)?;
+                placeholders(&l.xml)
+                    .into_iter()
+                    .filter(|ph| ph.0 == "pic")
+                    .nth(s.pics_placed)
+            });
+        match free {
+            Some((_, idx, rect)) => {
+                let (_, _, w, h) = rect.unwrap_or((0.0, 0.0, p.w, p.h));
+                let crop = cover_crop(p.w, p.h, w, h);
+                let ph = format!("<p:ph type=\"pic\" idx=\"{}\"/>", esc(&idx));
+                let sh = self.pic_xml(p.bytes, p.ext, "", &crop, &ph, alt);
+                if let Some(s) = self.slides.last_mut() {
+                    s.shapes.push_str(&sh);
+                    s.pics_placed += 1;
+                }
+            }
+            None => self.picture(p, alt),
+        }
+    }
+
+    fn picture(&mut self, p: Pic, caption: &str) {
+        let (wpx, hpx) = (p.w, p.h);
         let cap_h = if caption.is_empty() { 0.0 } else { 0.4 };
         let max_w = self.f.bw;
         let aspect = hpx / wpx.max(1.0);
@@ -1030,7 +1216,11 @@ impl Deck {
         let h = w * aspect;
         let x = self.f.x + (max_w - w) / 2.0;
         let y = self.y;
-        let mut sh = self.image_xml(png, x, y, w, h, caption);
+        let xfrm = format!(
+            "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+            e(x), e(y), e(w), e(h)
+        );
+        let mut sh = self.pic_xml(p.bytes, p.ext, &xfrm, "", "", caption);
         if !caption.is_empty() {
             let muted = self.look.muted.clone();
             let body = self.paras_xml(
@@ -1272,6 +1462,7 @@ impl Deck {
             images: Vec::new(),
             title_slide: true,
             layout: None,
+            pics_placed: 0,
             notes: Vec::new(),
             boxes: Vec::new(),
             title: doc.title.clone(),
@@ -1350,7 +1541,7 @@ impl Deck {
         let mut ct = format!(
             "{HEAD}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-<Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/>\
+<Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Default Extension=\"gif\" ContentType=\"image/gif\"/>\
 <Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>\
 <Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>\
 <Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>\
@@ -1433,12 +1624,21 @@ impl Deck {
                         "presentationml.template.main+xml",
                         "presentationml.presentation.main+xml",
                     );
-                    if !ct.to_ascii_lowercase().contains("extension=\"png\"") {
-                        ct = ct.replacen(
-                            "<Default ",
-                            "<Default Extension=\"png\" ContentType=\"image/png\"/><Default ",
-                            1,
-                        );
+                    for (ext, mime) in [
+                        ("png", "image/png"),
+                        ("jpeg", "image/jpeg"),
+                        ("gif", "image/gif"),
+                    ] {
+                        if !ct
+                            .to_ascii_lowercase()
+                            .contains(&format!("extension=\"{ext}\""))
+                        {
+                            ct = ct.replacen(
+                                "<Default ",
+                                &format!("<Default Extension=\"{ext}\" ContentType=\"{mime}\"/><Default "),
+                                1,
+                            );
+                        }
                     }
                     if notes.is_some() {
                         let theme = add_master.then_some("/ppt/theme/anofox-notes-theme.xml");
@@ -2258,6 +2458,8 @@ mod tests {
                 Block::Slide {
                     layout: Some("section header".into()),
                     subtitle: Some("Why & how".into()),
+                    picture: None,
+                    background: None,
                 },
                 Block::Part("Intro".into()),
             ],
@@ -2265,6 +2467,8 @@ mod tests {
         doc.blocks.push(Block::Slide {
             layout: Some("Closing".into()),
             subtitle: None,
+            picture: None,
+            background: None,
         });
         doc.blocks.push(Block::Part("Thanks".into()));
         let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
@@ -2306,6 +2510,102 @@ mod tests {
         assert!(s2.contains(">Intro<") && s2.contains(">Why &amp; how<"));
     }
 
+    /// #1522: a heading's `picture=` fills its layout's picture placeholder
+    /// (cropped to fill it), `background-image=` lies behind the slide, and
+    /// a paragraph of pictures in the text is placed as a chart is — JPEG
+    /// kept as JPEG.
+    #[test]
+    fn pictures_on_slides() {
+        // a 4 × 2 px PNG and a 3 × 3 px JPEG header (sizes only)
+        let png = {
+            let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            b.extend(4u32.to_be_bytes());
+            b.extend(2u32.to_be_bytes());
+            b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+            b
+        };
+        let jpeg: Vec<u8> = vec![
+            0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0, 3, 0, 3, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+            0xFF, 0xD9,
+        ];
+        let uri = |mime: &str, b: &[u8]| crate::host::app_brand::data_uri(mime, b);
+        assert!(pic_of(&uri("image/png", &png)).is_some_and(|p| (p.w, p.h) == (4.0, 2.0)));
+        let j = pic_of(&uri("image/jpeg", &jpeg)).expect("a jpeg");
+        assert_eq!((j.ext, j.w, j.h), ("jpeg", 3.0, 3.0));
+        assert!(pic_of(&uri("image/webp", &png)).is_none());
+        assert_eq!(
+            cover_crop(4.0, 2.0, 1.0, 1.0),
+            "<a:srcRect l=\"25000\" r=\"25000\"/>"
+        );
+        assert_eq!(
+            cover_crop(1.0, 2.0, 1.0, 1.0),
+            "<a:srcRect t=\"25000\" b=\"25000\"/>"
+        );
+        assert_eq!(cover_crop(2.0, 1.0, 4.0, 2.0), "");
+
+        let mut doc = sample_doc();
+        doc.blocks = vec![
+            Block::Slide {
+                layout: Some("Picture with Caption".into()),
+                subtitle: None,
+                picture: Some(uri("image/jpeg", &jpeg)),
+                background: None,
+            },
+            Block::Part("Hall".into()),
+            Block::Slide {
+                layout: None,
+                subtitle: None,
+                picture: None,
+                background: Some(uri("image/png", &png)),
+            },
+            Block::Part("Team".into()),
+            Block::Prose(
+                None,
+                html_nodes(&format!(
+                    "<p>Before.</p><p><img src=\"{}\" alt=\"The team\"></p>",
+                    uri("image/png", &png)
+                )),
+            ),
+        ];
+        let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
+        let b = pptx_with(&doc, Some(tpl)).expect("a deck");
+        let files = unzip(&b).expect("a zip");
+        let get = |n: &str| {
+            files
+                .iter()
+                .find(|(f, _)| f == n)
+                .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+                .unwrap_or_else(|| panic!("{n}"))
+        };
+        let names: Vec<&str> = files.iter().map(|(f, _)| f.as_str()).collect();
+        assert!(
+            get("[Content_Types].xml").contains("Extension=\"jpeg\" ContentType=\"image/jpeg\"")
+        );
+        // the picture in Picture with Caption's placeholder (idx 1), cropped
+        assert!(get("ppt/slides/_rels/slide2.xml.rels").contains("slideLayout9.xml"));
+        let s2 = get("ppt/slides/slide2.xml");
+        assert!(s2.contains("<p:ph type=\"pic\" idx=\"1\"/>"), "{s2}");
+        assert!(
+            s2.contains("<a:srcRect"),
+            "a square picture in a wide frame is cropped"
+        );
+        assert!(names
+            .iter()
+            .any(|n| n.starts_with("ppt/media/anofox-image") && n.ends_with(".jpeg")));
+        // Team: the background first, covering the slide; the text's picture
+        // after its paragraph, with its alt text
+        let s3 = get("ppt/slides/slide3.xml");
+        let tree = s3.split("</p:grpSpPr>").nth(1).unwrap();
+        assert!(
+            tree.starts_with("<p:pic>")
+                && tree.contains("<a:off x=\"0\" y=\"0\"/><a:ext cx=\"9144000\" cy=\"6858000\"/>"),
+            "{tree}"
+        );
+        assert!(s3.contains("Before.") && s3.contains("descr=\"The team\""));
+        assert!(s3.find("Before.") < s3.find("descr=\"The team\""));
+        assert!(!names.contains(&"ppt/slides/slide4.xml"));
+    }
+
     /// #1521: a section header's number placeholder — named so, or in large
     /// type — takes "01", "02", … counted per layout.
     #[test]
@@ -2342,7 +2642,10 @@ mod tests {
         t.layouts[2].xml = t.layouts[2].xml.replacen("</p:spTree>", &number, 1);
         let mut d = Deck::new(template_look(), Some(t));
         for part in ["A", "B"] {
-            d.next_slide = Some((Some("Section Header".into()), None));
+            d.next_slide = Some(NextSlide {
+                layout: Some("Section Header".into()),
+                ..Default::default()
+            });
             d.heading(part, true);
         }
         let s: Vec<&str> = d.slides.iter().map(|s| s.shapes.as_str()).collect();

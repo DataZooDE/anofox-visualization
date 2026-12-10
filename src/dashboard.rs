@@ -483,9 +483,14 @@ pub fn render_dashboard_doc(
         if let (Some(a), Some(_)) = (&panel.slide, &tab) {
             let a = crate::shapes::attrs(a);
             let get = |k: &str| a.get(k).map(str::to_string).filter(|v| !v.is_empty());
+            // #1522: pictures from the report's assets/, as data: URIs
+            let root = opts.asset_root.as_deref();
+            let pic = |k: &str| get(k).and_then(|src| image_href(&src, root));
             doc.blocks.push(Block::Slide {
                 layout: get("layout"),
                 subtitle: get("subtitle"),
+                picture: pic("picture"),
+                background: pic("background-image"),
             });
         }
         match tab {
