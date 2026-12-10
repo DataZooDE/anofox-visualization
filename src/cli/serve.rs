@@ -3837,11 +3837,14 @@ fn run_duckdb(db: &str, flags: &[&str], sql: &str, timeout: Duration) -> Result<
 pub fn edit_main(args: &[String]) {
     let mut file: Option<PathBuf> = None;
     let (mut port, mut open_browser) = (0u16, true);
+    let mut token_file: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--port" => port = it.next().and_then(|p| p.parse().ok()).unwrap_or(0),
             "--no-open" => open_browser = false,
+            // #1528: the same token after a restart, so the page's link stays
+            "--token-file" => token_file = it.next().map(PathBuf::from),
             f if file.is_none() && !f.starts_with('-') => file = Some(PathBuf::from(f)),
             other => {
                 eprintln!("error: dashboard edit: unexpected {other:?}");
@@ -3850,7 +3853,7 @@ pub fn edit_main(args: &[String]) {
         }
     }
     let Some(file) = file else {
-        eprintln!("usage: dashboard edit <report.md> [--port N] [--no-open]");
+        eprintln!("usage: dashboard edit <report.md> [--port N] [--no-open] [--token-file PATH]");
         std::process::exit(2);
     };
     if !crate::report::is_report_path(&file.to_string_lossy()) {
@@ -3881,7 +3884,16 @@ pub fn edit_main(args: &[String]) {
         #[cfg(unix)]
         tiny_http::ListenAddr::Unix(_) => port,
     };
-    let guard = AuthoringGuard::new(port);
+    let guard = match &token_file {
+        Some(f) => AuthoringGuard {
+            port,
+            token: token_from_file(f).unwrap_or_else(|e| {
+                eprintln!("error: --token-file {}: {e}", f.display());
+                std::process::exit(2)
+            }),
+        },
+        None => AuthoringGuard::new(port),
+    };
     let url = guard
         .login_url("127.0.0.1")
         .replacen("/?", "/?app=reports&", 1);
@@ -3994,6 +4006,47 @@ fn edit_folder_file(dir: &Path, rel: &str) -> Option<(&'static str, Vec<u8>)> {
 
 /// A file created new at `path` — an error if anything is there already,
 /// a link included (no link is followed).
+/// `dashboard edit --token-file` (#1528): the token in `path`, or a new one
+/// written there (a new file, owner-only, never through a link). A file
+/// others can read, a link, or anything but a token is refused.
+fn token_from_file(path: &Path) -> Result<String, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => {
+            if m.file_type().is_symlink() || !m.is_file() {
+                return Err("not a plain file".into());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if m.permissions().mode() & 0o077 != 0 {
+                    return Err("others can read it: chmod 600".into());
+                }
+            }
+            let t = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            let t = t.trim();
+            if t.len() < 32 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("not a token (32+ hex digits)".into());
+            }
+            Ok(t.to_string())
+        }
+        Err(_) => {
+            use std::io::Write as _;
+            let t = crate::host::serving::random_token();
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.custom_flags(libc::O_NOFOLLOW).mode(0o600);
+            }
+            o.open(path)
+                .and_then(|mut f| f.write_all(format!("{t}\n").as_bytes()))
+                .map_err(|e| e.to_string())?;
+            Ok(t)
+        }
+    }
+}
+
 fn new_file(path: &Path) -> std::io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
@@ -4245,6 +4298,35 @@ fn edit_typeset(req: Request, st: &EditFile, what: &str, b: &serde_json::Value) 
 
 #[cfg(test)]
 mod tests {
+    /// #1528: a token file is made owner-only and reused; a file others can
+    /// read, a link or garbage is refused.
+    #[cfg(unix)]
+    #[test]
+    fn token_file_keeps_the_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("anofox-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("edit.token");
+        let t = token_from_file(&f).unwrap();
+        assert_eq!(t.len(), 32);
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(token_from_file(&f).unwrap(), t, "reused");
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(token_from_file(&f).unwrap_err().contains("chmod 600"));
+        let bad = dir.join("bad.token");
+        std::fs::write(&bad, "hello").unwrap();
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(token_from_file(&bad).is_err());
+        let link = dir.join("link.token");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        assert!(token_from_file(&link).unwrap_err().contains("plain file"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     /// #539: an `@param`'s label gets a trailing ":" — unless it already
