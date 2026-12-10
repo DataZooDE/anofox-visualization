@@ -57,10 +57,12 @@ const USAGE: &str = "usage:\n  \
      dashboard <file.sql|report.md> deck.pptx [-P name=value]\n  \
                                              the same document as PowerPoint slides\n  \
      dashboard edit <report.md> [--port N] [--no-open]\n  \
-     dashboard template check <brand.potx> [--pdf layouts.pdf]\n  \
                                              edit a report together: the Reports page on\n  \
                                              the file — changes to it (an AI CLI, an editor)\n  \
                                              show live, what you type saves back\n  \
+     dashboard template check <brand.potx> [--pdf layouts.pdf]\n  \
+                                             a PowerPoint template's layouts, and what\n  \
+                                             will go wrong; --pdf: a slide per layout\n  \
      dashboard <file.sql|report.md> [out.pdf|deck.pptx] --layout [--json]\n  \
                                              where every heading, figure and table landed,\n  \
                                              page by page (or slide by slide), how full each\n  \
