@@ -596,6 +596,8 @@ struct Deck {
     next_slide: Option<NextSlide>,
     /// layouts asked for that the template lacks: (slide, name)
     missing_layouts: Vec<(usize, String)>,
+    /// text set smaller to fit (#1529): (slide, what, share, cut)
+    fitted: Vec<(usize, String, f64, bool)>,
 }
 
 impl Deck {
@@ -615,6 +617,7 @@ impl Deck {
             shrunk: Vec::new(),
             next_slide: None,
             missing_layouts: Vec::new(),
+            fitted: Vec::new(),
         }
     }
 
@@ -707,14 +710,67 @@ impl Deck {
         )
     }
 
+    /// A placeholder (`ph`, its detail `d`) holding `text` as one
+    /// paragraph, its type shrunk to fit its place (#1529); `what` names it
+    /// in the layout report.
+    fn placeholder_fitted(
+        &mut self,
+        slide: usize,
+        ph: &str,
+        d: Option<&PhDetail>,
+        text: &str,
+        what: &str,
+    ) -> String {
+        // what the layout leaves out, from the master
+        let title = d.is_some_and(|d| matches!(d.kind.as_deref(), Some("title" | "ctrTitle")));
+        let inherited = self.tpl.as_ref().and_then(|t| {
+            let d = d?;
+            let kind = d.kind.as_deref().unwrap_or("body");
+            let rect = d.rect.or_else(|| {
+                t.master_phs
+                    .iter()
+                    .find(|m| m.0 == kind || (title && m.0 == "title"))
+                    .and_then(|m| m.2)
+            })?;
+            let (size, bold) = match d.size {
+                Some(sz) => (sz, d.bold),
+                None => if title { t.title_style } else { t.body_style }?,
+            };
+            Some((rect, size, bold))
+        });
+        let f = match inherited {
+            Some(((_, _, w, h), pt, bold)) => {
+                let (f, cut) = fit_share(text, pt, bold, w, h);
+                if f < 0.8 || cut {
+                    self.fitted.push((slide, what.to_string(), f, cut));
+                }
+                f
+            }
+            None => 1.0,
+        };
+        let body = format!(
+            "<a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\"/><a:t>{}</a:t></a:r></a:p>",
+            esc(text)
+        );
+        self.placeholder(ph, &body)
+            .replacen("<a:bodyPr/>", &fit_body_pr(f), 1)
+    }
+
     /// A slide with `title` (its heading at the top).
     fn new_slide(&mut self, title: &str) {
-        let shapes = if self.tpl.is_some() {
-            let body = format!(
-                "<a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\"/><a:t>{}</a:t></a:r></a:p>",
-                esc(title)
-            );
-            self.placeholder("<p:ph type=\"title\"/>", &body)
+        let shapes = if let Some(t) = &self.tpl {
+            // the content layout's title placeholder, for fitting the title
+            let d = t
+                .layouts
+                .iter()
+                .find(|l| l.file == t.content_layout)
+                .and_then(|l| {
+                    ph_details(&l.xml)
+                        .into_iter()
+                        .find(|p| p.kind.as_deref() == Some("title"))
+                });
+            let n = self.slides.len() + 1;
+            self.placeholder_fitted(n, "<p:ph type=\"title\"/>", d.as_ref(), title, "the title")
         } else {
             let body = self.paras_xml(
                 &[para(vec![run(title, true, false, false)], 0)],
@@ -849,7 +905,11 @@ impl Deck {
         } else {
             "<p:ph type=\"title\"/>"
         };
-        let mut shapes = self.placeholder(title_ph, &p(title));
+        let title_d = phs
+            .iter()
+            .find(|ph| matches!(ph.kind.as_deref(), Some("title" | "ctrTitle")));
+        let n = self.slides.len();
+        let mut shapes = self.placeholder_fitted(n, title_ph, title_d, title, "the title");
         if let Some(ph) = phs.iter().find(|ph| ph.number) {
             let k = self
                 .slides
@@ -877,7 +937,13 @@ impl Deck {
             }
         }
         match (sub, sub_ph) {
-            (Some(sub), Some(ph)) => shapes.push_str(&self.placeholder(&tag(ph), &p(sub))),
+            (Some(sub), Some(ph)) => shapes.push_str(&self.placeholder_fitted(
+                n,
+                &tag(ph),
+                Some(ph),
+                sub,
+                "the subtitle",
+            )),
             (Some(sub), None) => sub_text = Some(sub.to_string()),
             _ => {}
         }
@@ -1031,7 +1097,17 @@ impl Deck {
         }
         let (title, text) = crate::shapes::card_parts(&s.text);
         if let Some(t) = title {
-            let body = self.paras_xml(&[para(vec![run(&t, true, false, false)], 0)], 14.0, &ink);
+            // #1529: a long title shrinks to its line
+            let (f, cut) = fit_share(&t, 14.0, true, iw, 0.36);
+            if f < 0.8 || cut {
+                self.fitted
+                    .push((self.slides.len(), format!("card #{name}'s title"), f, cut));
+            }
+            let body = self.paras_xml(
+                &[para(vec![run(&t, true, false, false)], 0)],
+                14.0 * f,
+                &ink,
+            );
             out.push_str(
                 &self
                     .sp(
@@ -1073,9 +1149,20 @@ impl Deck {
                 .min((bottom - yy - 0.5).max(0.0))
         });
         if !text.is_empty() {
-            let size = s.size.unwrap_or(10.0);
-            let body = self.paras_xml(&box_paras(&text), size, &ink);
             let th = (bottom - pic_h - 0.08 - yy).max(0.2);
+            // #1529: the text shrinks to the room above the picture
+            let plain: String = box_paras(&text)
+                .iter()
+                .map(|(r, _)| r.iter().map(|x| x.0.as_str()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let size = s.size.unwrap_or(10.0);
+            let (f, cut) = fit_share(&plain, size, false, iw, th);
+            if f < 0.8 || cut {
+                self.fitted
+                    .push((self.slides.len(), format!("card #{name}'s text"), f, cut));
+            }
+            let body = self.paras_xml(&box_paras(&text), size * f, &ink);
             out.push_str(
                 &self
                     .sp(
@@ -1341,6 +1428,21 @@ impl Deck {
                     "the template has no layout “{name}”: the slide is on its content layout — its layouts: {}",
                     have.join(", ")
                 ),
+            });
+        }
+        for (n, what, share, cut) in &self.fitted {
+            lay.warnings.push(if *cut {
+                crate::report_pdf::LayoutWarning {
+                    code: "text/cut".into(),
+                    page: *n,
+                    message: format!("{what} doesn't fit even at 60 % of its size: it is cut — shorten it, or give it more room"),
+                }
+            } else {
+                crate::report_pdf::LayoutWarning {
+                    code: "text/shrunk".into(),
+                    page: *n,
+                    message: format!("{what} is set at {} % of its size to fit — shorten it", (share * 100.0).round()),
+                }
             });
         }
         for (n, item, share) in &self.shrunk {
@@ -2196,6 +2298,11 @@ struct Template {
     frame: Frame,
     /// all its layouts, for `{layout="…"}` (#1521)
     layouts: Vec<Layout>,
+    /// the master's placeholders and its title and body type (points,
+    /// bold): what a layout's placeholder inherits (#1529)
+    master_phs: Vec<(String, String, Option<Rect>)>,
+    title_style: Option<(f64, bool)>,
+    body_style: Option<(f64, bool)>,
     /// the template's own notes master (P3), if it has one
     notes_master: Option<NotesMaster>,
 }
@@ -2293,6 +2400,17 @@ impl Template {
             .and_then(|m| text(&m))
             .unwrap_or_default();
         let m_ph = placeholders(&master);
+        let style = |tag: &str| {
+            let (a, b) = element_at(&master, tag, 0)?;
+            let st = &master[a..b];
+            let lvl = element_at(st, "a:lvl1pPr", 0).map_or(st, |(a, b)| &st[a..b]);
+            let d = start_tag(lvl, "a:defRPr")?;
+            Some((
+                attr(d, "sz")?.parse::<f64>().ok()? / 100.0,
+                attr(d, "b") == Some("1"),
+            ))
+        };
+        let (title_style, body_style) = (style("p:titleStyle"), style("p:bodyStyle"));
         let rect_of = |phs: &[(String, String, Option<Rect>)],
                        kinds: &[&str],
                        idx: Option<&str>| {
@@ -2384,6 +2502,9 @@ impl Template {
             date_ph,
             frame,
             layouts,
+            master_phs: m_ph,
+            title_style,
+            body_style,
             parts,
         })
     }
@@ -2525,6 +2646,44 @@ struct PhDetail {
     kind: Option<String>,
     idx: String,
     number: bool,
+    /// its place (inches) and type (points, bold), for fitting text (#1529)
+    rect: Option<Rect>,
+    size: Option<f64>,
+    bold: bool,
+}
+
+/// #1529: the share of its size, from 1 down to 0.6, at which `text` fits
+/// `w` × `h` inches at `pt` points — an estimate from the characters per
+/// line — and whether it is cut even then.
+fn fit_share(text: &str, pt: f64, bold: bool, w: f64, h: f64) -> (f64, bool) {
+    let fits = |f: f64| {
+        let cw = pt * f * if bold { 0.56 } else { 0.5 } / 72.0;
+        let per_line = (w / cw).floor().max(1.0);
+        let lines: f64 = text
+            .split('\n')
+            .map(|l| (l.chars().count() as f64 / per_line).ceil().max(1.0))
+            .sum();
+        lines * pt * f * 1.2 / 72.0 <= h + 0.01
+    };
+    for k in 0..9 {
+        let f = 1.0 - k as f64 * 0.05;
+        if fits(f) {
+            return (f, false);
+        }
+    }
+    (0.6, true)
+}
+
+/// `<a:bodyPr …>` with PowerPoint's shrink-on-overflow at `f` of the size.
+fn fit_body_pr(f: f64) -> String {
+    if f < 1.0 {
+        format!(
+            "<a:bodyPr><a:normAutofit fontScale=\"{}\"/></a:bodyPr>",
+            (f * 100_000.0).round() as i64
+        )
+    } else {
+        "<a:bodyPr/>".into()
+    }
 }
 
 fn ph_details(xml: &str) -> Vec<PhDetail> {
@@ -2541,10 +2700,25 @@ fn ph_details(xml: &str) -> Vec<PhDetail> {
                 .and_then(|v| v.parse::<u32>().ok())
                 .is_some_and(|sz| sz >= 4000);
             let text_ph = matches!(kind.as_deref(), None | Some("body" | "obj"));
+            let rect = element_at(sp, "p:spPr", 0)
+                .map(|(a, b)| &sp[a..b])
+                .and_then(|sppr| {
+                    let n =
+                        |t: Option<&str>, k: &str| Some(attr(t?, k)?.parse::<f64>().ok()? / EMU);
+                    let (off, ext) = (start_tag(sppr, "a:off"), start_tag(sppr, "a:ext"));
+                    Some((n(off, "x")?, n(off, "y")?, n(ext, "cx")?, n(ext, "cy")?))
+                });
+            let def = start_tag(sp, "a:defRPr");
             Some(PhDetail {
                 number: text_ph && (name.contains("number") || name.contains("nummer") || big),
                 idx: attr(ph, "idx").unwrap_or("0").to_string(),
                 kind,
+                rect,
+                size: def
+                    .and_then(|t| attr(t, "sz"))
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .map(|v| v / 100.0),
+                bold: def.and_then(|t| attr(t, "b")) == Some("1"),
             })
         })
         .collect()
@@ -3337,6 +3511,55 @@ mod tests {
             ]
         );
         assert!(numbered_items(&html_nodes("<ol><li>plain</li></ol>")[0]).is_none());
+    }
+
+    /// #1529: a title too long for its placeholder is written shrunk
+    /// (fontScale, sizes from the master when the layout has none) and
+    /// reported; a card's long text is set smaller and reported.
+    #[test]
+    fn text_shrinks_to_fit() {
+        let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
+        let long = "A title that goes on and on about everything the slide holds and then some more words to say";
+        let mut doc = sample_doc();
+        doc.blocks = vec![Block::Part("Short".into()), Block::Part(long.into())];
+        let b = pptx_with(&doc, Some(tpl)).unwrap();
+        let files = unzip(&b).unwrap();
+        let slide = |n: usize| {
+            files
+                .iter()
+                .find(|(f, _)| *f == format!("ppt/slides/slide{n}.xml"))
+                .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+                .unwrap()
+        };
+        assert!(!slide(2).contains("fontScale"));
+        assert!(
+            slide(3).contains("<a:normAutofit fontScale=\""),
+            "{}",
+            slide(3)
+        );
+        let w = pptx_layout(&doc, Some(tpl)).unwrap().warnings;
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!((w[0].code.as_str(), w[0].page), ("text/shrunk", 3));
+        assert!(w[0].message.starts_with("the title is set at"));
+        // a card with too much text
+        let mut d = Deck::new(template_look(), None);
+        d.new_slide("Cards");
+        d.shapes(&crate::shapes::Shapes {
+            shapes: vec![crate::shapes::Shape {
+                id: "c".into(),
+                card: true,
+                kind: "round".into(),
+                h: Some(0.3),
+                text: format!("### T\n{}", "word ".repeat(3000)),
+                ..Default::default()
+            }],
+            arrows: vec![],
+        });
+        assert!(
+            d.fitted.iter().any(|f| f.1 == "card #c's text" && f.3),
+            "{:?}",
+            d.fitted
+        );
     }
 
     /// #1521: a section header's number placeholder — named so, or in large
