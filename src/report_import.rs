@@ -56,6 +56,8 @@ enum Item {
         rect: (f64, f64, f64, f64),
         md: String,
     },
+    /// a filled shape without text: a box drawn behind text boxes (a callout)
+    Box { rect: (f64, f64, f64, f64) },
 }
 
 impl Item {
@@ -64,7 +66,8 @@ impl Item {
             Item::Text { rect, .. }
             | Item::Picture { rect, .. }
             | Item::Card { rect, .. }
-            | Item::Table { rect, .. } => *rect,
+            | Item::Table { rect, .. }
+            | Item::Box { rect } => *rect,
         }
     }
 }
@@ -243,7 +246,21 @@ impl Deck {
                         continue;
                     };
                     if paras.iter().all(|p| p.plain.trim().is_empty()) {
-                        continue; // a shape without text: the look
+                        // a shape without text is the look, but a filled box
+                        // other text may sit on (wide, not a background)
+                        let filled = el
+                            .find("<p:spPr")
+                            .and_then(|a| el[a..].find("</p:spPr>").map(|b| &el[a..a + b]))
+                            .is_some_and(|sp| sp.contains("<a:solidFill>"));
+                        if ph.is_none()
+                            && filled
+                            && rect.2 >= self.w * 0.3
+                            && rect.3 >= 0.4
+                            && rect.2 * rect.3 < self.w * self.h * 0.5
+                        {
+                            out.push(Item::Box { rect });
+                        }
+                        continue;
                     }
                     let kind = ph.map(|t| attr(t, "type").unwrap_or("body").to_string());
                     if matches!(kind.as_deref(), Some("sldNum" | "ftr")) {
@@ -373,6 +390,27 @@ impl Deck {
                 if matches!(k.as_str(), "title" | "ctrTitle") && !is_number(paras) {
                     title_at = Some(i);
                     break;
+                }
+            }
+        }
+        // a title slide whose subtitle is set much larger than its title
+        // (the title placeholder holding a brand line): the subtitle is the title
+        if first {
+            let size_of = |kind: &str| {
+                items.iter().enumerate().find_map(|(i, it)| match it {
+                    Item::Text {
+                        ph: Some(k), paras, ..
+                    } if k == kind => Some((i, paras.iter().map(|p| p.size).fold(0.0, f64::max))),
+                    _ => None,
+                })
+            };
+            let title = title_at.and_then(|i| match &items[i] {
+                Item::Text { paras, .. } => Some(paras.iter().map(|p| p.size).fold(0.0, f64::max)),
+                _ => None,
+            });
+            if let (Some(t), Some((si, ss))) = (title, size_of("subTitle")) {
+                if ss > t * 1.3 {
+                    title_at = Some(si);
                 }
             }
         }
@@ -572,16 +610,34 @@ impl Deck {
                     title
                 })
             );
+            // a date at the subtitle's end is the date
+            let mut date = None;
+            if let Some((rest, last)) = subtitle.as_deref().and_then(|s| s.rsplit_once(' ')) {
+                let p = Para {
+                    md: String::new(),
+                    plain: last.to_string(),
+                    bullet: false,
+                    size: 0.0,
+                    bold: false,
+                    color: None,
+                };
+                if looks_like_date(&[p]) {
+                    date = Some(last.to_string());
+                    subtitle = Some(rest.trim_end().to_string());
+                }
+            }
             if let Some(s) = subtitle.filter(|s| !s.is_empty()) {
                 f.push_str(&format!("subtitle: {}\n", yaml(&s)));
             }
-            if let Some(dt) = items.iter().find_map(|it| match it {
-                Item::Text {
-                    ph: Some(k), paras, ..
-                } if k == "dt" || (k == "subTitle" && looks_like_date(paras)) => {
-                    paras.first().map(|p| p.plain.trim().to_string())
-                }
-                _ => None,
+            if let Some(dt) = date.or_else(|| {
+                items.iter().find_map(|it| match it {
+                    Item::Text {
+                        ph: Some(k), paras, ..
+                    } if k == "dt" || (k == "subTitle" && looks_like_date(paras)) => {
+                        paras.first().map(|p| p.plain.trim().to_string())
+                    }
+                    _ => None,
+                })
             }) {
                 f.push_str(&format!("date: {}\n", yaml(&dt)));
             }
@@ -594,6 +650,70 @@ impl Deck {
             attrs.push(format!("subtitle=\"{}\"", attr_text(s)));
         }
         let mut body: Vec<String> = agenda.into_iter().collect();
+        // the slide's text size: the size most of its characters are set in
+        let body_pt = {
+            let mut by: Vec<(f64, usize)> = Vec::new();
+            for (i, it) in items.iter().enumerate() {
+                let Item::Text { paras, .. } = it else {
+                    continue;
+                };
+                if used.contains(&i) {
+                    continue;
+                }
+                for p in paras.iter().filter(|p| p.size > 0.0) {
+                    let n = p.plain.chars().count();
+                    match by.iter_mut().find(|(s, _)| (*s - p.size).abs() < 0.01) {
+                        Some(e) => e.1 += n,
+                        None => by.push((p.size, n)),
+                    }
+                }
+            }
+            by.into_iter().max_by_key(|x| x.1).map_or(0.0, |x| x.0)
+        };
+        // a filled box with text on it: a callout, its short first line the title
+        let mut callouts: std::collections::HashMap<usize, String> =
+            std::collections::HashMap::new();
+        for (b, it) in items.iter().enumerate() {
+            let Item::Box { rect: br } = it else { continue };
+            let inside = |r: &(f64, f64, f64, f64)| {
+                r.0 >= br.0 - 0.05
+                    && r.1 >= br.1 - 0.05
+                    && r.0 + r.2 <= br.0 + br.2 + 0.05
+                    && r.1 + r.3 <= br.1 + br.3 + 0.05
+            };
+            let on: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(i, t)| {
+                    !used.contains(i) && matches!(t, Item::Text { rect, .. } if inside(rect))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let mut paras: Vec<Para> = on
+                .iter()
+                .flat_map(|i| match &items[*i] {
+                    Item::Text { paras, .. } => paras.clone(),
+                    _ => Vec::new(),
+                })
+                .filter(|p| !p.plain.trim().is_empty())
+                .collect();
+            if paras.is_empty() {
+                continue;
+            }
+            used.extend(on);
+            let first = &paras[0];
+            let label = paras.len() > 1
+                && first.plain.split_whitespace().count() <= 6
+                && (first.bold || first.plain.chars().all(|c| !c.is_lowercase()));
+            let title = label.then(|| paras.remove(0).plain.trim().to_string());
+            let mut c = match title {
+                Some(t) => format!("::: {{.callout-note title=\"{}\"}}\n", attr_text(&t)),
+                None => "::: {.callout-note}\n".to_string(),
+            };
+            c.push_str(&paras_md(&paras));
+            c.push_str("\n:::");
+            callouts.insert(b, c);
+        }
         // #1537: narrow text side by side, at clearly different left edges and
         // overlapping in height, is columns
         let narrow: Vec<(usize, (f64, f64, f64, f64))> = items
@@ -670,14 +790,20 @@ impl Deck {
                     flush_pictures(&mut body, &mut pictures_in_text);
                     if let Some(k) = col_of.get(&i) {
                         cols_at.get_or_insert(body.len());
-                        cols[*k].push(paras_md(paras));
+                        cols[*k].push(paras_md_at(paras, body_pt));
                     } else {
-                        body.push(paras_md(paras));
+                        body.push(paras_md_at(paras, body_pt));
                     }
                 }
                 Item::Table { md, .. } => {
                     flush_pictures(&mut body, &mut pictures_in_text);
                     body.push(md.clone());
+                }
+                Item::Box { .. } => {
+                    if let Some(c) = callouts.remove(&i) {
+                        flush_pictures(&mut body, &mut pictures_in_text);
+                        body.push(c);
+                    }
                 }
                 Item::Card {
                     number,
@@ -1072,9 +1198,38 @@ fn paras_of(sp: &str) -> Vec<Para> {
 
 /// Paragraphs as Markdown: bullets as a list, the rest as paragraphs.
 fn paras_md(paras: &[Para]) -> String {
+    paras_md_at(paras, 0.0)
+}
+
+/// [`paras_md`] on a slide whose text is set at `body` points: a short bold
+/// line much larger is a block heading (`###`), a short bold line in capitals
+/// set smaller a label (`####`).
+fn paras_md_at(paras: &[Para], body: f64) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut list = String::new();
     for p in paras.iter().filter(|p| !p.plain.trim().is_empty()) {
+        let t = p.plain.trim();
+        let short = t.chars().count() <= 60 && !p.bullet && body > 0.0;
+        let style = if short && p.bold && p.size >= body * 1.25 {
+            Some("###")
+        } else if short
+            && p.bold
+            && p.size > 0.0
+            && p.size <= body + 0.01
+            && t.split_whitespace().count() <= 6
+            && !t.chars().any(char::is_lowercase)
+        {
+            Some("####")
+        } else {
+            None
+        };
+        if let Some(h) = style {
+            if !list.is_empty() {
+                out.push(std::mem::take(&mut list).trim_end().to_string());
+            }
+            out.push(format!("{h} {}", md_escape(t)));
+            continue;
+        }
         if p.bullet {
             list.push_str(&format!("- {}\n", p.md.trim()));
         } else {
@@ -1363,6 +1518,77 @@ mod tests {
             .1;
         let img = image::load_from_memory(cropped).unwrap();
         assert_eq!((img.width(), img.height()), (50, 50));
+    }
+
+    /// A title slide whose title placeholder holds a brand line takes its
+    /// (larger) subtitle as the title and a date at its end as the date; a
+    /// tinted box with text on it is a callout; large bold lines are block
+    /// headings, short bold capitals labels.
+    #[test]
+    fn callouts_headings_and_a_brand_title() {
+        let title_ph = "<p:ph type=\"title\"/>";
+        let s1 = slide(
+            &(sp(
+                "<p:ph type=\"ctrTitle\"/>",
+                (3.0, 2.0, 8.0, 1.0),
+                &[("Brand", true, 1900)],
+            ) + &sp(
+                "<p:ph type=\"subTitle\" idx=\"1\"/>",
+                (1.0, 4.0, 10.0, 0.8),
+                &[
+                    ("The real title", false, 3200),
+                    ("A line 02.05.2026", false, 1800),
+                ],
+            )),
+            false,
+        );
+        let tint = format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"5\" name=\"b\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"DBF0EE\"/></a:solidFill></p:spPr></p:sp>",
+            xf(0.5, 4.0, 9.0, 0.9)
+        );
+        let s2 = slide(
+            &(sp(title_ph, (0.4, 0.2, 9.0, 0.5), &[("Options", true, 2600)])
+                + &sp("", (0.4, 1.2, 9.0, 0.4), &[("Option one", true, 1700)])
+                + &sp("", (0.4, 1.7, 9.0, 0.3), &[("STRENGTH", true, 950)])
+                + &sp(
+                    "",
+                    (0.4, 2.0, 9.0, 1.0),
+                    &[("It runs already in many places.", false, 1150)],
+                )
+                + &tint
+                + &sp("", (0.6, 4.1, 8.0, 0.3), &[("WHAT IT MEANS", true, 1000)])
+                + &sp("", (0.6, 4.4, 8.0, 0.4), &[("Test it first.", false, 1200)])),
+            false,
+        );
+        let rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rL\" Type=\"x/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/></Relationships>";
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            ("ppt/presentation.xml".into(), format!("<p:presentation {NS}><p:sldIdLst><p:sldId id=\"256\" r:id=\"r1\"/><p:sldId id=\"257\" r:id=\"r2\"/></p:sldIdLst><p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>").into_bytes()),
+            ("ppt/_rels/presentation.xml.rels".into(), "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r1\" Type=\"x/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"r2\" Type=\"x/slide\" Target=\"slides/slide2.xml\"/></Relationships>".as_bytes().to_vec()),
+            ("ppt/slideLayouts/slideLayout1.xml".into(), format!("<p:sldLayout {NS}><p:cSld name=\"Content\"><p:spTree/></p:cSld></p:sldLayout>").into_bytes()),
+        ];
+        for (k, s) in [s1, s2].into_iter().enumerate() {
+            files.push((format!("ppt/slides/slide{}.xml", k + 1), s.into_bytes()));
+            files.push((
+                format!("ppt/slides/_rels/slide{}.xml.rels", k + 1),
+                rels.as_bytes().to_vec(),
+            ));
+        }
+        let pptx = crate::report_docx::zip(&files).unwrap();
+        let md = import(&pptx, &[], "brand.potx").unwrap().md;
+        assert!(
+            md.starts_with(
+                "---\ntitle: \"The real title\"\nsubtitle: \"A line\"\ndate: \"02.05.2026\"\n"
+            ),
+            "{md}"
+        );
+        assert!(
+            md.contains("### Option one\n\n#### STRENGTH\n\nIt runs already"),
+            "{md}"
+        );
+        assert!(
+            md.contains("::: {.callout-note title=\"WHAT IT MEANS\"}\nTest it first.\n:::"),
+            "{md}"
+        );
     }
 }
 

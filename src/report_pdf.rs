@@ -454,6 +454,13 @@ fn element(tag: &str, attrs: serde_json::Map<String, Value>, c: Vec<Value>) -> V
     let mut m = serde_json::Map::new();
     m.insert("t".into(), Value::String(t.into()));
     m.insert("c".into(), Value::Array(c));
+    // a heading's level (slides set ### and #### as a block heading and a label)
+    if t == "h" {
+        m.insert(
+            "level".into(),
+            Value::from(tag[1..].parse::<u64>().unwrap_or(2)),
+        );
+    }
     for (k, v) in attrs {
         m.insert(k, v);
     }

@@ -27,6 +27,8 @@
 #let theme = dsg("theme", (:))
 #let hex(c, d) = if c == none { d } else { rgb("#" + c) }
 #let ink-tpl = hex(theme.at("dk1", default: none), black)
+#let accent-tpl = hex(theme.at("accent1", default: none), rgb("#1d4ed8"))
+#let head-tpl = hex(theme.at("dk2", default: none), ink-tpl)
 
 #set document(title: doc.title, author: if doc.author == none { () } else { doc.author })
 #set text(font: "Libertinus Serif", size: 10.5pt, lang: doc.lang, hyphenate: true)
@@ -193,6 +195,9 @@
 // the template's body text size (its content layout's text placeholder)
 #let text-pt = dsg("text_size", none)
 #set text(font: sans, size: if text-pt == none { 16pt } else { text-pt * 1pt }, fill: ink-tpl) if tpl
+// and its line spacing (percent of single)
+#let line-pct = dsg("line_spacing", none)
+#set par(leading: 0.65em + (line-pct - 100) / 100 * 1.2em) if tpl and line-pct != none and line-pct > 100
 // a chart or picture fits what is left of the slide
 #let fig-h = if tpl { (frame.bottom - frame.top) * 0.85in } else { 10.5cm }
 // a slide on its layout: the mark the page's background and foreground
@@ -272,6 +277,9 @@
     } }
   }
   else if t == "p" { par(n.c.map(inl).join()) }
+  // on a template's slide: ### a block heading in its title font, #### a label
+  else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 0.7em, below: 0.35em, text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join())) }
+  else if t == "h" and tpl and n.at("level", default: 2) >= 4 { block(above: 0.8em, below: 0.35em, text(font: sans-head, weight: "bold", size: 0.8em, fill: accent-tpl, tracking: 0.03em, upper(n.c.map(inl).join()))) }
   else if t == "h" { block(above: 1em, below: 0.6em, text(font: sans, weight: "semibold", n.c.map(inl).join())) }
   else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
   else if t == "columns" {
@@ -560,9 +568,11 @@
   }
   else if b.t == "callout" {
     // #1468 R5: a tinted box with a bar on the left, as in the app
-    let col = if b.kind == "warning" { rgb("#b45309") } else if b.kind == "success" { rgb("#15803d") } else { rgb("#1d4ed8") }
-    block(width: 100%, above: 0.9em, below: 0.9em, inset: (left: 10pt, right: 9pt, y: 7pt), fill: col.lighten(93%), stroke: (left: 2.5pt + col), {
-      if b.title != none { block(below: 0.45em, text(font: sans, weight: "semibold", fill: col.darken(25%), b.title)) }
+    // (a note on a template's slide: its accent colour, the title a label)
+    let col = if b.kind == "warning" { rgb("#b45309") } else if b.kind == "success" { rgb("#15803d") } else { accent-tpl }
+    block(width: 100%, above: 0.9em, below: 0.9em, inset: (left: 10pt, right: 9pt, y: 7pt), fill: if tpl { col.lighten(85%) } else { col.lighten(93%) }, stroke: (left: 2.5pt + col), {
+      if b.title != none and tpl and b.kind == "note" { block(below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: col, tracking: 0.03em, upper(b.title))) }
+      else if b.title != none { block(below: 0.45em, text(font: sans, weight: "semibold", fill: col.darken(25%), b.title)) }
       for n in b.c { blk(n) }
       box-mark(i, "end")
     })
