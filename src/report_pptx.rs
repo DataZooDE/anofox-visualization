@@ -136,6 +136,16 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                     let pics = image_paragraph(n);
                     // #1523: a list whose items start in bold (an agenda)
                     let numbered = numbered_items(n);
+                    // #1516 S4: columns
+                    if n.get("raw").and_then(Value::as_str) == Some("columns") {
+                        let paras = paras_of(&std::mem::take(&mut text));
+                        if !paras.is_empty() {
+                            let pt = d.text_pt();
+                            d.text_block(&paras, pt, None);
+                        }
+                        d.columns(n);
+                        continue;
+                    }
                     if shapes.is_some() || pics.is_some() || numbered.is_some() || n.is_null() {
                         let paras = paras_of(&std::mem::take(&mut text));
                         if !paras.is_empty() {
@@ -1600,6 +1610,65 @@ impl Deck {
             );
             self.push(sh, h + 0.12);
         }
+    }
+
+    /// Columns (#1516 S4): each column's blocks in its share of the content
+    /// area, from the same top; the flow continues under the tallest.
+    fn columns(&mut self, node: &Value) {
+        let code = text_of(node);
+        let v: Value = serde_json::from_str(&code).unwrap_or(Value::Null);
+        let cols = v["columns"].as_array().cloned().unwrap_or_default();
+        if cols.is_empty() {
+            return;
+        }
+        self.room(1.0);
+        let (f, y0, gap) = (self.f, self.y, 0.3);
+        let given: f64 = cols.iter().filter_map(|c| c["width"].as_f64()).sum();
+        let open = cols
+            .iter()
+            .filter(|c| c["width"].as_f64().is_none())
+            .count() as f64;
+        let rest = if open > 0.0 {
+            (1.0 - given).max(0.05) / open
+        } else {
+            0.0
+        };
+        let total: f64 = cols
+            .iter()
+            .map(|c| c["width"].as_f64().unwrap_or(rest))
+            .sum();
+        let avail = f.bw - gap * (cols.len() as f64 - 1.0);
+        let (mut x, mut bottom) = (f.x, y0);
+        let slide = self.slides.len();
+        for c in &cols {
+            let w = avail * c["width"].as_f64().unwrap_or(rest) / total.max(1e-6);
+            self.f.x = x;
+            self.f.bw = w;
+            self.y = y0;
+            self.fresh = false;
+            let nodes = crate::report_pdf::html_nodes(c["html"].as_str().unwrap_or(""));
+            for n in &nodes {
+                if let Some(pics) = image_paragraph(n) {
+                    for (src, alt) in pics {
+                        if let Some(p) = pic_of(&src) {
+                            self.picture(p, &alt);
+                        }
+                    }
+                } else {
+                    let paras = paras_of(std::slice::from_ref(n));
+                    if !paras.is_empty() {
+                        let pt = self.text_pt();
+                        self.text_block(&paras, pt, None);
+                    }
+                }
+            }
+            if self.slides.len() == slide {
+                bottom = bottom.max(self.y);
+            }
+            x += w + gap;
+        }
+        self.f = f;
+        self.y = bottom;
     }
 
     /// Pictures side by side (#1522): one height, as large as the room

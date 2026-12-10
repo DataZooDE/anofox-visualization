@@ -20954,7 +20954,7 @@ function renderMarkdown(src, opts) {
       // #1479 P3: ```{=typst} is raw Typst for a typeset document — kept,
       // never shown in a page (src/markdown_html.rs, the same rule)
       // #1516: ```{=shapes} — a slide's boxes and arrows, the same
-      const raw = { "{=typst}": "typst", "{=shapes}": "shapes" }[line.replace(/^`+/, "").trim()];
+      const raw = { "{=typst}": "typst", "{=shapes}": "shapes", "{=columns}": "columns" }[line.replace(/^`+/, "").trim()];
       i++;
       let code = "";
       while (i < lines.length && !/^```/.test(lines[i])) code += esc(lines[i++]) + "\n";

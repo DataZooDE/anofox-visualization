@@ -243,6 +243,9 @@ enum Block {
     /// `::: {#id .box …}` … `:::` (#1516): a box on the slide, its
     /// attributes and text
     BoxDiv(crate::shapes::Attrs, String),
+    /// `:::: {.columns}` with `::: {.column width="40%"}` divs (#1516 S4):
+    /// each column's width (a fraction, if given) and its Markdown
+    Columns(Vec<(Option<f64>, String)>),
     /// `[]{.arrow from=a to=b}` on a line of its own (#1516)
     ArrowLine(crate::shapes::Arrow),
 }
@@ -377,6 +380,39 @@ fn blocks(body: &str) -> Vec<Block> {
                 j += 1;
             }
             out.push(Block::Bib(inner.join("\n")));
+            i = j + 1;
+            continue;
+        }
+        // #1516 S4: `:::: {.columns}` … `::::`, its `::: {.column}` divs
+        if t.starts_with("::::") && crate::shapes::attrs(t.trim_start_matches(':')).has("columns") {
+            flush(&mut prose, &mut out);
+            let mut cols: Vec<(Option<f64>, String)> = Vec::new();
+            let mut cur: Option<(Option<f64>, Vec<&str>)> = None;
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim() != "::::" {
+                let l = lines[j].trim();
+                if let Some(r) = l.strip_prefix(":::").filter(|r| !r.starts_with(':')) {
+                    let a = crate::shapes::attrs(r);
+                    if a.has("column") {
+                        let w = a
+                            .get("width")
+                            .and_then(|w| w.trim().trim_end_matches('%').parse::<f64>().ok())
+                            .map(|w| w / 100.0);
+                        cur = Some((w, Vec::new()));
+                    } else if r.trim().is_empty() {
+                        if let Some((w, body)) = cur.take() {
+                            cols.push((w, body.join("\n")));
+                        }
+                    }
+                } else if let Some((_, body)) = cur.as_mut() {
+                    body.push(lines[j]);
+                }
+                j += 1;
+            }
+            if let Some((w, body)) = cur.take() {
+                cols.push((w, body.join("\n")));
+            }
+            out.push(Block::Columns(cols));
             i = j + 1;
             continue;
         }
@@ -761,9 +797,20 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
     for b in blocks {
         match &b {
             Block::BoxDiv(..) | Block::ArrowLine(_) => {}
+            // #1516 S4: columns as one ```{=columns} block
+            Block::Columns(cols) => {
+                flush_shapes(&mut shapes, &mut out);
+                let v = serde_json::json!({"columns": cols.iter().map(|(w, md)| serde_json::json!({"width": w, "md": md})).collect::<Vec<_>>()});
+                out.push(format!(
+                    "SELECT {}::MARKDOWN;",
+                    sql_text(&format!("```{{=columns}}\n{v}\n```"))
+                ));
+                continue;
+            }
             _ => flush_shapes(&mut shapes, &mut out),
         }
         match b {
+            Block::Columns(_) => {}
             Block::BoxDiv(a, text) => {
                 let n = box_ids.len() + 1;
                 let sh = crate::shapes::shape_of(&a, &text, n, &mut warnings);
@@ -1530,6 +1577,27 @@ Unknown @fig-nope here.
                 Some("{layout=\"Closing\"}".to_string()),
             ]
         );
+    }
+
+    /// #1516 S4: `:::: {.columns}` becomes one ```{=columns} block with
+    /// each column's width and Markdown.
+    #[test]
+    fn columns_compile() {
+        let md = "---\nformat: slides\n---\n# A\n:::: {.columns}\n::: {.column width=\"40%\"}\nLeft **text**\n:::\n::: {.column}\n![](assets/x.png)\n:::\n::::\nAfter.\n";
+        let c = md_to_dashboard(md);
+        let at = c.sql.find("```{=columns}").expect("a columns block");
+        let block = &c.sql[at..];
+        assert!(
+            block.contains("\"width\":0.4") && block.contains("Left **text**"),
+            "{}",
+            c.sql
+        );
+        assert!(
+            block.contains("\"width\":null") && block.contains("![](assets/x.png)"),
+            "{}",
+            c.sql
+        );
+        assert!(c.sql.contains("After."), "{}", c.sql);
     }
 
     /// #1468 R5: callouts become ::CALLOUT boxes (kinds as the app draws

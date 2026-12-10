@@ -231,6 +231,23 @@ fn shape_nodes(nodes: &[Value]) -> Vec<Value> {
     nodes
         .iter()
         .map(|n| {
+            // #1516 S4: columns, each its HTML as nodes
+            if n.get("raw").and_then(Value::as_str) == Some("columns") {
+                let code: String = n["c"]
+                    .as_array()
+                    .map(|a| a.iter().map(|x| x.get("c").map_or_else(|| x.as_str().unwrap_or("").to_string(), |c| c.as_array().map(|c| c.iter().filter_map(Value::as_str).collect()).unwrap_or_default())).collect())
+                    .unwrap_or_default();
+                let v: Value = serde_json::from_str(&code).unwrap_or(Value::Null);
+                let cols: Vec<Value> = v["columns"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .map(|c| json!({"w": c["width"], "c": html_nodes(c["html"].as_str().unwrap_or(""))}))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return json!({"t": "columns", "cols": cols});
+            }
             if n.get("raw").and_then(Value::as_str) != Some("shapes") {
                 return n.clone();
             }
