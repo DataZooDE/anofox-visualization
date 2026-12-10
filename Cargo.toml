@@ -216,6 +216,9 @@ hayagriva = { version = "0.10", optional = true }
 flate2 = { version = "1", optional = true }
 crc32fast = { version = "1", optional = true }
 resvg = { version = "0.47", optional = true, default-features = false, features = ["text"] }
+# `dashboard import deck.pptx` (#1530): pictures cropped as on the slides —
+# the version and decoders Typst already brings in
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg"] }
 typst-pdf = { version = "0.15", optional = true }
 typst-layout = { version = "0.15", optional = true }
 typst-svg = { version = "0.15", optional = true }
@@ -278,7 +281,7 @@ auth = ["dep:jsonwebtoken", "dep:aws-lc-rs", "dep:rustls", "dep:ureq", "dep:base
 # `--plugin` flag.
 plugins = ["dep:wasmi"]
 # `dashboard report.md out.pdf` (#1468 R3): Typst, in-process.
-pdf = ["dep:typst", "dep:typst-pdf", "dep:typst-layout", "dep:typst-svg", "cite", "dep:flate2", "dep:crc32fast", "dep:resvg"]
+pdf = ["dep:typst", "dep:typst-pdf", "dep:typst-layout", "dep:typst-svg", "cite", "dep:flate2", "dep:crc32fast", "dep:resvg", "dep:image"]
 # #1468 R4: formatted citations and a bibliography in reports
 cite = ["dep:hayagriva"]
 

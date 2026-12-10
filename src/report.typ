@@ -177,7 +177,9 @@
   fill: white, header: none, footer: none,
   background: context tpl-back(), foreground: context tpl-front(),
 ) if tpl
-#set text(font: sans, size: 16pt, fill: ink-tpl) if tpl
+// the template's body text size (its content layout's text placeholder)
+#let text-pt = dsg("text_size", none)
+#set text(font: sans, size: if text-pt == none { 16pt } else { text-pt * 1pt }, fill: ink-tpl) if tpl
 // a chart or picture fits what is left of the slide
 #let fig-h = if tpl { (frame.bottom - frame.top) * 0.85in } else { 10.5cm }
 // a slide on its layout: the mark the page's background and foreground
