@@ -3050,6 +3050,216 @@ fn mix(a: &str, b: &str, t: f64) -> String {
         .collect()
 }
 
+/// `dashboard template check` (#1530): a template's layouts — name, type,
+/// placeholders, what each draws — which ones the deck uses, and what will
+/// go wrong, as text.
+pub fn template_check(template: &[u8]) -> Result<String, String> {
+    let t = Template::read(template)?;
+    let d = slide_design(template)?;
+    let mut out = String::new();
+    let n_masters = t
+        .parts
+        .iter()
+        .filter(|(n, _)| {
+            n.starts_with("ppt/slideMasters/") && n.ends_with(".xml") && !n.contains("_rels")
+        })
+        .count();
+    let slides: Vec<&(String, Vec<u8>)> = t
+        .parts
+        .iter()
+        .filter(|(n, _)| n.starts_with("ppt/slides/slide") && n.ends_with(".xml"))
+        .collect();
+    out.push_str(&format!(
+        "slide {:.2} × {:.2} in, {} master{}, {} layout{}, {} sample slide{}\n",
+        d.json["w"].as_f64().unwrap_or(0.0),
+        d.json["h"].as_f64().unwrap_or(0.0),
+        n_masters,
+        if n_masters == 1 { "" } else { "s" },
+        t.layouts.len(),
+        if t.layouts.len() == 1 { "" } else { "s" },
+        slides.len(),
+        if slides.len() == 1 { "" } else { "s" },
+    ));
+    let name_of = |file: &str| {
+        t.layouts
+            .iter()
+            .find(|l| l.file == file)
+            .map(|l| l.name.clone())
+            .unwrap_or_default()
+    };
+    out.push_str(&format!(
+        "title slide: {}   other slides: {}   (pick another with # Heading {{layout=\"…\"}})\n\n",
+        name_of(&t.title_layout),
+        name_of(&t.content_layout)
+    ));
+    let mut empty = Vec::new();
+    let mut exported = Vec::new();
+    for l in &t.layouts {
+        let key = l.name.trim().to_lowercase();
+        let lay = &d.json["layouts"][&key];
+        let ph = &lay["ph"];
+        let mut parts: Vec<String> = ["title", "subtitle", "number", "date", "body"]
+            .iter()
+            .filter(|k| ph.get(**k).is_some())
+            .map(|k| k.to_string())
+            .collect();
+        let pics = ph["pic"].as_array().map_or(0, Vec::len);
+        if pics > 0 {
+            parts.push(format!("picture×{pics}"));
+        }
+        let items = lay["items"].as_array().map_or(0, Vec::len);
+        let bg = lay["bg"]
+            .as_str()
+            .map(|c| format!(" bg #{c}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  {:<28} {:<10} {:<40} draws {items}{bg}\n",
+            l.name.trim(),
+            l.kind,
+            if parts.is_empty() {
+                "—".to_string()
+            } else {
+                parts.join(", ")
+            },
+        ));
+        let own_items = drawn_count(&l.xml);
+        if parts.is_empty() && own_items == 0 {
+            empty.push(l.name.trim().to_string());
+        }
+        let n = l.name.trim();
+        if n.starts_with("Generated (")
+            || n.starts_with("CUSTOM")
+            || (n.len() > 2 && n == n.to_uppercase() && n.contains('_'))
+        {
+            exported.push(n.to_string());
+        }
+    }
+    let mut warn = Vec::new();
+    if !empty.is_empty() {
+        // the sample slides on those layouts
+        let empty_files: Vec<&str> = t
+            .layouts
+            .iter()
+            .filter(|l| empty.iter().any(|e| e == l.name.trim()))
+            .map(|l| l.file.as_str())
+            .collect();
+        let on_empty = slides
+            .iter()
+            .filter(|(n, _)| {
+                let file = n.rsplit('/').next().unwrap_or("");
+                t.parts
+                    .iter()
+                    .find(|(r, _)| *r == format!("ppt/slides/_rels/{file}.rels"))
+                    .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+                    .is_some_and(|r| {
+                        empty_files
+                            .iter()
+                            .any(|f| r.contains(&format!("slideLayouts/{f}\"")))
+                    })
+            })
+            .count();
+        warn.push(format!(
+            "{} layout{} hold neither placeholders nor shapes of their own ({}…){}: slides on them carry their look themselves, and it is lost when the sample slides are dropped — make real layouts of them (`dashboard import`)",
+            empty.len(),
+            if empty.len() == 1 { "" } else { "s" },
+            empty.iter().take(3).cloned().collect::<Vec<_>>().join(", "),
+            if on_empty > 0 { format!(", {on_empty} of the {} sample slides on them", slides.len()) } else { String::new() }
+        ));
+    }
+    if !exported.is_empty() {
+        warn.push(format!(
+            "{} layout name{} look exported (Google Slides: {}…): rename them in the slide master (Title Slide, Section Header, Title Only, …) so authors can pick them",
+            exported.len(),
+            if exported.len() == 1 { "" } else { "s" },
+            exported.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if t.layouts.len() > 20 {
+        warn.push(format!(
+            "{} layouts: keep the ones the deck needs (under 15 is easier to pick from)",
+            t.layouts.len()
+        ));
+    }
+    if !t
+        .layouts
+        .iter()
+        .any(|l| l.name.trim().eq_ignore_ascii_case("Title Slide"))
+    {
+        warn.push("no layout named Title Slide: the title slide takes the first of type title, else the first layout".into());
+    }
+    if n_masters > 1 {
+        warn.push(format!(
+            "{n_masters} slide masters: the deck uses the content layout's; one is clearer"
+        ));
+    }
+    if !slides.is_empty() {
+        warn.push(format!(
+            "{} sample slide{} (dropped in each deck)",
+            slides.len(),
+            if slides.len() == 1 { "" } else { "s" }
+        ));
+    }
+    if warn.is_empty() {
+        out.push_str("\nno warnings\n");
+    } else {
+        out.push_str("\nwarnings:\n");
+        for w in warn {
+            out.push_str(&format!("  - {w}\n"));
+        }
+    }
+    Ok(out)
+}
+
+/// The shapes a layout draws itself (not placeholders, groups counted once).
+fn drawn_count(xml: &str) -> usize {
+    let tree = element_at(xml, "p:spTree", 0).map_or("", |(a, b)| &xml[a..b]);
+    let groups = elements(tree, "p:grpSp").count();
+    let tree = retain(tree, "p:grpSp", |_| false);
+    groups
+        + elements(&tree, "p:sp")
+            .filter(|sp| start_tag(sp, "p:ph").is_none())
+            .count()
+        + elements(&tree, "p:pic").count()
+}
+
+/// A deck showing each of a template's layouts once (#1530, `dashboard
+/// template check --pdf`): its title slide, then a slide per layout titled
+/// with its name.
+pub fn layout_sheet(template: &[u8]) -> Result<crate::report_pdf::Doc, String> {
+    use crate::report_pdf::{Block, Doc};
+    let t = Template::read(template)?;
+    let mut blocks = Vec::new();
+    for l in t.layouts.iter().filter(|l| l.file != t.title_layout) {
+        // sample text in the places the layout has: a subtitle in its
+        // subtitle placeholder, else the text in its body
+        let phs = ph_details(&l.xml);
+        let has_sub = phs.iter().any(|p| p.kind.as_deref() == Some("subTitle"));
+        blocks.push(Block::Slide {
+            layout: Some(l.name.trim().to_string()),
+            subtitle: has_sub.then(|| "Subtitle".into()),
+            picture: None,
+            background: None,
+        });
+        blocks.push(Block::Part(l.name.trim().to_string()));
+        if !phs.iter().any(|p| p.kind.as_deref() == Some("pic")) || has_sub {
+            blocks.push(Block::Prose(
+                None,
+                crate::report_pdf::html_nodes("<p>Text in the content area.</p>"),
+            ));
+        }
+    }
+    Ok(Doc {
+        title: "Title Slide".into(),
+        description: Some("Subtitle".into()),
+        date: Some("Date".into()),
+        slides: true,
+        lang: "en".into(),
+        blocks,
+        template: Some(template.to_vec()),
+        ..Default::default()
+    })
+}
+
 /// A relationship's target as a part name: `../media/image1.png` from
 /// `ppt/slideLayouts` is `ppt/media/image1.png`.
 fn resolve_part(dir: &str, target: &str) -> String {
@@ -3560,6 +3770,33 @@ mod tests {
             "{:?}",
             d.fitted
         );
+    }
+
+    /// #1530: `template check` lists the layouts and what the deck uses;
+    /// the layout sheet has a slide per layout.
+    #[test]
+    fn template_check_lists_layouts() {
+        let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
+        let t = template_check(tpl).unwrap();
+        assert!(
+            t.starts_with("slide 10.00 × 7.50 in, 1 master, 11 layouts, 1 sample slide\n"),
+            "{t}"
+        );
+        assert!(
+            t.contains("title slide: Title Slide   other slides: Title Only"),
+            "{t}"
+        );
+        assert!(t.contains("  Section Header "), "{t}");
+        assert!(t.contains("1 sample slide (dropped in each deck)"), "{t}");
+        assert!(!t.contains("look exported"), "{t}");
+        let doc = layout_sheet(tpl).unwrap();
+        let parts = doc
+            .blocks
+            .iter()
+            .filter(|b| matches!(b, Block::Part(_)))
+            .count();
+        assert_eq!(parts, 10, "every layout but the title slide's");
+        assert_eq!(crate::report_pdf::svg_pages(&doc).unwrap().svgs.len(), 11);
     }
 
     /// #1521: a section header's number placeholder — named so, or in large

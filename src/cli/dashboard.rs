@@ -57,6 +57,7 @@ const USAGE: &str = "usage:\n  \
      dashboard <file.sql|report.md> deck.pptx [-P name=value]\n  \
                                              the same document as PowerPoint slides\n  \
      dashboard edit <report.md> [--port N] [--no-open]\n  \
+     dashboard template check <brand.potx> [--pdf layouts.pdf]\n  \
                                              edit a report together: the Reports page on\n  \
                                              the file — changes to it (an AI CLI, an editor)\n  \
                                              show live, what you type saves back\n  \
@@ -212,6 +213,8 @@ pub fn main() {
         Some("--site") => cmd_site(&args[1..]),
         Some("--describe") => cmd_describe(&args[1..]),
         Some("state") => cmd_state(&args[1..]),
+        // #1530: a PowerPoint template, checked
+        Some("template") => cmd_template(&args[1..]),
         // #1504: a report file, edited together (the page and an AI CLI)
         #[cfg(feature = "serve")]
         Some("edit") => crate::cli::serve::edit_main(&args[1..]),
@@ -847,6 +850,57 @@ fn cmd_render(args: &[String]) {
     );
     std::fs::write(&out, html).unwrap_or_else(|e| panic!("write {out}: {e}"));
     println!("wrote {out} ({n} panels) — open it in a browser");
+}
+
+/// `dashboard template check brand.potx [--pdf layouts.pdf]` (#1530): the
+/// template's layouts and what will go wrong; `--pdf` writes a slide per
+/// layout in its look.
+fn cmd_template(args: &[String]) {
+    let usage = "usage: dashboard template check <brand.potx|deck.pptx> [--pdf layouts.pdf]";
+    let (Some("check"), Some(file)) = (args.first().map(String::as_str), args.get(1)) else {
+        eprintln!("{usage}");
+        std::process::exit(2);
+    };
+    let pdf = args
+        .iter()
+        .position(|a| a == "--pdf")
+        .and_then(|i| args.get(i + 1));
+    let bytes = std::fs::read(file).unwrap_or_else(|e| {
+        eprintln!("error: {file}: {e}");
+        std::process::exit(1)
+    });
+    #[cfg(feature = "pdf")]
+    {
+        match crate::report_pptx::template_check(&bytes) {
+            Ok(t) => print!("{t}"),
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1)
+            }
+        }
+        if let Some(out) = pdf {
+            let doc = crate::report_pptx::layout_sheet(&bytes).unwrap_or_else(|e| {
+                eprintln!("error: {e}");
+                std::process::exit(1)
+            });
+            match crate::report_pdf::pdf(&doc) {
+                Ok(b) => {
+                    std::fs::write(out, &b).unwrap_or_else(|e| panic!("write {out}: {e}"));
+                    println!("wrote {out} (a slide per layout)");
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1)
+                }
+            }
+        }
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = (bytes, pdf);
+        eprintln!("error: dashboard template needs a build with --features pdf");
+        std::process::exit(2)
+    }
 }
 
 /// The bytes of `doc`'s `reference-doc` (#1506 P2), read from the folder
