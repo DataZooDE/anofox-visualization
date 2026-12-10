@@ -112,7 +112,12 @@
 #let cover(src, w, h) = box(width: w * 1in, height: h * 1in, clip: true, image(src, width: 100%, height: 100%, fit: "cover"))
 #let ph-text(p, body) = at-in(p, box(width: p.w * 1in, height: p.h * 1in,
   align(if p.anchor == "ctr" { horizon } else if p.anchor == "b" { bottom } else { top },
-    text(font: sans-head, size: p.size * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), body))))
+    {
+      // PowerPoint's single line spacing, at the placeholder's own size
+      set text(font: sans-head, size: p.size * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), hyphenate: false)
+      set par(leading: 0.45em, justify: false)
+      body
+    })))
 // the slide this page shows: its <rp-slide> mark (the last at or before the
 // page), whether the page continues it, and its number among the slides on
 // its layout
@@ -169,6 +174,9 @@
   let name = if get("layout") != none and get("layout") in dsg("layouts", (:)) { get("layout") } else { dsg("content", "") }
   [#metadata((kind: "slide", layout: name, title: b.text, subtitle: get("subtitle"), picture: get("picture"), background: get("background"), date: none)) <rp-slide>]
   let ph = lay(name).ph
+  // the blocks start at the layout's content placeholder (when the
+  // subtitle doesn't take it)
+  if "body" in ph and (get("subtitle") == none or "subtitle" in ph) { v(calc.max(0in, (ph.body.y - frame.top) * 1in)) }
   if not ("title" in ph) { block(below: 0.6em, text(font: sans, size: 24pt, weight: "bold", b.text)) }
   if get("subtitle") != none and not ("subtitle" in ph or "body" in ph) { par(get("subtitle")) }
   if get("picture") != none and ph.at("pic", default: ()).len() == 0 { image(get("picture"), width: 100%, height: fig-h, fit: "contain") }
@@ -202,6 +210,20 @@
 }
 
 // ---- block nodes ----
+// a list's items that each start in bold: (the bold node, the rest), else none
+#let numbered-items(n) = {
+  let items = n.c.filter(x => type(x) == dictionary)
+  let out = ()
+  for li in items {
+    let c = li.c.filter(x => not (type(x) == str and x.trim() == ""))
+    if c.len() == 0 or type(c.at(0)) != dictionary or c.at(0).t != "b" { return none }
+    let rest = c.slice(1)
+    while rest.len() > 0 and type(rest.at(0)) == dictionary and rest.at(0).t == "br" { rest = rest.slice(1) }
+    if rest.len() > 0 and type(rest.at(0)) == str { rest.at(0) = rest.at(0).trim(at: start) }
+    out.push((c.at(0), rest))
+  }
+  if out.len() == 0 { none } else { out }
+}
 #let cells(row) = row.c.filter(x => type(x) == dictionary)
 #let blk(n) = {
   if type(n) == str { return if n.trim() == "" { none } else { par(n) } }
@@ -209,6 +231,16 @@
   if t == "p" { par(n.c.map(inl).join()) }
   else if t == "h" { block(above: 1em, below: 0.6em, text(font: sans, weight: "semibold", n.c.map(inl).join())) }
   else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
+  else if t == "ol" and slides and numbered-items(n) != none {
+    // #1523: on a slide, items that start in bold are big numbers with a
+    // title line and a line below it (an agenda)
+    grid(columns: (0.7in, 1fr), row-gutter: 0.22in, column-gutter: 0.05in, align: left + horizon,
+      ..numbered-items(n).enumerate().map(((i, it)) => (
+        text(size: 30pt, weight: "bold", str(i + 1)),
+        { text(size: 12pt, weight: "bold", hyphenate: false, it.at(0).c.map(inl).join())
+          if it.at(1).len() > 0 { linebreak(); text(size: 12pt, hyphenate: false, it.at(1).map(inl).join()) } },
+      )).flatten())
+  }
   else if t == "ol" { enum(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
   else if t == "blockquote" { quote(block: true, n.c.map(inl).join()) }
   else if t == "pre" {
@@ -299,7 +331,8 @@
   let y0 = here().position().y
   let free = n.shapes.filter(s => s.x == none or s.y == none)
   let k-n = calc.max(free.len(), 1)
-  let gap = 0.04 * W
+  // cards sit closer together, as in a slide deck (#1523)
+  let gap = if free.len() > 0 and free.all(s => s.at("card", default: false)) { 0.021 * W } else { 0.04 * W }
   let row-w = (W - 2 * mx - gap * (k-n - 1)) / k-n
   let row-h = calc.max(0.16 * H, ..free.map(s => if s.h == none { 0pt } else { s.h * H }))
   // a card in a row fills the rest of the slide (#1523)
@@ -324,7 +357,7 @@
     // a filled box has no border unless it asks for one
     let stroke = { let c = shape-colour(s.line, if s.fill != none { none } else { accent }); if c == none { none } else { 1.25pt + c } }
     let body = {
-      set text(size: if s.size == none { if slides { 16pt } else { 10pt } } else { s.size * 1pt }, fill: shape-colour(s.color, ink))
+      set text(size: if s.size == none { if slides { 16pt } else { 10pt } } else { s.size * 1pt }, fill: shape-colour(s.color, ink), hyphenate: false)
       set par(justify: false)
       let al = if s.align == "left" { left } else if s.align == "right" { right } else { center }
       align(al + horizon, s.c.map(blk).join())

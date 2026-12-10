@@ -407,7 +407,12 @@ impl Shapes {
             .filter(|s| s.x.is_none() || s.y.is_none())
             .collect();
         let n = free.len().max(1) as f64;
-        let gap = 0.04;
+        // cards sit closer together, as in a slide deck (#1523)
+        let gap = if !free.is_empty() && free.iter().all(|s| s.card) {
+            0.021
+        } else {
+            0.04
+        };
         let row_w = (1.0 - 2.0 * mx - gap * (n - 1.0)) / n;
         let row_h = free
             .iter()

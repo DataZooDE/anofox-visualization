@@ -133,13 +133,18 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                         .flatten();
                     // #1522: a paragraph of pictures only (`![alt](assets/x.jpg)`)
                     let pics = image_paragraph(n);
-                    if shapes.is_some() || pics.is_some() || n.is_null() {
+                    // #1523: a list whose items start in bold (an agenda)
+                    let numbered = numbered_items(n);
+                    if shapes.is_some() || pics.is_some() || numbered.is_some() || n.is_null() {
                         let paras = paras_of(&std::mem::take(&mut text));
                         if !paras.is_empty() {
                             d.text_block(&paras, 16.0, None);
                         }
                         if let Some(v) = shapes {
                             d.shapes(&crate::shapes::Shapes::from_json(&v));
+                        }
+                        if let Some(items) = numbered {
+                            d.numbered(&items);
                         }
                         for (src, alt) in pics.unwrap_or_default() {
                             match pic_of(&src) {
@@ -488,6 +493,40 @@ fn image_paragraph(n: &Value) -> Option<Vec<(String, String)>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// An ordered list whose items each start in bold (#1523): per item its
+/// bold text and the rest; `None` for any other node.
+fn numbered_items(n: &Value) -> Option<Vec<(String, String)>> {
+    if n.get("t").and_then(Value::as_str) != Some("ol") {
+        return None;
+    }
+    let mut out = Vec::new();
+    for li in n
+        .get("c")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|x| x.is_object())
+    {
+        let c: Vec<&Value> = li
+            .get("c")
+            .and_then(Value::as_array)?
+            .iter()
+            .filter(|x| !x.as_str().is_some_and(|s| s.trim().is_empty()))
+            .collect();
+        let first = c.first()?;
+        if first.get("t").and_then(Value::as_str) != Some("b") {
+            return None;
+        }
+        let rest: String = c[1..]
+            .iter()
+            .map(|x| text_of(x))
+            .collect::<String>()
+            .trim()
+            .to_string();
+        out.push((text_of(first).trim().to_string(), rest));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// `<a:srcRect>` cropping a `pw` × `ph` picture to fill a `w` × `h` frame
 /// (centred), empty when the shapes match.
 fn cover_crop(pw: f64, ph: f64, w: f64, h: f64) -> String {
@@ -758,11 +797,23 @@ impl Deck {
                     self.missing_layouts
                         .push((self.slides.len(), name.trim().to_string()));
                 }
-                l.map(|l| (l.file.clone(), ph_details(&l.xml)))
+                l.map(|l| {
+                    let phs = ph_details(&l.xml);
+                    // the first text placeholder's top: where the blocks start
+                    let body_top = phs
+                        .iter()
+                        .zip(placeholders(&l.xml))
+                        .find(|(p, _)| {
+                            !p.number && matches!(p.kind.as_deref(), None | Some("body" | "obj"))
+                        })
+                        .and_then(|(_, r)| r.2)
+                        .map(|r| r.1);
+                    (l.file.clone(), phs, body_top)
+                })
             }
             _ => None,
         };
-        let Some((file, phs)) = found else {
+        let Some((file, phs, body_top)) = found else {
             if let Some(sub) = subtitle.filter(|s| !s.trim().is_empty()) {
                 self.text_block(
                     &[para(vec![run(sub.trim(), false, false, false)], 0)],
@@ -807,7 +858,15 @@ impl Deck {
                 })
             });
         let mut sub_text = None;
-        match (subtitle.map(str::trim).filter(|s| !s.is_empty()), sub_ph) {
+        let sub = subtitle.map(str::trim).filter(|s| !s.is_empty());
+        // the blocks start at the layout's content placeholder, unless the
+        // subtitle takes it
+        if sub.is_none() || sub_ph.is_some_and(|p| p.kind.as_deref() == Some("subTitle")) {
+            if let Some(top) = body_top {
+                self.y = self.y.max(top);
+            }
+        }
+        match (sub, sub_ph) {
             (Some(sub), Some(ph)) => shapes.push_str(&self.placeholder(&tag(ph), &p(sub))),
             (Some(sub), None) => sub_text = Some(sub.to_string()),
             _ => {}
@@ -1332,6 +1391,50 @@ impl Deck {
 <p:spPr>{sp_pr}</p:spPr></p:pic>",
             esc(alt)
         )
+    }
+
+    /// Numbered items (#1523): a big number beside a bold title line and
+    /// the line below it, one under the other.
+    fn numbered(&mut self, items: &[(String, String)]) {
+        let ink = self.look.ink.clone();
+        for (k, (title, rest)) in items.iter().enumerate() {
+            let h = if rest.is_empty() { 0.42 } else { 0.5 };
+            self.room(h);
+            let f = self.f;
+            let num = self.paras_xml(
+                &[para(vec![run(&(k + 1).to_string(), true, false, false)], 0)],
+                30.0,
+                &ink,
+            );
+            let (mut sh, _) = self.sp(
+                "Number",
+                "rect",
+                (f.x, self.y, 0.65, h),
+                "<a:noFill/>",
+                "",
+                &num,
+                "ctr",
+            );
+            let mut lines = vec![para(vec![run(title, true, false, false)], 0)];
+            if !rest.is_empty() {
+                lines.push(para(vec![run(rest, false, false, false)], 0));
+            }
+            let body = self.paras_xml(&lines, 12.0, &ink);
+            sh.push_str(
+                &self
+                    .sp(
+                        "Item",
+                        "rect",
+                        (f.x + 0.72, self.y, f.bw - 0.72, h),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "ctr",
+                    )
+                    .0,
+            );
+            self.push(sh, h + 0.12);
+        }
     }
 
     /// A picture behind the slide being filled (#1522, `background-image=`),
