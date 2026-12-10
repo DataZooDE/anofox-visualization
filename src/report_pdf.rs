@@ -66,6 +66,9 @@ pub enum Block {
         /// from the report's `assets/`
         picture: Option<String>,
         background: Option<String>,
+        /// #1522: which part of a cropped picture stays (`picture-position=`
+        /// left, right, top, bottom, center)
+        position: Option<String>,
     },
 }
 
@@ -137,10 +140,12 @@ impl Doc {
                     subtitle,
                     picture,
                     background,
+                    position,
                 } => {
                     slide = Some(json!({
                         "layout": layout.as_deref().map(|l| l.trim().to_lowercase()),
                         "subtitle": subtitle, "picture": picture, "background": background,
+                        "position": position,
                     }));
                     continue;
                 }
@@ -1720,6 +1725,7 @@ mod tests {
                     subtitle: Some("Why".into()),
                     picture: None,
                     background: Some(png.clone()),
+                    position: None,
                 },
                 Block::Part("Intro".into()),
                 Block::Part("Findings".into()),

@@ -322,13 +322,19 @@ fn split_heading(t: &str) -> (String, Option<&str>) {
 /// template layout of the slide it starts and the slide's subtitle.
 fn slide_comment(t: &str) -> Option<String> {
     let a = crate::shapes::attrs(split_heading(t).1?);
-    let kv: Vec<String> = ["layout", "subtitle", "picture", "background-image"]
-        .into_iter()
-        .filter_map(|k| {
-            let v = a.get(k)?.replace(['"', '\n', '\r'], " ");
-            Some(format!("{k}=\"{}\"", v.trim()))
-        })
-        .collect();
+    let kv: Vec<String> = [
+        "layout",
+        "subtitle",
+        "picture",
+        "background-image",
+        "picture-position",
+    ]
+    .into_iter()
+    .filter_map(|k| {
+        let v = a.get(k)?.replace(['"', '\n', '\r'], " ");
+        Some(format!("{k}=\"{}\"", v.trim()))
+    })
+    .collect();
     (!kv.is_empty()).then(|| format!("-- @slide {{{}}}", kv.join(" ")))
 }
 
