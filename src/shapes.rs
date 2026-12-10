@@ -178,6 +178,8 @@ pub struct Shape {
     pub card: bool,
     pub number: Option<String>,
     pub picture: Option<String>,
+    /// a card's title colour (`title-color=`: a theme name or RRGGBB)
+    pub title_color: Option<String>,
 }
 
 /// An arrow from one box to another, with an optional label.
@@ -230,6 +232,7 @@ pub fn shape_of(a: &Attrs, text: &str, n: usize, warnings: &mut Vec<String>) -> 
     let fill = col("fill");
     let line = col("line");
     let color = col("color");
+    let title_color = col("title-color");
     let card = a.has("card");
     let kind = match a
         .get("shape")
@@ -270,6 +273,7 @@ pub fn shape_of(a: &Attrs, text: &str, n: usize, warnings: &mut Vec<String>) -> 
             .get("picture")
             .map(str::to_string)
             .filter(|p| !p.is_empty()),
+        title_color,
     }
 }
 
@@ -337,6 +341,7 @@ impl Shapes {
                 "text": s.text, "kind": s.kind, "fill": opt_str(&s.fill), "line": opt_str(&s.line),
                 "color": opt_str(&s.color), "size": s.size, "align": opt_str(&s.align),
                 "card": s.card, "number": opt_str(&s.number), "picture": opt_str(&s.picture),
+                "title_color": opt_str(&s.title_color),
             })).collect::<Vec<_>>(),
             "arrows": self.arrows.iter().map(|a| json!({
                 "from": a.from, "to": a.to, "label": opt_str(&a.label), "color": opt_str(&a.color), "dashed": a.dashed,
@@ -372,6 +377,7 @@ impl Shapes {
                                 card: x["card"].as_bool().unwrap_or(false),
                                 number: s(x, "number"),
                                 picture: s(x, "picture"),
+                                title_color: s(x, "title_color"),
                             })
                         })
                         .collect()

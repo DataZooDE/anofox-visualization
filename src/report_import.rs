@@ -27,6 +27,8 @@ struct Para {
     bullet: bool,
     size: f64,
     bold: bool,
+    /// its first run's colour (RRGGBB), if set
+    color: Option<String>,
 }
 
 /// What a slide holds, in reading order.
@@ -48,6 +50,7 @@ enum Item {
         title: Option<String>,
         text: Vec<Para>,
         picture: Option<String>,
+        title_color: Option<String>,
     },
     Table {
         rect: (f64, f64, f64, f64),
@@ -612,6 +615,7 @@ impl Deck {
                     text,
                     picture,
                     rect,
+                    title_color,
                 } => {
                     flush_pictures(&mut body, &mut pictures_in_text);
                     // its height as on the slide (box lengths are measured on
@@ -619,6 +623,9 @@ impl Deck {
                     let mut a = format!(".card height={:.2}in", rect.3 * 13.333 / w);
                     if let Some(nb) = number {
                         a.push_str(&format!(" number={nb}"));
+                    }
+                    if let Some(c) = title_color {
+                        a.push_str(&format!(" title-color={c}"));
                     }
                     if let Some(p) = picture {
                         a.push_str(&format!(" picture=\"{p}\""));
@@ -741,6 +748,17 @@ fn card_of(el: &str, children: &[Item], rect: (f64, f64, f64, f64)) -> Option<It
     }
     let mut number = None;
     let mut title = None;
+    let mut title_color = None;
+    // a colour other than black or grey: the title's own
+    let own = |c: &Option<String>| {
+        c.clone().filter(|c| {
+            let v = |k: usize| {
+                u8::from_str_radix(c.get(k..k + 2).unwrap_or("00"), 16).unwrap_or(0) as i32
+            };
+            let (r, g, b) = (v(0), v(2), v(4));
+            (r - g).abs().max((g - b).abs()).max((r - b).abs()) > 40
+        })
+    };
     let mut text = Vec::new();
     for t in texts {
         let plain = t
@@ -756,9 +774,11 @@ fn card_of(el: &str, children: &[Item], rect: (f64, f64, f64, f64)) -> Option<It
             number = Some(plain);
         } else if title.is_none() && t.len() == 1 && t[0].bold && plain.len() < 80 {
             title = Some(plain);
+            title_color = own(&t[0].color);
         } else if title.is_none() && t.len() > 1 && t[0].bold && t[0].plain.len() < 80 {
             // a bold first line over its text, in one box
             title = Some(t[0].plain.trim().to_string());
+            title_color = own(&t[0].color);
             text.extend(t[1..].iter().cloned());
         } else {
             text.extend(t.iter().cloned());
@@ -773,6 +793,7 @@ fn card_of(el: &str, children: &[Item], rect: (f64, f64, f64, f64)) -> Option<It
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(_, f)| f);
     Some(Item::Card {
+        title_color,
         rect,
         number,
         title,
@@ -863,6 +884,7 @@ fn paras_of(sp: &str) -> Vec<Para> {
             let mut size: f64 = 0.0;
             let mut all_bold = true;
             let mut any = false;
+            let mut color: Option<String> = None;
             let mut from = 0;
             while let Some((ra, rb)) = ["a:r", "a:br"]
                 .iter()
@@ -888,6 +910,12 @@ fn paras_of(sp: &str) -> Vec<Para> {
                     continue;
                 }
                 let rpr = start_tag(r, "a:rPr");
+                if color.is_none() {
+                    color = element_at(r, "a:rPr", 0)
+                        .and_then(|(a, b)| start_tag(&r[a..b], "a:srgbClr"))
+                        .and_then(|t| attr(t, "val"))
+                        .map(str::to_ascii_uppercase);
+                }
                 let bold = rpr.and_then(|t| attr(t, "b")) == Some("1");
                 if let Some(sz) = rpr
                     .and_then(|t| attr(t, "sz"))
@@ -919,6 +947,7 @@ fn paras_of(sp: &str) -> Vec<Para> {
                 bullet,
                 size: if size == 0.0 { 18.0 } else { size },
                 bold: any && all_bold,
+                color,
             }
         })
         .collect()
