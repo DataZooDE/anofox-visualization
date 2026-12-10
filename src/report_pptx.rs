@@ -202,12 +202,14 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                 subtitle,
                 picture,
                 background,
+                position,
             } => {
                 d.next_slide = Some(NextSlide {
                     layout: layout.clone(),
                     subtitle: subtitle.clone(),
                     picture: picture.clone(),
                     background: background.clone(),
+                    position: position.clone(),
                 })
             }
             Block::Callout { kind, title, nodes } => {
@@ -451,6 +453,7 @@ struct NextSlide {
     subtitle: Option<String>,
     picture: Option<String>,
     background: Option<String>,
+    position: Option<String>,
 }
 
 /// A picture for a slide: its bytes, file extension (`png`, `jpeg`,
@@ -541,18 +544,49 @@ fn numbered_items(n: &Value) -> Option<Vec<(String, String)>> {
 
 /// `<a:srcRect>` cropping a `pw` × `ph` picture to fill a `w` × `h` frame
 /// (centred), empty when the shapes match.
+#[cfg(test)]
 fn cover_crop(pw: f64, ph: f64, w: f64, h: f64) -> String {
+    cover_crop_at(pw, ph, w, h, (0.5, 0.5))
+}
+
+/// [`cover_crop`] keeping the part at `at` (0 left / top … 1 right /
+/// bottom) — `picture-position=` (#1522).
+fn cover_crop_at(pw: f64, ph: f64, w: f64, h: f64, at: (f64, f64)) -> String {
     let (ia, ta) = (pw / ph.max(1.0), w / h.max(1e-6));
-    let cut = |keep: f64| (((1.0 - keep) / 2.0) * 100_000.0).round() as i64;
+    let split = |keep: f64, f: f64| {
+        let cut = 1.0 - keep;
+        let a = (cut * f * 100_000.0).round() as i64;
+        (a, (cut * 100_000.0).round() as i64 - a)
+    };
     if (ia - ta).abs() < 1e-3 {
         String::new()
     } else if ia > ta {
-        let c = cut(ta / ia);
-        format!("<a:srcRect l=\"{c}\" r=\"{c}\"/>")
+        let (l, r) = split(ta / ia, at.0);
+        format!("<a:srcRect l=\"{l}\" r=\"{r}\"/>")
     } else {
-        let c = cut(ia / ta);
-        format!("<a:srcRect t=\"{c}\" b=\"{c}\"/>")
+        let (t, b) = split(ia / ta, at.1);
+        format!("<a:srcRect t=\"{t}\" b=\"{b}\"/>")
     }
+}
+
+/// `picture-position=` as the fractions [`cover_crop_at`] keeps.
+fn position_of(p: Option<&str>) -> (f64, f64) {
+    let p = p.unwrap_or("").to_ascii_lowercase();
+    let x = if p.contains("left") {
+        0.0
+    } else if p.contains("right") {
+        1.0
+    } else {
+        0.5
+    };
+    let y = if p.contains("top") {
+        0.0
+    } else if p.contains("bottom") {
+        1.0
+    } else {
+        0.5
+    };
+    (x, y)
 }
 
 /// Where a slide's blocks go (inches): the slide's size, the content
@@ -596,6 +630,8 @@ struct Deck {
     shrunk: Vec<(usize, String, f64)>,
     /// the next heading's slide (#1521): its layout name and subtitle
     next_slide: Option<NextSlide>,
+    /// where a cropped slide picture is kept (`picture-position=`, #1522)
+    pic_at: (f64, f64),
     /// layouts asked for that the template lacks: (slide, name)
     missing_layouts: Vec<(usize, String)>,
     /// text set smaller to fit (#1529): (slide, what, share, cut)
@@ -618,6 +654,7 @@ impl Deck {
             item: String::new(),
             shrunk: Vec::new(),
             next_slide: None,
+            pic_at: (0.5, 0.5),
             missing_layouts: Vec::new(),
             fitted: Vec::new(),
         }
@@ -828,12 +865,14 @@ impl Deck {
         if let Some(n) = self.next_slide.take() {
             self.new_slide(t);
             self.slide_layout(t, n.layout.as_deref(), n.subtitle.as_deref());
+            self.pic_at = position_of(n.position.as_deref());
             if let Some(p) = n.background.as_deref().and_then(pic_of) {
                 self.background(p);
             }
             if let Some(p) = n.picture.as_deref().and_then(pic_of) {
                 self.slide_picture(p, "");
             }
+            self.pic_at = (0.5, 0.5);
             return;
         }
         // a section right under its part's heading shares its slide
@@ -1602,7 +1641,7 @@ impl Deck {
             "<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
             e(f.w), e(f.h)
         );
-        let crop = cover_crop(p.w, p.h, f.w, f.h);
+        let crop = cover_crop_at(p.w, p.h, f.w, f.h, self.pic_at);
         let sh = self.pic_xml(p.bytes, p.ext, &xfrm, &crop, "", "");
         if let Some(s) = self.slides.last_mut() {
             s.shapes.insert_str(0, &sh);
@@ -1632,7 +1671,7 @@ impl Deck {
         match free {
             Some((_, idx, rect)) => {
                 let (_, _, w, h) = rect.unwrap_or((0.0, 0.0, p.w, p.h));
-                let crop = cover_crop(p.w, p.h, w, h);
+                let crop = cover_crop_at(p.w, p.h, w, h, self.pic_at);
                 let ph = format!("<p:ph type=\"pic\" idx=\"{}\"/>", esc(&idx));
                 let sh = self.pic_xml(p.bytes, p.ext, "", &crop, &ph, alt);
                 // behind the slide's text, over its background
@@ -3271,6 +3310,7 @@ pub fn layout_sheet(template: &[u8]) -> Result<crate::report_pdf::Doc, String> {
             subtitle: has_sub.then(|| "Subtitle".into()),
             picture: None,
             background: None,
+            position: None,
         });
         blocks.push(Block::Part(l.name.trim().to_string()));
         if !phs.iter().any(|p| p.kind.as_deref() == Some("pic")) || has_sub {
@@ -3559,6 +3599,7 @@ mod tests {
                     subtitle: Some("Why & how".into()),
                     picture: None,
                     background: None,
+                    position: None,
                 },
                 Block::Part("Intro".into()),
             ],
@@ -3568,6 +3609,7 @@ mod tests {
             subtitle: None,
             picture: None,
             background: None,
+            position: None,
         });
         doc.blocks.push(Block::Part("Thanks".into()));
         let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
@@ -3649,6 +3691,7 @@ mod tests {
                 subtitle: None,
                 picture: Some(uri("image/jpeg", &jpeg)),
                 background: None,
+                position: None,
             },
             Block::Part("Hall".into()),
             Block::Slide {
@@ -3656,6 +3699,7 @@ mod tests {
                 subtitle: None,
                 picture: None,
                 background: Some(uri("image/png", &png)),
+                position: None,
             },
             Block::Part("Team".into()),
             Block::Prose(
@@ -3829,6 +3873,65 @@ mod tests {
             .count();
         assert_eq!(parts, 10, "every layout but the title slide's");
         assert_eq!(crate::report_pdf::svg_pages(&doc).unwrap().svgs.len(), 11);
+    }
+
+    /// #1522: `picture-position=` keeps that side of a cropped picture.
+    #[test]
+    fn picture_position_crops() {
+        assert_eq!(position_of(Some("left")), (0.0, 0.5));
+        assert_eq!(position_of(Some("Bottom right")), (1.0, 1.0));
+        assert_eq!(position_of(None), (0.5, 0.5));
+        // a 4:2 picture in a square: half its width goes
+        assert_eq!(
+            cover_crop_at(4.0, 2.0, 1.0, 1.0, (0.0, 0.5)),
+            "<a:srcRect l=\"0\" r=\"50000\"/>"
+        );
+        assert_eq!(
+            cover_crop_at(4.0, 2.0, 1.0, 1.0, (1.0, 0.5)),
+            "<a:srcRect l=\"50000\" r=\"0\"/>"
+        );
+        assert_eq!(
+            cover_crop_at(1.0, 2.0, 1.0, 1.0, (0.5, 0.0)),
+            "<a:srcRect t=\"0\" b=\"50000\"/>"
+        );
+        // the PDF slides typeset it
+        let png = crate::host::app_brand::data_uri(
+            "image/png",
+            &resvg::tiny_skia::Pixmap::new(400, 100)
+                .unwrap()
+                .encode_png()
+                .unwrap(),
+        );
+        let doc = crate::report_pdf::Doc {
+            title: "T".into(),
+            slides: true,
+            lang: "en".into(),
+            template: Some(include_bytes!("../tests/fixtures/report/brand.potx").to_vec()),
+            blocks: vec![
+                Block::Slide {
+                    layout: Some("Picture with Caption".into()),
+                    subtitle: None,
+                    picture: Some(png.clone()),
+                    background: Some(png),
+                    position: Some("left".into()),
+                },
+                Block::Part("P".into()),
+            ],
+            ..Default::default()
+        };
+        assert!(crate::report_pdf::svg_pages(&doc).is_ok());
+        let b = pptx_with(
+            &doc,
+            Some(include_bytes!("../tests/fixtures/report/brand.potx")),
+        )
+        .unwrap();
+        let s2 = unzip(&b)
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| n == "ppt/slides/slide2.xml")
+            .map(|(_, d)| String::from_utf8_lossy(&d).into_owned())
+            .unwrap();
+        assert!(s2.contains("<a:srcRect l=\"0\""), "{s2}");
     }
 
     /// #1523: a card's title in its own colour (`title-color=`).

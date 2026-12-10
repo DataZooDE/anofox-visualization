@@ -110,6 +110,18 @@
 }
 #let at-in(it, body) = place(top + left, dx: it.x * 1in, dy: it.y * 1in, body)
 #let cover(src, w, h) = box(width: w * 1in, height: h * 1in, clip: true, image(src, width: 100%, height: 100%, fit: "cover"))
+// #1522: cover w × h keeping the part `pos` names (picture-position=: left,
+// right, top, bottom, center), as PowerPoint crops it; in context
+#let cover-at(src, w, h, pos) = {
+  let pos = if pos == none { "" } else { lower(pos) }
+  let px = if "left" in pos { 0 } else if "right" in pos { 1 } else { 0.5 }
+  let py = if "top" in pos { 0 } else if "bottom" in pos { 1 } else { 0.5 }
+  let m = measure(image(src, width: 1in))
+  let (ia, ta) = (m.width / m.height, w / h)
+  if calc.abs(ia - ta) < 0.001 { cover(src, w, h) }
+  else if ia > ta { let cut = 1 - ta / ia; crop-img(src, w, h, (cut * px, 0, cut * (1 - px), 0)) }
+  else { let cut = 1 - ia / ta; crop-img(src, w, h, (0, cut * py, 0, cut * (1 - py))) }
+}
 // #1529: the largest share of its size, from 100 % down to 60 %, at which
 // `render(share)` fits w × h — (share, cut); in context
 #let fit-share(render, w, h) = {
@@ -154,9 +166,10 @@
     else { at-in(it, crop-img(it.src, it.w, it.h, it.crop)) }
   }
   if s.cont { return }
-  if s.v.background != none { place(cover(s.v.background, dw, dh)) }
+  let pos = s.v.at("position", default: none)
+  if s.v.background != none { place(cover-at(s.v.background, dw, dh, pos)) }
   let pics = l.ph.at("pic", default: ())
-  if s.v.picture != none and pics.len() > 0 { let p = pics.at(0); at-in(p, cover(s.v.picture, p.w, p.h)) }
+  if s.v.picture != none and pics.len() > 0 { let p = pics.at(0); at-in(p, cover-at(s.v.picture, p.w, p.h, pos)) }
 }
 #let tpl-front() = {
   let s = slide-now()
@@ -189,7 +202,7 @@
   let sl = b.at("slide", default: none)
   let get(k) = if sl == none { none } else { sl.at(k, default: none) }
   let name = if get("layout") != none and get("layout") in dsg("layouts", (:)) { get("layout") } else { dsg("content", "") }
-  [#metadata((kind: "slide", layout: name, title: b.text, subtitle: get("subtitle"), picture: get("picture"), background: get("background"), date: none)) <rp-slide>]
+  [#metadata((kind: "slide", layout: name, title: b.text, subtitle: get("subtitle"), picture: get("picture"), background: get("background"), position: get("position"), date: none)) <rp-slide>]
   let ph = lay(name).ph
   // the blocks start at the layout's content placeholder (when the
   // subtitle doesn't take it)

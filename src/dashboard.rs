@@ -506,6 +506,7 @@ pub fn render_dashboard_doc(
                 subtitle: get("subtitle"),
                 picture: pic("picture"),
                 background: pic("background-image"),
+                position: get("picture-position"),
             });
         }
         match tab {
