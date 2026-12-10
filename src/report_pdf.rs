@@ -61,6 +61,11 @@ pub enum Block {
     Slide {
         layout: Option<String>,
         subtitle: Option<String>,
+        /// #1522: `picture=` (its layout's picture placeholder) and
+        /// `background-image=` (behind the slide), as `data:` URIs read
+        /// from the report's `assets/`
+        picture: Option<String>,
+        background: Option<String>,
     },
 }
 
@@ -85,6 +90,9 @@ pub struct Doc {
     /// `-- @reference-doc` (#1506 P2): the PowerPoint template's file
     /// name, read by the host from the report's folder; empty for none.
     pub reference_doc: String,
+    /// The template's bytes (#1525), set by a host that read the
+    /// `reference-doc`: the PDF slides and the Reports page take its look.
+    pub template: Option<Vec<u8>>,
 }
 
 /// A theme's colours as `RRGGBB` and its font family (#1506).
@@ -112,13 +120,35 @@ impl Doc {
             .blocks
             .iter()
             .any(|b| matches!(b, Block::Part(_) | Block::Appendix(_)));
+        // #1521/#1525: a heading's slide attributes, for the slides
+        let mut slide: Option<Value> = None;
+        let with_slide = |mut v: Value, slide: &mut Option<Value>| {
+            if let Some(sl) = slide.take() {
+                v["slide"] = sl;
+            }
+            v
+        };
         for b in &self.blocks {
             let v = match b {
                 // for the slides in PowerPoint only
-                Block::SpeakerNotes(_) | Block::Slide { .. } => continue,
-                Block::Part(t) => json!({"t": "part", "text": t}),
-                Block::Section(t) if !parts => json!({"t": "part", "text": t}),
-                Block::Section(t) => json!({"t": "section", "text": t}),
+                Block::SpeakerNotes(_) => continue,
+                Block::Slide {
+                    layout,
+                    subtitle,
+                    picture,
+                    background,
+                } => {
+                    slide = Some(json!({
+                        "layout": layout.as_deref().map(|l| l.trim().to_lowercase()),
+                        "subtitle": subtitle, "picture": picture, "background": background,
+                    }));
+                    continue;
+                }
+                Block::Part(t) => with_slide(json!({"t": "part", "text": t}), &mut slide),
+                Block::Section(t) if !parts => {
+                    with_slide(json!({"t": "part", "text": t}), &mut slide)
+                }
+                Block::Section(t) => with_slide(json!({"t": "section", "text": t}), &mut slide),
                 Block::Prose(title, nodes) => {
                     json!({"t": "prose", "title": title, "c": shape_nodes(nodes)})
                 }
@@ -145,7 +175,10 @@ impl Doc {
                     "rows": text.rows, "totals": text.totals, "name": name,
                 }),
                 Block::Note(t) => json!({"t": "note", "text": t}),
-                Block::Appendix(t) => json!({"t": "part", "text": t, "appendix": true}),
+                Block::Appendix(t) => with_slide(
+                    json!({"t": "part", "text": t, "appendix": true}),
+                    &mut slide,
+                ),
                 Block::Callout { kind, title, nodes } => {
                     json!({"t": "callout", "kind": kind, "title": title, "c": nodes})
                 }
@@ -405,7 +438,8 @@ fn element(tag: &str, attrs: serde_json::Map<String, Value>, c: Vec<Value>) -> V
     vec![Value::Object(m)]
 }
 
-/// The attributes the template reads: `href`, `alt`, and a cell's
+/// The attributes the template reads: `href`, `alt`, an image's `data:`
+/// `src`, and a cell's
 /// `text-align` as `align`.
 fn attributes(s: &str) -> serde_json::Map<String, Value> {
     let mut m = serde_json::Map::new();
@@ -421,6 +455,10 @@ fn attributes(s: &str) -> serde_json::Map<String, Value> {
         let val = unescape(&after[..end]);
         match key {
             "href" | "alt" => {
+                m.insert(key.into(), Value::String(val));
+            }
+            // #1522: a picture inlined from the report's assets/ (slides)
+            "src" if val.starts_with("data:image/") => {
                 m.insert(key.into(), Value::String(val));
             }
             // #1479 P3: a ```{=typst} block, raw Typst for the template
@@ -482,10 +520,60 @@ fn unescape(s: &str) -> String {
 #[cfg(feature = "pdf")]
 const TEMPLATE: &str = include_str!("report.typ");
 
+/// What Typst reads for `doc`: `/doc.json` (with the template's design on
+/// slides, #1525), the charts, and the files the design and the pictures
+/// need — each `data:` picture as `/img-N.ext`.
+#[cfg(feature = "pdf")]
+type TypstInput = (Value, Vec<String>, Vec<(String, Vec<u8>)>);
+
+#[cfg(feature = "pdf")]
+fn typst_input(doc: &Doc) -> TypstInput {
+    let mut json = doc.json();
+    let mut files = Vec::new();
+    if doc.slides {
+        if let Some(d) = doc
+            .template
+            .as_deref()
+            .and_then(|t| crate::report_pptx::slide_design(t).ok())
+        {
+            json["design"] = d.json;
+            files = d.files;
+        }
+    }
+    data_images(&mut json, &mut files);
+    (json, doc.figures(), files)
+}
+
+/// Each `data:image/…` string under `v` as a file `/img-N.ext` (#1522):
+/// Typst reads pictures from files.
+#[cfg(feature = "pdf")]
+fn data_images(v: &mut Value, files: &mut Vec<(String, Vec<u8>)>) {
+    match v {
+        Value::String(s) if s.starts_with("data:image/") => {
+            if let Some((mime, bytes)) = crate::image::decode_data_uri(s) {
+                let ext = match mime.as_str() {
+                    "image/jpeg" | "image/jpg" => "jpg",
+                    "image/gif" => "gif",
+                    "image/svg+xml" => "svg",
+                    "image/webp" => "webp",
+                    _ => "png",
+                };
+                let name = format!("/img-{}.{ext}", files.len() + 1);
+                files.push((name.clone(), bytes));
+                *s = name;
+            }
+        }
+        Value::Object(m) => m.values_mut().for_each(|x| data_images(x, files)),
+        Value::Array(a) => a.iter_mut().for_each(|x| data_images(x, files)),
+        _ => {}
+    }
+}
+
 /// Typeset `doc` as a PDF, in-process; the error lists Typst's messages.
 #[cfg(feature = "pdf")]
 pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
-    pdf_json(&doc.json(), &doc.figures())
+    let (json, figures, files) = typst_input(doc);
+    pdf_with(&json, &figures, &files)
 }
 
 /// [`pdf`] from a document already as data: [`Doc::json`] and
@@ -493,7 +581,16 @@ pub fn pdf(doc: &Doc) -> Result<Vec<u8>, String> {
 /// loaded wasm module typesets them).
 #[cfg(feature = "pdf")]
 pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
-    let out = typeset(doc, figures)?;
+    pdf_with(doc, figures, &[])
+}
+
+#[cfg(feature = "pdf")]
+fn pdf_with(
+    doc: &Value,
+    figures: &[String],
+    files: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>, String> {
+    let out = typeset(doc, figures, files)?;
     let pdf = typst_pdf::pdf(&out, &typst_pdf::PdfOptions::default())
         .map_err(|e| format!("PDF: {}", messages(&e)))?;
     forget_old();
@@ -506,8 +603,8 @@ pub fn pdf_json(doc: &Value, figures: &[String]) -> Result<Vec<u8>, String> {
 pub fn svg_pages(doc: &Doc) -> Result<Pages, String> {
     use typst::foundations::{Label, Selector};
     use typst::introspection::{Introspector, MetadataElem};
-    let json = doc.json();
-    let out = typeset(&json, &doc.figures())?;
+    let (json, figures, files) = typst_input(doc);
+    let out = typeset(&json, &figures, &files)?;
     let opts = typst_svg::SvgOptions::default();
     let svgs = out
         .pages()
@@ -1104,8 +1201,8 @@ fn layout_of(doc: &Value, out: &typst_layout::PagedDocument) -> Layout {
 /// --layout`.
 #[cfg(feature = "pdf")]
 pub fn layout(doc: &Doc) -> Result<Layout, String> {
-    let json = doc.json();
-    let out = typeset(&json, &doc.figures())?;
+    let (json, figures, files) = typst_input(doc);
+    let out = typeset(&json, &figures, &files)?;
     let lay = layout_of(&json, &out);
     forget_old();
     Ok(lay)
@@ -1158,15 +1255,19 @@ fn shared() -> &'static Shared {
 /// is named — `typesetting: raw Typst block 2: …` — as Typst's own
 /// position is in `eval`'s text, not the report's (#1479 P5).
 #[cfg(feature = "pdf")]
-fn typeset(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDocument, String> {
-    typeset_once(doc, figures).map_err(|e| {
+fn typeset(
+    doc: &Value,
+    figures: &[String],
+    files: &[(String, Vec<u8>)],
+) -> Result<typst_layout::PagedDocument, String> {
+    typeset_once(doc, figures, files).map_err(|e| {
         let mut raws = Vec::new();
         raw_blocks(&doc["blocks"], &mut raws);
         for (k, node) in raws.into_iter().enumerate() {
             let mut alone = doc.clone();
             alone["blocks"] = json!([{"t": "prose", "title": null, "c": [node]}]);
             alone["parts"] = json!(0);
-            if let Err(m) = typeset_once(&alone, &[]) {
+            if let Err(m) = typeset_once(&alone, &[], &[]) {
                 let m = m.trim_start_matches("typesetting: ");
                 return format!("typesetting: raw Typst block {}: {m}", k + 1);
             }
@@ -1191,7 +1292,11 @@ fn raw_blocks(v: &Value, out: &mut Vec<Value>) {
 /// Lay the document out: the template, `/doc.json` and `/fig-N.svg`, nothing
 /// else (no file system, no network, no system fonts).
 #[cfg(feature = "pdf")]
-fn typeset_once(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDocument, String> {
+fn typeset_once(
+    doc: &Value,
+    figures: &[String],
+    extra: &[(String, Vec<u8>)],
+) -> Result<typst_layout::PagedDocument, String> {
     use typst::diag::{FileError, FileResult};
     use typst::foundations::{Bytes, Datetime, Duration};
     use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -1249,6 +1354,9 @@ fn typeset_once(doc: &Value, figures: &[String]) -> Result<typst_layout::PagedDo
             id(&format!("/fig-{}.svg", k + 1)),
             Bytes::from_string(svg.clone()),
         ));
+    }
+    for (name, b) in extra {
+        files.push((id(name), Bytes::new(b.clone())));
     }
     let world = W {
         shared: shared(),
@@ -1541,6 +1649,61 @@ mod tests {
 
     /// A whole report typesets: parts, prose with a link to a figure and
     /// one to a figure it lacks, a titled chart, KPI tiles and a table long
+    /// #1525: slides with a template take its size and layouts — a page per
+    /// slide, the heading's slide attributes on its mark, pictures as files.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn slides_in_a_templates_look() {
+        let png = crate::host::app_brand::data_uri(
+            "image/png",
+            &resvg::tiny_skia::Pixmap::new(4, 2)
+                .unwrap()
+                .encode_png()
+                .unwrap(),
+        );
+        let doc = Doc {
+            title: "Deck".into(),
+            date: Some("2026-12-10".into()),
+            slides: true,
+            lang: "en".into(),
+            template: Some(include_bytes!("../tests/fixtures/report/brand.potx").to_vec()),
+            blocks: vec![
+                Block::Slide {
+                    layout: Some("Section Header".into()),
+                    subtitle: Some("Why".into()),
+                    picture: None,
+                    background: Some(png.clone()),
+                },
+                Block::Part("Intro".into()),
+                Block::Part("Findings".into()),
+                Block::Prose(None, html_nodes("<p>Calls help.</p>")),
+            ],
+            ..Default::default()
+        };
+        let (json, _, files) = typst_input(&doc);
+        assert_eq!(json["design"]["w"], 10.0, "the template's 4:3 size");
+        assert_eq!(json["design"]["title"], "title slide");
+        assert!(json["design"]["layouts"]["section header"]["ph"]["title"].is_object());
+        assert_eq!(json["blocks"][0]["slide"]["layout"], "section header");
+        assert_eq!(json["blocks"][0]["slide"]["background"], "/img-1.png");
+        assert!(json["blocks"][1].get("slide").is_none());
+        assert!(files.iter().any(|(n, _)| n == "/img-1.png"));
+        let pages = svg_pages(&doc).expect("pages");
+        assert_eq!(pages.svgs.len(), 3, "the title slide and a slide per part");
+        assert!(
+            pages.svgs[0].contains("width=\"720pt\""),
+            "{}",
+            &pages.svgs[0][..200]
+        );
+        // without a template: the built-in 16:9 slides
+        let plain = Doc {
+            template: None,
+            ..doc
+        };
+        assert!(typst_input(&plain).0.get("design").is_none());
+        assert!(!svg_pages(&plain).unwrap().svgs[0].contains("width=\"720pt\""));
+    }
+
     /// enough to break across pages.
     #[cfg(feature = "pdf")]
     #[test]

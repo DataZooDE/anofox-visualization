@@ -290,6 +290,17 @@ pub fn doc_from_results(
     results: &str,
     today: &str,
 ) -> Result<crate::report_pdf::Doc, String> {
+    doc_from_results_in(script, results, today, None)
+}
+
+/// [`doc_from_results`] with the report's `assets/` folder (#1522: a host
+/// that has the report's folder, `dashboard edit`, inlines its pictures).
+pub fn doc_from_results_in(
+    script: &str,
+    results: &str,
+    today: &str,
+    asset_root: Option<std::path::PathBuf>,
+) -> Result<crate::report_pdf::Doc, String> {
     struct Replay(serde_json::Map<String, serde_json::Value>);
     impl DataProvider for Replay {
         fn execute(&mut self, _sql: &str) -> Result<(), String> {
@@ -305,7 +316,11 @@ pub fn doc_from_results(
         }
     }
     let results = serde_json::from_str(results).unwrap_or_default();
-    let mut doc = render_dashboard_doc(script, &mut Replay(results), &DashboardOptions::default())?;
+    let o = DashboardOptions {
+        asset_root,
+        ..Default::default()
+    };
+    let mut doc = render_dashboard_doc(script, &mut Replay(results), &o)?;
     if doc
         .date
         .as_deref()
@@ -483,9 +498,14 @@ pub fn render_dashboard_doc(
         if let (Some(a), Some(_)) = (&panel.slide, &tab) {
             let a = crate::shapes::attrs(a);
             let get = |k: &str| a.get(k).map(str::to_string).filter(|v| !v.is_empty());
+            // #1522: pictures from the report's assets/, as data: URIs
+            let root = opts.asset_root.as_deref();
+            let pic = |k: &str| get(k).and_then(|src| image_href(&src, root));
             doc.blocks.push(Block::Slide {
                 layout: get("layout"),
                 subtitle: get("subtitle"),
+                picture: pic("picture"),
+                background: pic("background-image"),
             });
         }
         match tab {
