@@ -4165,11 +4165,20 @@ fn edit_typeset(req: Request, st: &EditFile, what: &str, b: &serde_json::Value) 
     }
     #[cfg(feature = "pdf")]
     {
-        let doc = match crate::dashboard::doc_from_results(&s("script"), &s("results"), &s("today"))
-        {
+        let assets = crate::image::canonical_assets_dir(&st.dir);
+        let mut doc = match crate::dashboard::doc_from_results_in(
+            &s("script"),
+            &s("results"),
+            &s("today"),
+            assets,
+        ) {
             Ok(d) => d,
             Err(e) => return text(req, 422, &e),
         };
+        // #1525: slides in the template's look, read from the report's folder
+        if doc.slides && crate::report::reference_doc_ok(&doc.reference_doc) {
+            doc.template = edit_folder_read(&st.dir, &doc.reference_doc).ok();
+        }
         return match what {
             "pages" => match crate::report_pdf::svg_pages(&doc) {
                 Ok(p) => edit_json(req, 200, p.json()),

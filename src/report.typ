@@ -8,6 +8,16 @@
 #let rule = luma(200)
 // #1479 P4: slides — 16:9, a title slide, a slide per part and section
 #let slides = doc.at("slides", default: false)
+// #1525: slides in a company template's look (/doc.json's design, from its
+// reference-doc): its size, content area, layouts and placeholders
+#let design = doc.at("design", default: none)
+#let tpl = slides and design != none
+#let dsg(k, d) = if tpl { design.at(k, default: d) } else { d }
+#let frame = dsg("frame", (x: 0.6, top: 1.0, w: 12.1, bottom: 7.0))
+#let (dw, dh) = (dsg("w", 13.333), dsg("h", 7.5))
+#let theme = dsg("theme", (:))
+#let hex(c, d) = if c == none { d } else { rgb("#" + c) }
+#let ink-tpl = hex(theme.at("dk1", default: none), black)
 
 #set document(title: doc.title, author: if doc.author == none { () } else { doc.author })
 #set text(font: "Libertinus Serif", size: 10.5pt, lang: doc.lang, hyphenate: true)
@@ -67,11 +77,93 @@
 #set par(justify: false, leading: 0.7em) if slides
 #set heading(numbering: none) if slides
 // every part and section starts a slide (the first after the title slide)
-#show heading: it => if slides {
+#show heading: it => if tpl {
+  // the title is drawn in the layout's title placeholder (tpl-front)
+  none
+} else if slides {
   pagebreak(weak: true)
   set text(size: if it.level == 1 { 28pt } else { 22pt })
   block(below: 0.8em, it.body)
 } else { it }
+
+// ---- #1525: the template's look, per slide ----
+#let lay(name) = {
+  let ls = dsg("layouts", (:))
+  let empty = (bg: none, items: (), ph: (pic: ()))
+  if name != none and name in ls { ls.at(name) } else { ls.at(dsg("content", ""), default: empty) }
+}
+// a picture cropped as PowerPoint crops it (l, t, r, b: fractions)
+#let crop-img(src, w, h, crop) = {
+  let (l, t, r, b) = crop
+  let (fw, fh) = (w / calc.max(0.01, 1 - l - r), h / calc.max(0.01, 1 - t - b))
+  box(width: w * 1in, height: h * 1in, clip: true,
+    place(top + left, dx: -l * fw * 1in, dy: -t * fh * 1in, image(src, width: fw * 1in, height: fh * 1in, fit: "stretch")))
+}
+#let at-in(it, body) = place(top + left, dx: it.x * 1in, dy: it.y * 1in, body)
+#let cover(src, w, h) = box(width: w * 1in, height: h * 1in, clip: true, image(src, width: 100%, height: 100%, fit: "cover"))
+#let ph-text(p, body) = at-in(p, box(width: p.w * 1in, height: p.h * 1in,
+  align(if p.anchor == "ctr" { horizon } else if p.anchor == "b" { bottom } else { top },
+    text(font: sans, size: p.size * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), body))))
+// the slide this page shows: its <rp-slide> mark (the last at or before the
+// page), whether the page continues it, and its number among the slides on
+// its layout
+#let slide-now() = {
+  let p = here().page()
+  let ms = query(<rp-slide>).filter(m => m.location().page() <= p)
+  if ms.len() == 0 { return none }
+  let m = ms.last()
+  let n = query(<rp-slide>).filter(x => x.value.layout == m.value.layout and x.location().page() <= m.location().page()).len()
+  (v: m.value, cont: m.location().page() < p, n: n)
+}
+#let tpl-back() = {
+  let s = slide-now()
+  if s == none { return }
+  let l = lay(s.v.layout)
+  if l.bg != none { place(rect(width: 100%, height: 100%, fill: hex(l.bg, white))) }
+  for it in l.items {
+    if it.t == "rect" { at-in(it, rect(width: it.w * 1in, height: it.h * 1in, fill: hex(it.fill, white), radius: if it.round { calc.min(it.w, it.h) * 0.15in } else { 0pt })) }
+    else { at-in(it, crop-img(it.src, it.w, it.h, it.crop)) }
+  }
+  if s.cont { return }
+  if s.v.background != none { place(cover(s.v.background, dw, dh)) }
+  let pics = l.ph.at("pic", default: ())
+  if s.v.picture != none and pics.len() > 0 { let p = pics.at(0); at-in(p, cover(s.v.picture, p.w, p.h)) }
+}
+#let tpl-front() = {
+  let s = slide-now()
+  if s == none { return }
+  let ph = lay(s.v.layout).ph
+  if "title" in ph { ph-text(ph.title, if s.cont { s.v.title + " (cont.)" } else { s.v.title }) }
+  if s.cont { return }
+  let sub = s.v.subtitle
+  if sub != none {
+    if "subtitle" in ph { ph-text(ph.subtitle, sub) } else if "body" in ph { ph-text(ph.body, sub) }
+  }
+  if "number" in ph and s.v.kind == "slide" { ph-text(ph.number, (if s.n < 10 { "0" } else { "" }) + str(s.n)) }
+  if "date" in ph and s.v.date != none { ph-text(ph.date, s.v.date) }
+}
+#set page(
+  width: dw * 1in, height: dh * 1in,
+  margin: (left: frame.x * 1in, right: (dw - frame.x - frame.w) * 1in, top: frame.top * 1in, bottom: (dh - frame.bottom) * 1in),
+  fill: white, header: none, footer: none,
+  background: context tpl-back(), foreground: context tpl-front(),
+) if tpl
+#set text(size: 16pt, fill: ink-tpl) if tpl
+// a chart or picture fits what is left of the slide
+#let fig-h = if tpl { (frame.bottom - frame.top) * 0.85in } else { 10.5cm }
+// a slide on its layout: the mark the page's background and foreground
+// read, the title and subtitle in the flow when the layout has no place
+// for them, a picture without a picture placeholder in the flow
+#let tpl-slide(b) = {
+  let sl = b.at("slide", default: none)
+  let get(k) = if sl == none { none } else { sl.at(k, default: none) }
+  let name = if get("layout") != none and get("layout") in dsg("layouts", (:)) { get("layout") } else { dsg("content", "") }
+  [#metadata((kind: "slide", layout: name, title: b.text, subtitle: get("subtitle"), picture: get("picture"), background: get("background"), date: none)) <rp-slide>]
+  let ph = lay(name).ph
+  if not ("title" in ph) { block(below: 0.6em, text(font: sans, size: 24pt, weight: "bold", b.text)) }
+  if get("subtitle") != none and not ("subtitle" in ph or "body" in ph) { par(get("subtitle")) }
+  if get("picture") != none and ph.at("pic", default: ()).len() == 0 { image(get("picture"), width: 100%, height: fig-h, fit: "contain") }
+}
 
 // ---- inline nodes: a string is text, else {t, c, href?, alt?} ----
 #let inl(n) = {
@@ -85,7 +177,11 @@
   else if t == "sub" { sub(c) }
   else if t == "br" { linebreak() }
   else if t == "code" { raw(n.c.filter(x => type(x) == str).join(default: "")) }
-  else if t == "img" { emph(n.at("alt", default: "")) }
+  else if t == "img" {
+    // #1522: a picture from the report's assets/ (as a file), else its alt text
+    let src = n.at("src", default: none)
+    if src != none and src.starts-with("/img-") { image(src, width: 100%, height: if slides { fig-h } else { auto }, fit: "contain") } else { emph(n.at("alt", default: "")) }
+  }
   else if t == "a" {
     let href = n.at("href", default: "")
     if href.starts-with("#fig-") or href.starts-with("#tbl-") {
@@ -132,7 +228,7 @@
 }
 
 // ---- boxes and arrows (#1516): ```{=shapes}, places as fractions of the page ----
-#let look = doc.at("look", default: (:))
+#let look = if tpl { design.at("look", default: (:)) } else { doc.at("look", default: (:)) }
 // a theme name (the report's look, else a plain default) or RRGGBB
 #let theme-default = (accent: "1D4ED8", ink: "1F2937", muted: "6B7280", card: "F3F4F6", bg: "FFFFFF", line: "D1D5DB", heading: "111827", success: "15803D", warning: "B45309")
 #let shape-colour(c, dflt) = {
@@ -148,7 +244,7 @@
 #let draw-shapes(n, inline) = context {
   let (W, H) = (page.width, page.height)
   // the content area's corner (the margins of the slides / pages above)
-  let (mx, my) = if slides { (1.7cm, 1.3cm) } else { (2.5cm, 2.6cm) }
+  let (mx, my) = if tpl { (frame.x * 1in, frame.top * 1in) } else if slides { (1.7cm, 1.3cm) } else { (2.5cm, 2.6cm) }
   let y0 = here().position().y
   let free = n.shapes.filter(s => s.x == none or s.y == none)
   let k-n = calc.max(free.len(), 1)
@@ -228,7 +324,15 @@
 }
 
 // ---- the title block (on slides: the title slide) ----
-#if slides {
+#if tpl {
+  // the template's title slide: the title, subtitle and date in its
+  // placeholders (the date in its own when it has one)
+  let has-date = "date" in lay(design.title).ph
+  let by = (doc.author, if has-date { none } else { doc.date }).filter(x => x != none)
+  let sub = (doc.description, if by.len() > 0 { by.join(" · ") } else { none }).filter(x => x != none)
+  [#metadata((kind: "title", layout: design.title, title: doc.title, subtitle: if sub.len() > 0 { sub.join(linebreak()) } else { none }, picture: none, background: none, date: if has-date { doc.date } else { none })) <rp-slide>]
+  if not ("title" in lay(design.title).ph) { text(size: 30pt, weight: "bold", doc.title) }
+} else if slides {
   set par(justify: false)
   v(1fr)
   text(size: 36pt, weight: "semibold", doc.title)
@@ -287,11 +391,17 @@
   if b.t == "part" {
     in-appendix = b.at("appendix", default: false)
     set heading(numbering: none) if in-appendix
-    heading(level: 1, b.text); [#metadata(b.text) <rp-mark>]; box-mark(i, "end")
+    if tpl { pagebreak() }
+    heading(level: 1, b.text); [#metadata(b.text) <rp-mark>]
+    if tpl { tpl-slide(b) }
+    box-mark(i, "end")
   }
   else if b.t == "section" {
     set heading(numbering: none) if in-appendix
-    heading(level: 2, b.text); [#metadata(b.text) <rp-mark>]; box-mark(i, "end")
+    if tpl { pagebreak() }
+    heading(level: 2, b.text); [#metadata(b.text) <rp-mark>]
+    if tpl { tpl-slide(b) }
+    box-mark(i, "end")
   }
   else if b.t == "callout" {
     // #1468 R5: a tinted box with a bar on the left, as in the app
@@ -322,7 +432,7 @@
   else if b.t == "figure" {
     let body = block(width: 100%, breakable: false, above: 1em, below: 1.2em, {
       // on a slide the chart fits what is left of it
-      if slides { image(b.src, width: 100%, height: 10.5cm, fit: "contain") } else { image(b.src, width: 100%) }
+      if slides { image(b.src, width: 100%, height: fig-h, fit: "contain") } else { image(b.src, width: 100%) }
       if b.caption.len() > 0 {
         v(-0.3em)
         set text(font: sans, size: if slides { 12pt } else { 8.5pt }, fill: muted)

@@ -2220,6 +2220,343 @@ fn ph_details(xml: &str) -> Vec<PhDetail> {
         .collect()
 }
 
+/// A company template's look for the Typst slides (#1525): the slide
+/// size, the content area, the theme's colours and, per layout (by its
+/// name, lower case), its background, its rectangles and pictures and its
+/// placeholders' places and type — as `/design.json` data, the pictures as
+/// files (`/tpl/…`).
+pub struct Design {
+    pub json: Value,
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+pub fn slide_design(template: &[u8]) -> Result<Design, String> {
+    use serde_json::json;
+    let t = Template::read(template)?;
+    let text = |name: &str| {
+        t.parts
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+    };
+    let pres = text("ppt/presentation.xml").unwrap_or_default();
+    let size = start_tag(&pres, "p:sldSz");
+    let num = |k: &str| {
+        size.and_then(|t| attr(t, k))
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / EMU)
+    };
+    let (w, h) = (num("cx").unwrap_or(W), num("cy").unwrap_or(H));
+    // a part's relationships: rId → part name
+    let rels_of = |part: &str| -> Vec<(String, String)> {
+        let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
+        text(&format!("{dir}/_rels/{file}.rels"))
+            .map(|r| {
+                elements(&r, "Relationship")
+                    .filter_map(|el| {
+                        let id = attr(el, "Id")?.to_string();
+                        let target = attr(el, "Target")?;
+                        Some((id, resolve_part(dir, target)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut media = |part: &str| -> Option<String> {
+        let name = format!("/tpl/{}", part.trim_start_matches("ppt/"));
+        if !files.iter().any(|(n, _)| *n == name) {
+            let (_, d) = t.parts.iter().find(|(n, _)| n == part)?;
+            files.push((name.clone(), d.clone()));
+        }
+        Some(name)
+    };
+
+    // the master of the content layout, and its theme
+    let master_part = rels_of(&format!("ppt/slideLayouts/{}", t.content_layout))
+        .into_iter()
+        .find(|(_, p)| p.contains("slideMasters/"))
+        .map(|(_, p)| p)
+        .unwrap_or_else(|| "ppt/slideMasters/slideMaster1.xml".into());
+    let master = text(&master_part).unwrap_or_default();
+    let theme_xml = rels_of(&master_part)
+        .into_iter()
+        .find(|(_, p)| p.contains("theme/"))
+        .and_then(|(_, p)| text(&p))
+        .unwrap_or_default();
+    let mut theme = serde_json::Map::new();
+    if let Some((a, b)) = element_at(&theme_xml, "a:clrScheme", 0) {
+        let scheme = &theme_xml[a..b];
+        for k in [
+            "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
+            "accent6",
+        ] {
+            let v = element_at(scheme, &format!("a:{k}"), 0).and_then(|(a, b)| {
+                let el = &scheme[a..b];
+                start_tag(el, "a:srgbClr")
+                    .and_then(|t| attr(t, "val"))
+                    .or_else(|| start_tag(el, "a:sysClr").and_then(|t| attr(t, "lastClr")))
+                    .map(str::to_string)
+            });
+            if let Some(v) = v {
+                theme.insert(k.into(), Value::String(v));
+            }
+        }
+    }
+    let colour = |el: &str| -> Option<String> {
+        let (a, b) = element_at(el, "a:solidFill", 0)?;
+        let f = &el[a..b];
+        if let Some(v) = start_tag(f, "a:srgbClr").and_then(|t| attr(t, "val")) {
+            return Some(v.to_string());
+        }
+        let name = start_tag(f, "a:schemeClr").and_then(|t| attr(t, "val"))?;
+        let key = match name {
+            "bg1" => "lt1",
+            "tx1" => "dk1",
+            "bg2" => "lt2",
+            "tx2" => "dk2",
+            n => n,
+        };
+        theme.get(key).and_then(Value::as_str).map(str::to_string)
+    };
+    let background = |xml: &str| -> Option<String> {
+        let (a, b) = element_at(xml, "p:bg", 0)?;
+        colour(&xml[a..b])
+    };
+    let rect_of = |sp: &str| -> Option<Rect> {
+        let (a, b) = element_at(sp, "a:xfrm", 0)?;
+        let x = &sp[a..b];
+        let n = |t: Option<&str>, k: &str| Some(attr(t?, k)?.parse::<f64>().ok()? / EMU);
+        let (off, ext) = (start_tag(x, "a:off"), start_tag(x, "a:ext"));
+        Some((n(off, "x")?, n(off, "y")?, n(ext, "cx")?, n(ext, "cy")?))
+    };
+    // the shapes a layout or master draws: filled rectangles and pictures
+    // (groups left out)
+    let mut drawn = |xml: &str, part: &str| -> Vec<Value> {
+        let rels = rels_of(part);
+        let tree = element_at(xml, "p:spTree", 0)
+            .map(|(a, b)| retain(&xml[a..b], "p:grpSp", |_| false))
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        let mut from = 0;
+        loop {
+            let sp = element_at(&tree, "p:sp", from);
+            let pic = element_at(&tree, "p:pic", from);
+            let (at, end, is_pic) = match (sp, pic) {
+                (Some(a), Some(b)) if b.0 < a.0 => (b.0, b.1, true),
+                (Some(a), _) => (a.0, a.1, false),
+                (None, Some(b)) => (b.0, b.1, true),
+                (None, None) => break,
+            };
+            from = end;
+            let el = &tree[at..end];
+            if start_tag(el, "p:ph").is_some() {
+                continue;
+            }
+            let Some((x, y, w, h)) = rect_of(el) else {
+                continue;
+            };
+            if is_pic {
+                let Some(src) = start_tag(el, "a:blip")
+                    .and_then(|t| attr(t, "r:embed"))
+                    .and_then(|id| rels.iter().find(|(i, _)| i == id))
+                    .and_then(|(_, p)| media(p))
+                else {
+                    continue;
+                };
+                let crop = start_tag(el, "a:srcRect")
+                    .map(|t| {
+                        ["l", "t", "r", "b"].map(|k| {
+                            attr(t, k)
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .unwrap_or(0.0)
+                                / 100_000.0
+                        })
+                    })
+                    .unwrap_or([0.0; 4]);
+                out.push(
+                    json!({"t": "img", "x": x, "y": y, "w": w, "h": h, "src": src, "crop": crop}),
+                );
+            } else if let Some(fill) =
+                element_at(el, "p:spPr", 0).and_then(|(a, b)| colour(&el[a..b]))
+            {
+                let geom = start_tag(el, "a:prstGeom")
+                    .and_then(|t| attr(t, "prst"))
+                    .unwrap_or("rect");
+                out.push(json!({"t": "rect", "x": x, "y": y, "w": w, "h": h, "fill": fill, "round": geom == "roundRect"}));
+            }
+        }
+        out
+    };
+    // a text style: the first level's size, weight and colour
+    let style = |xml: &str, tag: &str| -> (Option<f64>, Option<bool>, Option<String>) {
+        let Some((a, b)) = element_at(xml, tag, 0) else {
+            return (None, None, None);
+        };
+        let s = &xml[a..b];
+        let lvl = element_at(s, "a:lvl1pPr", 0).map_or(s, |(a, b)| &s[a..b]);
+        let d = start_tag(lvl, "a:defRPr");
+        (
+            d.and_then(|t| attr(t, "sz"))
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|v| v / 100.0),
+            d.and_then(|t| attr(t, "b")).map(|v| v == "1"),
+            element_at(lvl, "a:defRPr", 0).and_then(|(a, b)| colour(&lvl[a..b])),
+        )
+    };
+    let master_title = style(&master, "p:titleStyle");
+    let master_body = style(&master, "p:bodyStyle");
+    let master_phs: Vec<(String, String, Option<Rect>)> = placeholders(&master);
+    let master_bg = background(&master);
+    let master_items = drawn(&master, &master_part);
+
+    let mut layouts = serde_json::Map::new();
+    for l in &t.layouts {
+        let part = format!("ppt/slideLayouts/{}", l.file);
+        let show_master =
+            start_tag(&l.xml, "p:sldLayout").and_then(|t| attr(t, "showMasterSp")) != Some("0");
+        let mut items = if show_master {
+            master_items.clone()
+        } else {
+            Vec::new()
+        };
+        items.extend(drawn(&l.xml, &part));
+        let mut ph = serde_json::Map::new();
+        let mut pics = Vec::new();
+        for sp in elements(&l.xml, "p:sp") {
+            let Some(tag) = start_tag(sp, "p:ph") else {
+                continue;
+            };
+            let kind = attr(tag, "type").unwrap_or("obj");
+            let name = start_tag(sp, "p:cNvPr")
+                .and_then(|t| attr(t, "name"))
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let rect = rect_of(sp).or_else(|| {
+                master_phs
+                    .iter()
+                    .find(|m| m.0 == kind || (kind == "ctrTitle" && m.0 == "title"))
+                    .and_then(|m| m.2)
+            });
+            let Some((x, y, w, h)) = rect else { continue };
+            if kind == "pic" {
+                pics.push(json!({"x": x, "y": y, "w": w, "h": h}));
+                continue;
+            }
+            let (sz, b, c) = style(sp, "a:lstStyle");
+            let title = matches!(kind, "title" | "ctrTitle");
+            let m = if title { &master_title } else { &master_body };
+            let anchor = start_tag(sp, "a:bodyPr")
+                .and_then(|t| attr(t, "anchor"))
+                .unwrap_or("t");
+            let big = sz.is_some_and(|s| s >= 40.0);
+            let role = match kind {
+                "title" | "ctrTitle" => "title",
+                "subTitle" => "subtitle",
+                "dt" => "date",
+                "body" | "obj" if name.contains("number") || name.contains("nummer") || big => {
+                    "number"
+                }
+                // the first text placeholder takes a subtitle
+                "body" | "obj" if ph.contains_key("subtitle") || ph.contains_key("body") => {
+                    continue
+                }
+                "body" | "obj" => "body",
+                _ => continue,
+            };
+            if ph.contains_key(role) {
+                continue;
+            }
+            ph.insert(
+                role.into(),
+                json!({
+                    "x": x, "y": y, "w": w, "h": h,
+                    "size": sz.or(m.0).unwrap_or(if title { 28.0 } else { 16.0 }),
+                    "bold": b.or(m.1).unwrap_or(false),
+                    "color": c.or_else(|| m.2.clone()),
+                    "anchor": anchor,
+                }),
+            );
+        }
+        ph.insert("pic".into(), Value::Array(pics));
+        layouts.insert(
+            l.name.trim().to_lowercase(),
+            json!({"bg": background(&l.xml).or_else(|| master_bg.clone()), "items": items, "ph": ph}),
+        );
+    }
+    let name_of = |file: &str| {
+        t.layouts
+            .iter()
+            .find(|l| l.file == file)
+            .map(|l| l.name.trim().to_lowercase())
+            .unwrap_or_default()
+    };
+    // the boxes' theme colours (#1516), as the deck's template_look draws them
+    let tc = |k: &str, d: &str| {
+        theme
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or(d)
+            .to_string()
+    };
+    let (dk1, lt1, accent) = (
+        tc("dk1", "000000"),
+        tc("lt1", "FFFFFF"),
+        tc("accent1", "1D4ED8"),
+    );
+    let look = json!({
+        "accent": accent, "ink": dk1, "bg": lt1, "heading": tc("dk2", &dk1),
+        "card": mix(&accent, &lt1, 0.15), "muted": mix(&dk1, &lt1, 0.65), "line": mix(&dk1, &lt1, 0.25),
+    });
+    let f = t.frame;
+    Ok(Design {
+        json: json!({
+            "w": w, "h": h,
+            "frame": {"x": f.x, "top": f.top, "w": f.bw, "bottom": f.bottom},
+            "theme": theme,
+            "look": look,
+            "title": name_of(&t.title_layout),
+            "content": name_of(&t.content_layout),
+            "layouts": layouts,
+        }),
+        files,
+    })
+}
+
+/// `a` × `t` + `b` × (1 − `t`), colours as `RRGGBB`.
+fn mix(a: &str, b: &str, t: f64) -> String {
+    let ch = |c: &str, k: usize| {
+        u8::from_str_radix(c.get(k..k + 2).unwrap_or("00"), 16).unwrap_or(0) as f64
+    };
+    (0..3)
+        .map(|i| {
+            format!(
+                "{:02X}",
+                (ch(a, 2 * i) * t + ch(b, 2 * i) * (1.0 - t)).round() as u8
+            )
+        })
+        .collect()
+}
+
+/// A relationship's target as a part name: `../media/image1.png` from
+/// `ppt/slideLayouts` is `ppt/media/image1.png`.
+fn resolve_part(dir: &str, target: &str) -> String {
+    if let Some(abs) = target.strip_prefix('/') {
+        return abs.to_string();
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for seg in target.split('/') {
+        match seg {
+            ".." => {
+                parts.pop();
+            }
+            "." | "" => {}
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
 /// The files of a zip (stored or deflated), from its central directory.
 /// At most 2,000 files and 100 MB unpacked: a template, not an archive.
 fn unzip(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {

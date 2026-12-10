@@ -789,6 +789,11 @@ fn cmd_render(args: &[String]) {
             if !paper.is_empty() {
                 doc.paper = paper;
             }
+            // #1525: the PDF slides in the template's look
+            #[cfg(feature = "pdf")]
+            if doc.slides {
+                doc.template = template_of(&doc, Path::new(&path))?;
+            }
             let wrote = if is_doc {
                 Some(write_doc(&doc, &out, Path::new(&path)).map(|size| (doc.blocks.len(), size))?)
             } else {
