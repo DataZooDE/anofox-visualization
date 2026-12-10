@@ -412,6 +412,9 @@ struct Slide {
     layout: Option<String>,
     /// picture placeholders of its layout filled so far (#1522)
     pics_placed: usize,
+    /// the length of its shapes' start that lies behind the rest: the
+    /// background and placeholder pictures (#1522)
+    back: usize,
     /// speaker notes (P3, `::: notes`), each a block of lines
     notes: Vec<String>,
     /// #1516: its boxes so far — id, the shape's id in the slide, place
@@ -684,6 +687,7 @@ impl Deck {
             title_slide: false,
             layout: None,
             pics_placed: 0,
+            back: 0,
             notes: Vec::new(),
             boxes: Vec::new(),
             title: title.to_string(),
@@ -1156,6 +1160,7 @@ impl Deck {
         let sh = self.pic_xml(p.bytes, p.ext, &xfrm, &crop, "", "");
         if let Some(s) = self.slides.last_mut() {
             s.shapes.insert_str(0, &sh);
+            s.back += sh.len();
         }
     }
 
@@ -1184,8 +1189,10 @@ impl Deck {
                 let crop = cover_crop(p.w, p.h, w, h);
                 let ph = format!("<p:ph type=\"pic\" idx=\"{}\"/>", esc(&idx));
                 let sh = self.pic_xml(p.bytes, p.ext, "", &crop, &ph, alt);
+                // behind the slide's text, over its background
                 if let Some(s) = self.slides.last_mut() {
-                    s.shapes.push_str(&sh);
+                    s.shapes.insert_str(s.back, &sh);
+                    s.back += sh.len();
                     s.pics_placed += 1;
                 }
             }
@@ -1463,6 +1470,7 @@ impl Deck {
             title_slide: true,
             layout: None,
             pics_placed: 0,
+            back: 0,
             notes: Vec::new(),
             boxes: Vec::new(),
             title: doc.title.clone(),
@@ -2585,6 +2593,10 @@ mod tests {
         assert!(get("ppt/slides/_rels/slide2.xml.rels").contains("slideLayout9.xml"));
         let s2 = get("ppt/slides/slide2.xml");
         assert!(s2.contains("<p:ph type=\"pic\" idx=\"1\"/>"), "{s2}");
+        assert!(
+            s2.find("type=\"pic\"") < s2.find("type=\"title\""),
+            "the picture behind the text"
+        );
         assert!(
             s2.contains("<a:srcRect"),
             "a square picture in a wide frame is cropped"
