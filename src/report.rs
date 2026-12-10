@@ -303,17 +303,33 @@ fn callout_open(attrs: &str) -> Option<(&'static str, Option<String>)> {
 /// A heading's text without its `{…}` attributes, and whether they hold
 /// `.appendix` (#1468 R5): `Data {.appendix}` → ("Data", true).
 fn heading_attrs(t: &str) -> (String, bool) {
+    let (t, attrs) = split_heading(t);
+    let appendix = attrs.is_some_and(|a| a.split_whitespace().any(|w| w == ".appendix"));
+    (t, appendix)
+}
+
+/// A heading's text and its `{…}` attributes (without the braces).
+fn split_heading(t: &str) -> (String, Option<&str>) {
     let t = t.trim();
     match t.rfind(" {").filter(|_| t.ends_with('}')) {
-        Some(i) => {
-            let attrs = &t[i + 2..t.len() - 1];
-            (
-                t[..i].trim().to_string(),
-                attrs.split_whitespace().any(|w| w == ".appendix"),
-            )
-        }
-        None => (t.to_string(), false),
+        Some(i) => (t[..i].trim().to_string(), Some(&t[i + 2..t.len() - 1])),
+        None => (t.to_string(), None),
     }
+}
+
+/// A heading's slide attributes (#1521) as a `-- @slide {…}` line:
+/// `# Intro {layout="Section Header" subtitle="What to expect"}` → the
+/// template layout of the slide it starts and the slide's subtitle.
+fn slide_comment(t: &str) -> Option<String> {
+    let a = crate::shapes::attrs(split_heading(t).1?);
+    let kv: Vec<String> = ["layout", "subtitle"]
+        .into_iter()
+        .filter_map(|k| {
+            let v = a.get(k)?.replace(['"', '\n', '\r'], " ");
+            Some(format!("{k}=\"{}\"", v.trim()))
+        })
+        .collect();
+    (!kv.is_empty()).then(|| format!("-- @slide {{{}}}", kv.join(" ")))
 }
 
 fn blocks(body: &str) -> Vec<Block> {
@@ -758,12 +774,14 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             Block::Heading(1, t) => {
                 // #1468 R5: `# Data {.appendix}` → "Appendix A: Data", a part
                 // the typeset document doesn't number
+                let slide = slide_comment(&t);
                 let (t, appendix) = heading_attrs(&t);
                 if let Some(from) = app_from.take() {
                     app.extend(out.drain(from..));
                 }
                 if appendix {
                     app_from = Some(out.len());
+                    out.extend(slide);
                     let letter = (b'A' + appendices % 26) as char;
                     appendices += 1;
                     out.push("-- @appendix".into());
@@ -772,13 +790,17 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                         sql_text(&format!("Appendix {letter}: {t}"))
                     ));
                 } else {
+                    out.extend(slide);
                     out.push(format!("SELECT {}::TAB;", sql_text(&t)));
                 }
             }
-            Block::Heading(_, t) => out.push(format!(
-                "SELECT {}::SUBTAB;",
-                sql_text(&heading_attrs(&t).0)
-            )),
+            Block::Heading(_, t) => {
+                out.extend(slide_comment(&t));
+                out.push(format!(
+                    "SELECT {}::SUBTAB;",
+                    sql_text(&heading_attrs(&t).0)
+                ));
+            }
             Block::Callout(kind, title, text) => {
                 let text = crate::cite::mark(&text, &mut cites, &|k| bib.has(k), &mut warnings);
                 let text = footnote_refs(
@@ -1455,6 +1477,52 @@ Unknown @fig-nope here.
                 .any(|w| w.starts_with("report/bibliography: refs.bib")),
             "{:?}",
             c.warnings
+        );
+    }
+
+    /// #1521: a heading's `layout=` / `subtitle=` ride along as a
+    /// `-- @slide {…}` line on its ::TAB / ::SUBTAB, which the plan keeps.
+    #[test]
+    fn slide_layout_attributes() {
+        let md = "---\nformat: slides\n---\n# Intro {layout=\"Section Header\" subtitle=\"What to expect\"}\n## Part two {subtitle='Say \"hi\"'}\n# Plain {#p .x}\n# Back {.appendix layout=Closing}\n";
+        let c = md_to_dashboard(md);
+        assert!(
+            c.sql.contains("-- @slide {layout=\"Section Header\" subtitle=\"What to expect\"}\nSELECT 'Intro'::TAB;"),
+            "{}",
+            c.sql
+        );
+        assert!(
+            c.sql
+                .contains("-- @slide {subtitle=\"Say  hi\"}\nSELECT 'Part two'::SUBTAB;"),
+            "{}",
+            c.sql
+        );
+        assert!(c.sql.contains("SELECT 'Plain'::TAB;"), "{}", c.sql);
+        assert_eq!(c.sql.matches("@slide").count(), 3, "{}", c.sql);
+        assert!(
+            c.sql.contains(
+                "-- @slide {layout=\"Closing\"}\n-- @appendix\nSELECT 'Appendix A: Back'::TAB;"
+            ),
+            "{}",
+            c.sql
+        );
+        let slides: Vec<Option<String>> = crate::sql::plan(&c.sql)
+            .into_iter()
+            .filter(|p| {
+                p.roles
+                    .iter()
+                    .any(|(_, r)| matches!(r, crate::Role::Tab | crate::Role::SubTab))
+            })
+            .map(|p| p.slide)
+            .collect();
+        assert_eq!(
+            slides,
+            [
+                Some("{layout=\"Section Header\" subtitle=\"What to expect\"}".to_string()),
+                Some("{subtitle=\"Say  hi\"}".to_string()),
+                None,
+                Some("{layout=\"Closing\"}".to_string()),
+            ]
         );
     }
 

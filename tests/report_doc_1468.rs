@@ -104,6 +104,7 @@ fn a_script_reads_as_a_document() {
             Block::Callout { .. } => "callout",
             Block::Appendix(_) => "appendix",
             Block::SpeakerNotes(_) => "notes",
+            Block::Slide { .. } => "slide",
         })
         .collect();
     assert_eq!(

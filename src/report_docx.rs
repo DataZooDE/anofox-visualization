@@ -84,7 +84,7 @@ pub fn docx(doc: &Doc) -> Result<Vec<u8>, String> {
             }
             Block::Table { text, name } => w.table(text, name.as_deref()),
             Block::Note(t) => w.para("Note", "", &run(t, Fmt::default())),
-            Block::SpeakerNotes(_) => {}
+            Block::SpeakerNotes(_) | Block::Slide { .. } => {}
             Block::Callout { kind, title, nodes } => {
                 let (bar, fill) = match kind.as_str() {
                     "warning" => ("B45309", "FDF3E7"),

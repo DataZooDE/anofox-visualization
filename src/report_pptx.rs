@@ -95,7 +95,7 @@ fn item_of(b: &Block) -> String {
         Block::Note(_) => "note".into(),
         Block::Callout { title: Some(t), .. } => format!("callout “{t}”"),
         Block::Callout { .. } => "callout".into(),
-        Block::SpeakerNotes(_) => String::new(),
+        Block::SpeakerNotes(_) | Block::Slide { .. } => String::new(),
     }
 }
 
@@ -160,6 +160,9 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                 d.text_block(&[para(vec![run(t, false, true, false)], 0)], 11.0, None)
             }
             Block::SpeakerNotes(t) => d.speaker_notes(t),
+            Block::Slide { layout, subtitle } => {
+                d.next_slide = Some((layout.clone(), subtitle.clone()))
+            }
             Block::Callout { kind, title, nodes } => {
                 let mut paras = Vec::new();
                 if let Some(t) = title {
@@ -374,6 +377,9 @@ struct Slide {
     shapes: String,
     images: Vec<(String, Vec<u8>)>,
     title_slide: bool,
+    /// its template layout (#1521, a file in `ppt/slideLayouts/`), if not
+    /// the content layout
+    layout: Option<String>,
     /// speaker notes (P3, `::: notes`), each a block of lines
     notes: Vec<String>,
     /// #1516: its boxes so far — id, the shape's id in the slide, place
@@ -424,6 +430,10 @@ struct Deck {
     item: String,
     /// charts drawn smaller than their size to fit: (slide, item, share)
     shrunk: Vec<(usize, String, f64)>,
+    /// the next heading's slide (#1521): its layout name and subtitle
+    next_slide: Option<(Option<String>, Option<String>)>,
+    /// layouts asked for that the template lacks: (slide, name)
+    missing_layouts: Vec<(usize, String)>,
 }
 
 impl Deck {
@@ -441,6 +451,8 @@ impl Deck {
             pics: 0,
             item: String::new(),
             shrunk: Vec::new(),
+            next_slide: None,
+            missing_layouts: Vec::new(),
         }
     }
 
@@ -560,6 +572,7 @@ impl Deck {
             shapes,
             images: Vec::new(),
             title_slide: false,
+            layout: None,
             notes: Vec::new(),
             boxes: Vec::new(),
             title: title.to_string(),
@@ -583,6 +596,12 @@ impl Deck {
     }
 
     fn heading(&mut self, t: &str, part: bool) {
+        // #1521: a heading with a layout or subtitle starts its own slide
+        if let Some((layout, subtitle)) = self.next_slide.take() {
+            self.new_slide(t);
+            self.slide_layout(t, layout.as_deref(), subtitle.as_deref());
+            return;
+        }
         // a section right under its part's heading shares its slide
         if !part
             && self.fresh
@@ -600,6 +619,86 @@ impl Deck {
             return;
         }
         self.new_slide(t);
+    }
+
+    /// The new slide on the template layout `layout` (#1521, by name) with
+    /// its placeholders filled: the title, `subtitle` in the subtitle (or
+    /// body) placeholder, the slide's number among the slides on that
+    /// layout ("01", "02", …) in a number placeholder. Without the layout
+    /// (or a template) the subtitle is a line under the title.
+    fn slide_layout(&mut self, title: &str, layout: Option<&str>, subtitle: Option<&str>) {
+        let found = match (layout, &self.tpl) {
+            (Some(name), Some(t)) => {
+                let l = t
+                    .layouts
+                    .iter()
+                    .find(|l| l.name.trim().eq_ignore_ascii_case(name.trim()));
+                if l.is_none() {
+                    self.missing_layouts
+                        .push((self.slides.len(), name.trim().to_string()));
+                }
+                l.map(|l| (l.file.clone(), ph_details(&l.xml)))
+            }
+            _ => None,
+        };
+        let Some((file, phs)) = found else {
+            if let Some(sub) = subtitle.filter(|s| !s.trim().is_empty()) {
+                self.text_block(
+                    &[para(vec![run(sub.trim(), false, false, false)], 0)],
+                    18.0,
+                    None,
+                );
+                self.fresh = true;
+            }
+            return;
+        };
+        let p = |t: &str| {
+            format!(
+                "<a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\"/><a:t>{}</a:t></a:r></a:p>",
+                esc(t)
+            )
+        };
+        let tag = |ph: &PhDetail| match &ph.kind {
+            Some(k) => format!("<p:ph type=\"{}\" idx=\"{}\"/>", esc(k), esc(&ph.idx)),
+            None => format!("<p:ph idx=\"{}\"/>", esc(&ph.idx)),
+        };
+        let title_ph = if phs.iter().any(|ph| ph.kind.as_deref() == Some("ctrTitle")) {
+            "<p:ph type=\"ctrTitle\"/>"
+        } else {
+            "<p:ph type=\"title\"/>"
+        };
+        let mut shapes = self.placeholder(title_ph, &p(title));
+        if let Some(ph) = phs.iter().find(|ph| ph.number) {
+            let k = self
+                .slides
+                .iter()
+                .filter(|s| s.layout.as_deref() == Some(file.as_str()))
+                .count()
+                + 1;
+            shapes.push_str(&self.placeholder(&tag(ph), &p(&format!("{k:02}"))));
+        }
+        let sub_ph = phs
+            .iter()
+            .find(|ph| ph.kind.as_deref() == Some("subTitle"))
+            .or_else(|| {
+                phs.iter().find(|ph| {
+                    !ph.number && matches!(ph.kind.as_deref(), None | Some("body" | "obj"))
+                })
+            });
+        let mut sub_text = None;
+        match (subtitle.map(str::trim).filter(|s| !s.is_empty()), sub_ph) {
+            (Some(sub), Some(ph)) => shapes.push_str(&self.placeholder(&tag(ph), &p(sub))),
+            (Some(sub), None) => sub_text = Some(sub.to_string()),
+            _ => {}
+        }
+        if let Some(s) = self.slides.last_mut() {
+            s.shapes = shapes;
+            s.layout = Some(file);
+        }
+        if let Some(sub) = sub_text {
+            self.text_block(&[para(vec![run(&sub, false, false, false)], 0)], 18.0, None);
+            self.fresh = true;
+        }
     }
 
     /// Speaker notes for the slide being filled (the title slide's before
@@ -853,6 +952,21 @@ impl Deck {
             }
             k = end + 1;
         }
+        for (k, name) in &self.missing_layouts {
+            let have: Vec<&str> = self
+                .tpl
+                .iter()
+                .flat_map(|t| t.layouts.iter().map(|l| l.name.as_str()))
+                .collect();
+            lay.warnings.push(crate::report_pdf::LayoutWarning {
+                code: "slide/layout".into(),
+                page: *k,
+                message: format!(
+                    "the template has no layout “{name}”: the slide is on its content layout — its layouts: {}",
+                    have.join(", ")
+                ),
+            });
+        }
         for (n, item, share) in &self.shrunk {
             lay.warnings.push(crate::report_pdf::LayoutWarning {
                 code: "slide/shrunk".into(),
@@ -1032,9 +1146,18 @@ impl Deck {
             .as_deref()
             .map(str::trim)
             .filter(|d| !d.is_empty());
+        // #1521: a template's title slide with a date placeholder takes the
+        // date there
+        let date_ph = self.tpl.as_ref().and_then(|t| t.date_ph.clone());
+        let date = doc
+            .date
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty() && date_ph.is_some());
         let by: Vec<&str> = [&doc.author, &doc.date]
             .into_iter()
             .flatten()
+            .filter(|s| date.is_none() || Some(s.trim()) != date)
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
             .collect();
@@ -1053,6 +1176,9 @@ impl Deck {
                     )
                 };
                 let mut s = self.placeholder(&title_ph, &p(&doc.title));
+                if let (Some(ph), Some(d)) = (&date_ph, date) {
+                    s.push_str(&self.placeholder(ph, &p(d)));
+                }
                 let sub: String = desc
                     .into_iter()
                     .chain((!by.is_empty()).then_some(by.as_str()))
@@ -1145,6 +1271,7 @@ impl Deck {
             shapes,
             images: Vec::new(),
             title_slide: true,
+            layout: None,
             notes: Vec::new(),
             boxes: Vec::new(),
             title: doc.title.clone(),
@@ -1377,7 +1504,7 @@ impl Deck {
             let layout = if s.title_slide {
                 &t.title_layout
             } else {
-                &t.content_layout
+                s.layout.as_ref().unwrap_or(&t.content_layout)
             };
             files.extend(Self::slide_parts(
                 k + 1,
@@ -1526,7 +1653,11 @@ struct Template {
     /// the title slide's `<p:ph …/>` for the title and the subtitle
     title_ph: String,
     subtitle_ph: Option<String>,
+    /// the title slide's date placeholder (#1521), if it has one
+    date_ph: Option<String>,
     frame: Frame,
+    /// all its layouts, for `{layout="…"}` (#1521)
+    layouts: Vec<Layout>,
     /// the template's own notes master (P3), if it has one
     notes_master: Option<NotesMaster>,
 }
@@ -1701,13 +1832,20 @@ impl Template {
                     file,
                 })
             });
+        let date_ph = tph
+            .iter()
+            .find(|p| p.0 == "dt")
+            .map(|p| format!("<p:ph type=\"dt\" idx=\"{}\"/>", esc(&p.1)));
+        let (title_layout, content_layout) = (title_l.file.clone(), content_l.file.clone());
         Ok(Template {
             notes_master,
-            title_layout: title_l.file.clone(),
-            content_layout: content_l.file.clone(),
+            title_layout,
+            content_layout,
             title_ph,
             subtitle_ph,
+            date_ph,
             frame,
+            layouts,
             parts,
         })
     }
@@ -1838,6 +1976,38 @@ fn placeholders(xml: &str) -> Vec<(String, String, Option<Rect>)> {
                 attr(ph, "idx").unwrap_or("0").to_string(),
                 rect,
             ))
+        })
+        .collect()
+}
+
+/// A placeholder of a layout (#1521): its `type` (none: a body / object
+/// placeholder), `idx`, and whether it holds a number ("01" of a section
+/// header): named so, or a text placeholder in large type (40 pt and up).
+struct PhDetail {
+    kind: Option<String>,
+    idx: String,
+    number: bool,
+}
+
+fn ph_details(xml: &str) -> Vec<PhDetail> {
+    elements(xml, "p:sp")
+        .filter_map(|sp| {
+            let ph = start_tag(sp, "p:ph")?;
+            let kind = attr(ph, "type").map(str::to_string);
+            let name = start_tag(sp, "p:cNvPr")
+                .and_then(|t| attr(t, "name"))
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let big = start_tag(sp, "a:defRPr")
+                .and_then(|t| attr(t, "sz"))
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some_and(|sz| sz >= 4000);
+            let text_ph = matches!(kind.as_deref(), None | Some("body" | "obj"));
+            Some(PhDetail {
+                number: text_ph && (name.contains("number") || name.contains("nummer") || big),
+                idx: attr(ph, "idx").unwrap_or("0").to_string(),
+                kind,
+            })
         })
         .collect()
 }
@@ -2054,9 +2224,10 @@ mod tests {
         assert!(get("ppt/slides/_rels/slide1.xml.rels").contains("slideLayout1.xml"));
         let s1 = get("ppt/slides/slide1.xml");
         assert!(s1.contains("<p:ph type=\"ctrTitle\"/>") && s1.contains("Churn review"));
-        assert!(
-            s1.contains("<p:ph type=\"subTitle\" idx=\"1\"/>") && s1.contains("Ana · 2026-12-07")
-        );
+        assert!(s1.contains("<p:ph type=\"subTitle\" idx=\"1\"/>") && s1.contains(">Ana<"));
+        // #1521: the date in the layout's date placeholder, not the subtitle
+        assert!(s1.contains("<p:ph type=\"dt\" idx=\"10\"/>") && s1.contains(">2026-12-07<"));
+        assert!(!s1.contains("Ana · "));
         // the part on Title Only, the blocks in the content area in theme colours
         assert!(get("ppt/slides/_rels/slide2.xml.rels").contains("slideLayout6.xml"));
         let s2 = get("ppt/slides/slide2.xml");
@@ -2072,6 +2243,115 @@ mod tests {
             );
         }
         assert!(get("docProps/core.xml").contains("Churn review"));
+    }
+
+    /// #1521: `{layout="…" subtitle="…"}` puts a heading's slide on that
+    /// template layout with its placeholders filled; a layout the template
+    /// lacks is a layout warning, and without a template the subtitle is a
+    /// line under the title.
+    #[test]
+    fn a_slide_on_a_named_layout() {
+        let mut doc = sample_doc();
+        doc.blocks.splice(
+            0..0,
+            [
+                Block::Slide {
+                    layout: Some("section header".into()),
+                    subtitle: Some("Why & how".into()),
+                },
+                Block::Part("Intro".into()),
+            ],
+        );
+        doc.blocks.push(Block::Slide {
+            layout: Some("Closing".into()),
+            subtitle: None,
+        });
+        doc.blocks.push(Block::Part("Thanks".into()));
+        let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
+        let b = pptx_with(&doc, Some(tpl)).expect("a deck");
+        let files = unzip(&b).expect("a zip");
+        let get = |n: &str| {
+            files
+                .iter()
+                .find(|(f, _)| f == n)
+                .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+                .unwrap_or_else(|| panic!("{n}"))
+        };
+        // Intro on Section Header (matched without case), its subtitle in
+        // the body placeholder
+        assert!(get("ppt/slides/_rels/slide2.xml.rels").contains("slideLayout3.xml"));
+        let s2 = get("ppt/slides/slide2.xml");
+        assert!(s2.contains("<p:ph type=\"title\"/>") && s2.contains(">Intro<"));
+        assert!(s2.contains("<p:ph type=\"body\" idx=\"1\"/>") && s2.contains(">Why &amp; how<"));
+        // Findings on the content layout as before; Thanks there too, warned
+        assert!(get("ppt/slides/_rels/slide3.xml.rels").contains("slideLayout6.xml"));
+        assert!(get("ppt/slides/_rels/slide4.xml.rels").contains("slideLayout6.xml"));
+        let lay = pptx_layout(&doc, Some(tpl)).unwrap();
+        let w: Vec<_> = lay
+            .warnings
+            .iter()
+            .filter(|w| w.code == "slide/layout")
+            .collect();
+        assert_eq!(w.len(), 1, "{:?}", lay.warnings);
+        assert_eq!(w[0].page, 4);
+        assert!(w[0].message.contains("“Closing”") && w[0].message.contains("Section Header"));
+        // built in: the subtitle under the title
+        let b = pptx(&doc).expect("a deck");
+        let files = unzip(&b).expect("a zip");
+        let s2 = files
+            .iter()
+            .find(|(f, _)| f == "ppt/slides/slide2.xml")
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+            .unwrap();
+        assert!(s2.contains(">Intro<") && s2.contains(">Why &amp; how<"));
+    }
+
+    /// #1521: a section header's number placeholder — named so, or in large
+    /// type — takes "01", "02", … counted per layout.
+    #[test]
+    fn section_numbers_count_per_layout() {
+        let sp = |name: &str, ph: &str, sz: u32| {
+            format!("<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"{name}\"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz=\"{sz}\"/></a:lvl1pPr></a:lstStyle></p:txBody></p:sp>")
+        };
+        let xml = [
+            sp("Title", "<p:ph type=\"title\"/>", 9900),
+            sp("Big", "<p:ph idx=\"14\"/>", 8000),
+            sp("Nummer 2", "<p:ph type=\"body\" idx=\"15\"/>", 1200),
+            sp("Text", "<p:ph type=\"body\" idx=\"1\"/>", 2100),
+            sp("Slide Number", "<p:ph type=\"sldNum\" idx=\"12\"/>", 900),
+        ]
+        .concat();
+        let n: Vec<(Option<String>, String, bool)> = ph_details(&xml)
+            .into_iter()
+            .map(|p| (p.kind, p.idx, p.number))
+            .collect();
+        assert_eq!(
+            n,
+            [
+                (Some("title".into()), "0".into(), false),
+                (None, "14".into(), true),
+                (Some("body".into()), "15".into(), true),
+                (Some("body".into()), "1".into(), false),
+                (Some("sldNum".into()), "12".into(), false),
+            ]
+        );
+        // on a deck: two parts on a layout with a number placeholder
+        let mut t = Template::read(include_bytes!("../tests/fixtures/report/brand.potx")).unwrap();
+        assert_eq!(t.layouts[2].name, "Section Header");
+        let number = format!("{}</p:spTree>", sp("Number", "<p:ph idx=\"14\"/>", 6000));
+        t.layouts[2].xml = t.layouts[2].xml.replacen("</p:spTree>", &number, 1);
+        let mut d = Deck::new(template_look(), Some(t));
+        for part in ["A", "B"] {
+            d.next_slide = Some((Some("Section Header".into()), None));
+            d.heading(part, true);
+        }
+        let s: Vec<&str> = d.slides.iter().map(|s| s.shapes.as_str()).collect();
+        assert!(
+            s[0].contains("<p:ph idx=\"14\"/>") && s[0].contains(">01<"),
+            "{}",
+            s[0]
+        );
+        assert!(s[1].contains(">02<"), "{}", s[1]);
     }
 
     /// P3: speaker notes become notes pages — on our notes master, or the

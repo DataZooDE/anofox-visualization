@@ -479,6 +479,15 @@ pub fn render_dashboard_doc(
             .iter()
             .find(|(_, r)| matches!(r, Role::Tab | Role::SubTab))
             .and_then(|(i, r)| Some((*r, value_str(column_at(rows, *i)?.1.first()?))));
+        // #1521: the slide the heading starts — its layout and subtitle
+        if let (Some(a), Some(_)) = (&panel.slide, &tab) {
+            let a = crate::shapes::attrs(a);
+            let get = |k: &str| a.get(k).map(str::to_string).filter(|v| !v.is_empty());
+            doc.blocks.push(Block::Slide {
+                layout: get("layout"),
+                subtitle: get("subtitle"),
+            });
+        }
         match tab {
             Some((Role::Tab, t)) => {
                 // #1468 R5: `-- @appendix` — a part the document doesn't number
