@@ -91,6 +91,8 @@ pub fn render(src: &str, o: &mut Opts) -> String {
             let raw = match fence {
                 "{=typst}" => Some("typst"),
                 "{=shapes}" => Some("shapes"),
+                // #1516 S4: ```{=columns} — a slide's columns
+                "{=columns}" => Some("columns"),
                 _ => None,
             };
             i += 1;

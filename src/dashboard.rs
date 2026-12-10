@@ -561,7 +561,11 @@ pub fn render_dashboard_doc(
             }
             doc.blocks.push(Block::Prose(
                 title_of(rows, roles),
-                shape_pictures(html_nodes(&html), opts.asset_root.as_deref()),
+                column_html(
+                    shape_pictures(html_nodes(&html), opts.asset_root.as_deref()),
+                    rows,
+                    &ropts,
+                ),
             ));
             continue;
         }
@@ -3470,6 +3474,40 @@ fn image_href(src: &str, asset_root: Option<&std::path::Path>) -> Option<String>
             .map(|(mime, bytes)| crate::host::app_brand::data_uri(&mime, &bytes)),
         SrcKind::Bad(_) => None,
     }
+}
+
+/// #1516 S4: each column of a ```` ```{=columns} ```` block as HTML (its
+/// Markdown rendered as prose is, pictures from the report's `assets/`).
+fn column_html(
+    mut nodes: Vec<serde_json::Value>,
+    rows: &[(String, Vec<Value>)],
+    o: &RenderOptions,
+) -> Vec<serde_json::Value> {
+    use serde_json::Value as J;
+    fn text(v: &J) -> String {
+        match v {
+            J::String(s) => s.clone(),
+            J::Array(a) => a.iter().map(text).collect(),
+            J::Object(m) => m.get("c").map(text).unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+    for n in nodes.iter_mut() {
+        if n.get("raw").and_then(J::as_str) != Some("columns") {
+            continue;
+        }
+        let Ok(mut v) = serde_json::from_str::<J>(&text(&n["c"])) else {
+            continue;
+        };
+        if let Some(cols) = v["columns"].as_array_mut() {
+            for c in cols {
+                let md = c["md"].as_str().unwrap_or("").to_string();
+                c["html"] = J::String(markdown_html(&md, rows, o));
+            }
+        }
+        n["c"] = J::Array(vec![J::String(v.to_string())]);
+    }
+    nodes
 }
 
 /// #1523: the pictures of a ```` ```{=shapes} ```` block's cards as `data:`

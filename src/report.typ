@@ -274,6 +274,14 @@
   else if t == "p" { par(n.c.map(inl).join()) }
   else if t == "h" { block(above: 1em, below: 0.6em, text(font: sans, weight: "semibold", n.c.map(inl).join())) }
   else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
+  else if t == "columns" {
+    // #1516 S4: side by side, at their widths (the rest shared)
+    let given = n.cols.map(c => if c.w == none { 0 } else { c.w }).sum()
+    let open = n.cols.filter(c => c.w == none).len()
+    let rest = if open > 0 { calc.max(0.05, 1 - given) / open } else { 0 }
+    grid(columns: n.cols.map(c => (if c.w == none { rest } else { c.w }) * 10fr), column-gutter: 0.3in,
+      ..n.cols.map(c => block(width: 100%, c.c.map(blk).join())))
+  }
   else if t == "ol" and slides and numbered-items(n) != none {
     // #1523: on a slide, items that start in bold are big numbers with a
     // title line and a line below it (an agenda)
