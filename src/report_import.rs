@@ -594,6 +594,43 @@ impl Deck {
             attrs.push(format!("subtitle=\"{}\"", attr_text(s)));
         }
         let mut body: Vec<String> = agenda.into_iter().collect();
+        // #1537: narrow text side by side, at clearly different left edges and
+        // overlapping in height, is columns
+        let narrow: Vec<(usize, (f64, f64, f64, f64))> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, it)| match it {
+                Item::Text { rect, .. } if !used.contains(&i) && rect.2 < w * 0.45 => Some((i, *rect)),
+                _ => None,
+            })
+            .collect();
+        let mut lefts: Vec<f64> = Vec::new();
+        for (_, r) in &narrow {
+            if !lefts.iter().any(|l| (l - r.0).abs() < 0.4) {
+                lefts.push(r.0);
+            }
+        }
+        lefts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut col_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        if lefts.len() >= 2 {
+            let span = |k: usize| {
+                let rs: Vec<&(f64, f64, f64, f64)> = narrow.iter().filter(|(_, r)| (r.0 - lefts[k]).abs() < 0.4).map(|(_, r)| r).collect();
+                (rs.iter().map(|r| r.1).fold(f64::MAX, f64::min), rs.iter().map(|r| r.1 + r.3).fold(0.0, f64::max))
+            };
+            let (a0, a1) = span(0);
+            if (1..lefts.len()).all(|k| {
+                let (b0, b1) = span(k);
+                b0 < a1 && a0 < b1
+            }) {
+                for (i, r) in &narrow {
+                    if let Some(k) = lefts.iter().position(|l| (l - r.0).abs() < 0.4) {
+                        col_of.insert(*i, k);
+                    }
+                }
+            }
+        }
+        let mut cols: Vec<Vec<String>> = vec![Vec::new(); lefts.len()];
+        let mut cols_at: Option<usize> = None;
         let mut pictures_in_text = Vec::new();
         for (i, it) in items.iter().enumerate() {
             if used.contains(&i) {
@@ -622,7 +659,12 @@ impl Deck {
                 }
                 Item::Text { paras, .. } => {
                     flush_pictures(&mut body, &mut pictures_in_text);
-                    body.push(paras_md(paras));
+                    if let Some(k) = col_of.get(&i) {
+                        cols_at.get_or_insert(body.len());
+                        cols[*k].push(paras_md(paras));
+                    } else {
+                        body.push(paras_md(paras));
+                    }
                 }
                 Item::Table { md, .. } => {
                     flush_pictures(&mut body, &mut pictures_in_text);
@@ -664,6 +706,15 @@ impl Deck {
             }
         }
         flush_pictures(&mut body, &mut pictures_in_text);
+        if let Some(at) = cols_at {
+            let block = cols
+                .iter()
+                .filter(|c| !c.is_empty())
+                .map(|c| format!("::: {{.column}}\n{}\n:::", c.join("\n\n")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            body.insert(at.min(body.len()), format!(":::: {{.columns}}\n{block}\n::::"));
+        }
         let heading = if title.is_empty() {
             self.report
                 .push(format!("slide {n}: no title found — named “Slide {n}”"));
