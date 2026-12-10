@@ -406,14 +406,16 @@ impl Shapes {
             .iter()
             .filter(|s| s.x.is_none() || s.y.is_none())
             .collect();
-        let n = free.len().max(1) as f64;
-        // cards sit closer together, as in a slide deck (#1523)
-        let gap = if !free.is_empty() && free.iter().all(|s| s.card) {
-            0.021
-        } else {
-            0.04
-        };
+        // cards sit closer together, as in a slide deck, four to a row
+        // (#1523)
+        let cards = !free.is_empty() && free.iter().all(|s| s.card);
+        let gap = if cards { 0.021 } else { 0.04 };
+        let per_row = if cards { free.len().min(4) } else { free.len() }.max(1);
+        let rows = free.len().div_ceil(per_row).max(1) as f64;
+        let gap_v = gap * SLIDE_W / SLIDE_H;
+        let n = per_row as f64;
         let row_w = (1.0 - 2.0 * mx - gap * (n - 1.0)) / n;
+        let card_h = ((bottom - top - gap_v * (rows - 1.0)) / rows).max(0.05);
         let row_h = free
             .iter()
             .filter_map(|s| s.h)
@@ -432,15 +434,13 @@ impl Shapes {
                 ),
                 _ => {
                     let w = s.w.unwrap_or(row_w).min(row_w);
-                    let x = mx + k * (row_w + gap) + (row_w - w) / 2.0;
+                    let (col, row) = (k % n, (k / n).floor());
+                    let x = mx + col * (row_w + gap) + (row_w - w) / 2.0;
                     k += 1.0;
-                    // a card in a row fills the rest of the slide (#1523)
-                    let h = s.h.unwrap_or(if s.card {
-                        (bottom - top).max(0.05)
-                    } else {
-                        row_h
-                    });
-                    (s.id.clone(), x, top, w, h)
+                    // cards in rows fill the rest of the slide (#1523)
+                    let pitch = if s.card { card_h } else { row_h };
+                    let h = s.h.unwrap_or(pitch);
+                    (s.id.clone(), x, top + row * (pitch + gap_v), w, h)
                 }
             })
             .collect()

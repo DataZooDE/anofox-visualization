@@ -195,9 +195,10 @@
   else if t == "br" { linebreak() }
   else if t == "code" { raw(n.c.filter(x => type(x) == str).join(default: "")) }
   else if t == "img" {
-    // #1522: a picture from the report's assets/ (as a file), else its alt text
+    // #1522: a picture from the report's assets/ (as a file), else its alt
+    // text; a block, so its 100 % is the column's width
     let src = n.at("src", default: none)
-    if src != none and src.starts-with("/img-") { image(src, width: 100%, height: if slides { fig-h } else { auto }, fit: "contain") } else { emph(n.at("alt", default: "")) }
+    if src != none and src.starts-with("/img-") { block(width: 100%, align(center, image(src, width: 100%, height: if slides { fig-h } else { auto }, fit: "contain"))) } else { emph(n.at("alt", default: "")) }
   }
   else if t == "a" {
     let href = n.at("href", default: "")
@@ -228,7 +229,19 @@
 #let blk(n) = {
   if type(n) == str { return if n.trim() == "" { none } else { par(n) } }
   let t = n.t
-  if t == "p" { par(n.c.map(inl).join()) }
+  if t == "p" and n.c.filter(x => not (type(x) == str and x.trim() == "")).len() > 0 and n.c.all(x => (type(x) == str and x.trim() == "") or (type(x) == dictionary and x.t == "img" and x.at("src", default: "").starts-with("/img-"))) {
+    // #1522: a paragraph of pictures: side by side, one height, centred
+    // (on a page: each as wide as the column)
+    let srcs = n.c.filter(x => type(x) == dictionary).map(x => x.src)
+    if not slides { for s in srcs { block(width: 100%, image(s, width: 100%)) } } else { context {
+      let gap = 0.2in
+      let avail = page.width - 2 * frame.x * 1in
+      let aspects = srcs.map(s => measure(image(s, height: 1in)).width / 1in)
+      let hh = calc.min(fig-h, (avail - gap * (srcs.len() - 1)) / aspects.sum())
+      align(center, stack(dir: ltr, spacing: gap, ..srcs.map(s => image(s, height: hh))))
+    } }
+  }
+  else if t == "p" { par(n.c.map(inl).join()) }
   else if t == "h" { block(above: 1em, below: 0.6em, text(font: sans, weight: "semibold", n.c.map(inl).join())) }
   else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
   else if t == "ol" and slides and numbered-items(n) != none {
@@ -330,14 +343,17 @@
   let (mx, my) = if tpl { (frame.x * 1in, frame.top * 1in) } else if slides { (1.7cm, 1.3cm) } else { (2.5cm, 2.6cm) }
   let y0 = here().position().y
   let free = n.shapes.filter(s => s.x == none or s.y == none)
-  let k-n = calc.max(free.len(), 1)
-  // cards sit closer together, as in a slide deck (#1523)
-  let gap = if free.len() > 0 and free.all(s => s.at("card", default: false)) { 0.021 * W } else { 0.04 * W }
+  // cards sit closer together, as in a slide deck, four to a row (#1523)
+  let cards = free.len() > 0 and free.all(s => s.at("card", default: false))
+  let k-n = calc.max(if cards { calc.min(free.len(), 4) } else { free.len() }, 1)
+  let rows = calc.max(1, calc.ceil(free.len() / k-n))
+  let gap = if cards { 0.021 * W } else { 0.04 * W }
+  let gap-v = gap
   let row-w = (W - 2 * mx - gap * (k-n - 1)) / k-n
   let row-h = calc.max(0.16 * H, ..free.map(s => if s.h == none { 0pt } else { s.h * H }))
   // a card in a row fills the rest of the slide (#1523)
   let foot = if tpl { frame.bottom * 1in } else { H - 1.4cm }
-  if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, foot - y0 - 0.05in) }
+  if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, (foot - y0 - 0.05in - gap-v * (rows - 1)) / rows) }
   let accent = shape-colour("accent", rgb("#1d4ed8"))
   let card = shape-colour("card", luma(243))
   let ink = shape-colour("ink", luma(30))
@@ -348,9 +364,10 @@
       (s.x * W, s.y * H, if s.w == none { 3 / 13.333 * W } else { s.w * W }, if s.h == none { 1 / 7.5 * H } else { s.h * H })
     } else {
       let w = if s.w == none { row-w } else { calc.min(s.w * W, row-w) }
-      let x = mx + k * (row-w + gap) + (row-w - w) / 2
+      let (col, row) = (calc.rem(k, k-n), calc.floor(k / k-n))
+      let x = mx + col * (row-w + gap) + (row-w - w) / 2
       k += 1
-      (x, y0, w, if s.h == none { row-h } else { s.h * H })
+      (x, y0 + row * (row-h + gap-v), w, if s.h == none { row-h } else { s.h * H })
     }
     rects.insert(s.id, (x, y, w, h))
     let fill = shape-colour(s.fill, card)
@@ -411,7 +428,7 @@
     }
   }
   // the flow continues under a row of unplaced boxes
-  if free.len() > 0 { v(row-h + 0.3cm) }
+  if free.len() > 0 { v(rows * row-h + (rows - 1) * gap-v + 0.3cm) }
 }
 
 // ---- the title block (on slides: the title slide) ----

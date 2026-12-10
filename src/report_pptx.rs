@@ -146,7 +146,17 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                         if let Some(items) = numbered {
                             d.numbered(&items);
                         }
-                        for (src, alt) in pics.unwrap_or_default() {
+                        let pics = pics.unwrap_or_default();
+                        // several pictures: side by side (#1522)
+                        if pics.len() > 1 && pics.iter().all(|(s, _)| pic_of(s).is_some()) {
+                            d.picture_row(
+                                pics.iter()
+                                    .filter_map(|(s, a)| Some((pic_of(s)?, a.clone())))
+                                    .collect(),
+                            );
+                            continue;
+                        }
+                        for (src, alt) in pics {
                             match pic_of(&src) {
                                 Some(p) => d.slide_picture(p, &alt),
                                 None => d.text_block(
@@ -1435,6 +1445,37 @@ impl Deck {
             );
             self.push(sh, h + 0.12);
         }
+    }
+
+    /// Pictures side by side (#1522): one height, as large as the room
+    /// left allows, centred.
+    fn picture_row(&mut self, pics: Vec<(Pic, String)>) {
+        let gap = 0.2;
+        if self.f.bottom - self.y < (self.f.bottom - self.f.top) * 0.4 && !self.fresh {
+            self.room(f64::MAX / 4.0);
+        }
+        self.room(0.0);
+        let aspects: f64 = pics.iter().map(|(p, _)| p.w / p.h.max(1.0)).sum();
+        let avail_h = self.f.bottom - self.y;
+        let h = ((self.f.bw - gap * (pics.len() - 1) as f64) / aspects).min(avail_h);
+        let total: f64 = pics
+            .iter()
+            .map(|(p, _)| h * p.w / p.h.max(1.0))
+            .sum::<f64>()
+            + gap * (pics.len() - 1) as f64;
+        let mut x = self.f.x + (self.f.bw - total) / 2.0;
+        let y = self.y;
+        let mut sh = String::new();
+        for (p, alt) in pics {
+            let w = h * p.w / p.h.max(1.0);
+            let xfrm = format!(
+                "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+                e(x), e(y), e(w), e(h)
+            );
+            sh.push_str(&self.pic_xml(p.bytes, p.ext, &xfrm, "", "", &alt));
+            x += w + gap;
+        }
+        self.push(sh, h + 0.15);
     }
 
     /// A picture behind the slide being filled (#1522, `background-image=`),
@@ -2747,9 +2788,7 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
                     "number"
                 }
                 // the first text placeholder takes a subtitle
-                "body" | "obj" if ph.contains_key("subtitle") || ph.contains_key("body") => {
-                    continue
-                }
+                "body" | "obj" if ph.contains_key("body") => continue,
                 "body" | "obj" => "body",
                 _ => continue,
             };
