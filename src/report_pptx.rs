@@ -1111,10 +1111,16 @@ impl Deck {
                 self.fitted
                     .push((self.slides.len(), format!("card #{name}'s title"), f, cut));
             }
+            // #1523: a title in its own colour
+            let title_ink = s
+                .title_color
+                .as_deref()
+                .and_then(|c| self.box_colour(c))
+                .unwrap_or_else(|| ink.clone());
             let body = self.paras_xml(
                 &[para(vec![run(&t, true, false, false)], 0)],
                 14.0 * f,
-                &ink,
+                &title_ink,
             );
             out.push_str(
                 &self
@@ -3823,6 +3829,33 @@ mod tests {
             .count();
         assert_eq!(parts, 10, "every layout but the title slide's");
         assert_eq!(crate::report_pdf::svg_pages(&doc).unwrap().svgs.len(), 11);
+    }
+
+    /// #1523: a card's title in its own colour (`title-color=`).
+    #[test]
+    fn card_title_colour() {
+        let mut warnings = Vec::new();
+        let a = crate::shapes::attrs("{.card title-color=E21A21}");
+        let sh = crate::shapes::shape_of(&a, "### BOSCH\nText", 1, &mut warnings);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(sh.title_color.as_deref(), Some("E21A21"));
+        let back = crate::shapes::Shapes::from_json(
+            &crate::shapes::Shapes {
+                shapes: vec![sh.clone()],
+                arrows: vec![],
+            }
+            .json(),
+        );
+        assert_eq!(back.shapes[0].title_color.as_deref(), Some("E21A21"));
+        let mut d = Deck::new(template_look(), None);
+        d.new_slide("Cards");
+        d.shapes(&crate::shapes::Shapes {
+            shapes: vec![sh],
+            arrows: vec![],
+        });
+        let x = &d.slides[0].shapes;
+        let title = &x[x.find(">BOSCH<").unwrap().saturating_sub(300)..x.find(">BOSCH<").unwrap()];
+        assert!(title.contains("E21A21"), "{title}");
     }
 
     /// #1521: a section header's number placeholder — named so, or in large

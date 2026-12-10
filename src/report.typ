@@ -333,7 +333,7 @@
   }
   if title != none {
     // #1529: a long title shrinks to its line
-    let render(f) = text(size: 14pt * f, weight: "bold", fill: ink, hyphenate: false, title)
+    let render(f) = text(size: 14pt * f, weight: "bold", fill: shape-colour(s.at("title_color", default: none), ink), hyphenate: false, title)
     let (f, cut) = fit-share(render, iw, 0.36in)
     place(top + left, dx: pad, dy: yy, box(width: iw, height: 0.36in, align(left + horizon, render(f))))
     fit-mark("card #" + s.id + "'s title", f, cut)
