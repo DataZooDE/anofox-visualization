@@ -171,6 +171,13 @@ pub struct Shape {
     pub size: Option<f64>,
     /// `left`, `center` (default), `right`
     pub align: Option<String>,
+    /// #1523: a card (`.card`): a round box, its number in a badge, its
+    /// first `###` line a bold title over a rule, its text, a picture at
+    /// its foot (`picture=`, from the report's `assets/`, a `data:` URI
+    /// once resolved)
+    pub card: bool,
+    pub number: Option<String>,
+    pub picture: Option<String>,
 }
 
 /// An arrow from one box to another, with an optional label.
@@ -223,7 +230,11 @@ pub fn shape_of(a: &Attrs, text: &str, n: usize, warnings: &mut Vec<String>) -> 
     let fill = col("fill");
     let line = col("line");
     let color = col("color");
-    let kind = match a.get("shape").unwrap_or("rect") {
+    let card = a.has("card");
+    let kind = match a
+        .get("shape")
+        .unwrap_or(if card { "round" } else { "rect" })
+    {
         k @ ("rect" | "round" | "ellipse" | "diamond") => k.to_string(),
         other => {
             warnings.push(format!(
@@ -250,6 +261,27 @@ pub fn shape_of(a: &Attrs, text: &str, n: usize, warnings: &mut Vec<String>) -> 
             .get("align")
             .filter(|v| matches!(*v, "left" | "center" | "right"))
             .map(str::to_string),
+        card,
+        number: a
+            .get("number")
+            .map(str::to_string)
+            .filter(|n| !n.is_empty()),
+        picture: a
+            .get("picture")
+            .map(str::to_string)
+            .filter(|p| !p.is_empty()),
+    }
+}
+
+/// A card's text (#1523): its title (a first `#`… line) and the rest.
+pub fn card_parts(text: &str) -> (Option<String>, String) {
+    let t = text.trim_start();
+    match t.split_once('\n').unwrap_or((t, "")) {
+        (first, rest) if first.starts_with('#') => (
+            Some(first.trim_start_matches('#').trim().to_string()),
+            rest.trim().to_string(),
+        ),
+        _ => (None, t.trim().to_string()),
     }
 }
 
@@ -304,6 +336,7 @@ impl Shapes {
                 "id": s.id, "x": f(s.x), "y": f(s.y), "w": f(s.w), "h": f(s.h),
                 "text": s.text, "kind": s.kind, "fill": opt_str(&s.fill), "line": opt_str(&s.line),
                 "color": opt_str(&s.color), "size": s.size, "align": opt_str(&s.align),
+                "card": s.card, "number": opt_str(&s.number), "picture": opt_str(&s.picture),
             })).collect::<Vec<_>>(),
             "arrows": self.arrows.iter().map(|a| json!({
                 "from": a.from, "to": a.to, "label": opt_str(&a.label), "color": opt_str(&a.color), "dashed": a.dashed,
@@ -336,6 +369,9 @@ impl Shapes {
                                 color: s(x, "color"),
                                 size: n(x, "size"),
                                 align: s(x, "align"),
+                                card: x["card"].as_bool().unwrap_or(false),
+                                number: s(x, "number"),
+                                picture: s(x, "picture"),
                             })
                         })
                         .collect()
@@ -393,7 +429,13 @@ impl Shapes {
                     let w = s.w.unwrap_or(row_w).min(row_w);
                     let x = mx + k * (row_w + gap) + (row_w - w) / 2.0;
                     k += 1.0;
-                    (s.id.clone(), x, top, w, s.h.unwrap_or(row_h))
+                    // a card in a row fills the rest of the slide (#1523)
+                    let h = s.h.unwrap_or(if s.card {
+                        (bottom - top).max(0.05)
+                    } else {
+                        row_h
+                    });
+                    (s.id.clone(), x, top, w, h)
                 }
             })
             .collect()

@@ -381,7 +381,7 @@ fn blocks(body: &str) -> Vec<Block> {
             .strip_prefix(":::")
             .filter(|r| !r.starts_with(':'))
             .map(crate::shapes::attrs)
-            .filter(|a| a.has("box"))
+            .filter(|a| a.has("box") || a.has("card"))
         {
             flush(&mut prose, &mut out);
             let (inner, next) = div_body(&lines, i);

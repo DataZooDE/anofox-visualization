@@ -250,6 +250,48 @@
   if c.match(regex("^[0-9A-Fa-f]{6}$")) != none { return rgb("#" + c) }
   dflt
 }
+// #1523: a card — the round box, its number in a badge, its title (a first
+// heading) over a rule, its text, its picture at the foot; as PowerPoint
+// draws it (report_pptx's card)
+#let draw-card(s, w, h, fill, stroke, ink) = box(width: w, height: h, {
+  place(rect(width: w, height: h, fill: fill, stroke: stroke, radius: if s.kind == "rect" { 0pt } else { 0.06 * calc.min(w, h) }))
+  let pad = 0.17in
+  let iw = w - 2 * pad
+  let yy = pad
+  if s.at("number", default: none) != none {
+    place(top + left, dx: pad, dy: yy, circle(width: 0.42in, fill: ink,
+      align(center + horizon, text(size: 13pt, weight: "bold", fill: shape-colour("bg", white), s.number))))
+    yy += 0.52in
+  }
+  let nodes = s.c
+  let title = none
+  if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
+    title = nodes.at(0).c.map(inl).join()
+    nodes = nodes.slice(1)
+  }
+  if title != none {
+    place(top + left, dx: pad, dy: yy, box(width: iw, height: 0.36in, align(left + horizon, text(size: 14pt, weight: "bold", fill: ink, hyphenate: false, title))))
+    yy += 0.42in
+    place(top + left, dx: pad, dy: yy, line(length: iw, stroke: 0.75pt + shape-colour("line", luma(220))))
+    yy += 0.1in
+  }
+  let foot = h - pad
+  let pic = s.at("picture", default: none)
+  let ph = 0pt
+  if pic != none and pic.starts-with("/img-") {
+    let nat = measure(image(pic, width: iw))
+    ph = calc.max(0pt, calc.min(nat.height, h * 0.4, foot - yy - 0.5in))
+    if ph > 0.05in { place(top + left, dx: pad, dy: foot - ph, box(width: iw, height: ph, align(center + bottom, image(pic, height: ph, fit: "contain")))) }
+  }
+  if nodes.len() > 0 {
+    place(top + left, dx: pad, dy: yy, box(width: iw, height: calc.max(0.2in, foot - ph - 0.08in - yy), clip: true, {
+      set text(size: if s.size == none { 10pt } else { s.size * 1pt }, fill: ink, hyphenate: false)
+      set par(justify: false, leading: 0.5em, spacing: 0.7em)
+      set align(left)
+      nodes.map(blk).join()
+    }))
+  }
+})
 #let draw-shapes(n, inline) = context {
   let (W, H) = (page.width, page.height)
   // the content area's corner (the margins of the slides / pages above)
@@ -260,6 +302,9 @@
   let gap = 0.04 * W
   let row-w = (W - 2 * mx - gap * (k-n - 1)) / k-n
   let row-h = calc.max(0.16 * H, ..free.map(s => if s.h == none { 0pt } else { s.h * H }))
+  // a card in a row fills the rest of the slide (#1523)
+  let foot = if tpl { frame.bottom * 1in } else { H - 1.4cm }
+  if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, foot - y0 - 0.05in) }
   let accent = shape-colour("accent", rgb("#1d4ed8"))
   let card = shape-colour("card", luma(243))
   let ink = shape-colour("ink", luma(30))
@@ -284,7 +329,11 @@
       let al = if s.align == "left" { left } else if s.align == "right" { right } else { center }
       align(al + horizon, s.c.map(blk).join())
     }
-    let shape = if s.kind == "ellipse" {
+    let shape = if s.at("card", default: false) {
+      let c-ink = shape-colour(s.color, ink)
+      let c-line = shape-colour(s.line, none)
+      draw-card(s, w, h, shape-colour(s.fill, shape-colour("bg", white)), if c-line == none { none } else { 0.75pt + c-line }, c-ink)
+    } else if s.kind == "ellipse" {
       ellipse(width: w, height: h, fill: fill, stroke: stroke, inset: 8pt, body)
     } else if s.kind == "diamond" {
       box(width: w, height: h, {

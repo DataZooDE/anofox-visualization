@@ -866,6 +866,183 @@ impl Deck {
     /// connectors glued to the boxes they join (they follow when a box is
     /// moved in PowerPoint). Placed boxes go where they say; the others in
     /// a row under what is on the slide, which then continues below them.
+    /// A shape with text: `geom` a preset, `fill` / `line` its `<a:…>`
+    /// fill and outline, `body` its paragraphs, no insets.
+    #[allow(clippy::too_many_arguments)]
+    fn sp(
+        &mut self,
+        name: &str,
+        geom: &str,
+        r: Rect,
+        fill: &str,
+        line: &str,
+        body: &str,
+        anchor: &str,
+    ) -> (String, u32) {
+        let id = self.id();
+        let body = if body.is_empty() {
+            "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>"
+        } else {
+            body
+        };
+        (
+            format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{} {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}{line}</p:spPr>\
+<p:txBody><a:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"{anchor}\"><a:normAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>",
+                esc(name), e(r.0), e(r.1), e(r.2), e(r.3)
+            ),
+            id,
+        )
+    }
+
+    /// A card (#1523) at `r` (inches) as one group: the round box, its
+    /// number in a badge, its title over a rule, its text, its picture at
+    /// the foot. Returns the group and the box's shape id (for arrows).
+    fn card(&mut self, s: &crate::shapes::Shape, r: Rect, name: &str) -> (String, u32) {
+        let (x, y, w, h) = r;
+        let pad = 0.17;
+        let ink = s
+            .color
+            .as_deref()
+            .and_then(|c| self.box_colour(c))
+            .unwrap_or_else(|| self.look.ink.clone());
+        let fill = match s
+            .fill
+            .as_deref()
+            .map_or(Some(self.look.bg.clone()), |c| self.box_colour(c))
+        {
+            Some(c) => format!("<a:solidFill>{}</a:solidFill>", clr(&c)),
+            None => "<a:noFill/>".into(),
+        };
+        let line = match s.line.as_deref().and_then(|c| self.box_colour(c)) {
+            Some(c) => format!(
+                "<a:ln w=\"9525\"><a:solidFill>{}</a:solidFill></a:ln>",
+                clr(&c)
+            ),
+            None => "<a:ln><a:noFill/></a:ln>".into(),
+        };
+        let geom = if s.kind == "rect" {
+            "rect"
+        } else {
+            "roundRect"
+        };
+        let (mut out, box_id) = self.sp(name, geom, r, &fill, &line, "", "t");
+        // a small corner radius, as cards have
+        out = out.replacen(
+            &format!("prst=\"{geom}\"><a:avLst/>"),
+            &format!("prst=\"{geom}\"><a:avLst><a:gd name=\"adj\" fmla=\"val 6000\"/></a:avLst>"),
+            1,
+        );
+        let mut yy = y + pad;
+        let iw = w - 2.0 * pad;
+        if let Some(n) = &s.number {
+            let body = self
+                .paras_xml(
+                    &[para(vec![run(n, true, false, false)], 0)],
+                    13.0,
+                    &self.look.bg.clone(),
+                )
+                .replace("<a:pPr ", "<a:pPr algn=\"ctr\" ");
+            let fill = format!("<a:solidFill>{}</a:solidFill>", clr(&ink));
+            out.push_str(
+                &self
+                    .sp(
+                        "Badge",
+                        "ellipse",
+                        (x + pad, yy, 0.42, 0.42),
+                        &fill,
+                        "<a:ln><a:noFill/></a:ln>",
+                        &body,
+                        "ctr",
+                    )
+                    .0,
+            );
+            yy += 0.52;
+        }
+        let (title, text) = crate::shapes::card_parts(&s.text);
+        if let Some(t) = title {
+            let body = self.paras_xml(&[para(vec![run(&t, true, false, false)], 0)], 14.0, &ink);
+            out.push_str(
+                &self
+                    .sp(
+                        "Title",
+                        "rect",
+                        (x + pad, yy, iw, 0.36),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "ctr",
+                    )
+                    .0,
+            );
+            yy += 0.42;
+            let rule = format!(
+                "<a:solidFill>{}</a:solidFill>",
+                clr(&self.look.line.clone())
+            );
+            out.push_str(
+                &self
+                    .sp(
+                        "Rule",
+                        "rect",
+                        (x + pad, yy, iw, 0.012),
+                        &rule,
+                        "<a:ln><a:noFill/></a:ln>",
+                        "",
+                        "t",
+                    )
+                    .0,
+            );
+            yy += 0.1;
+        }
+        let bottom = y + h - pad;
+        let pic = s.picture.as_deref().and_then(pic_of);
+        let pic_h = pic.as_ref().map_or(0.0, |p| {
+            (iw * p.h / p.w.max(1.0))
+                .min(h * 0.4)
+                .min((bottom - yy - 0.5).max(0.0))
+        });
+        if !text.is_empty() {
+            let size = s.size.unwrap_or(10.0);
+            let body = self.paras_xml(&box_paras(&text), size, &ink);
+            let th = (bottom - pic_h - 0.08 - yy).max(0.2);
+            out.push_str(
+                &self
+                    .sp(
+                        "Text",
+                        "rect",
+                        (x + pad, yy, iw, th),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "t",
+                    )
+                    .0,
+            );
+        }
+        if let (Some(p), true) = (pic, pic_h > 0.05) {
+            // the picture whole, as wide as fits, centred at the foot
+            let pw = (pic_h * p.w / p.h.max(1.0)).min(iw);
+            let ph = pw * p.h / p.w.max(1.0);
+            let xfrm = format!(
+                "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+                e(x + pad + (iw - pw) / 2.0), e(bottom - ph), e(pw), e(ph)
+            );
+            out.push_str(&self.pic_xml(p.bytes, p.ext, &xfrm, "", "", ""));
+        }
+        let gid = self.id();
+        let (ox, oy, cx, cy) = (e(x), e(y), e(w), e(h));
+        (
+            format!(
+                "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{gid}\" name=\"Card {}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+<p:grpSpPr><a:xfrm><a:off x=\"{ox}\" y=\"{oy}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"{ox}\" y=\"{oy}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>{out}</p:grpSp>",
+                esc(name)
+            ),
+            box_id,
+        )
+    }
+
     fn shapes(&mut self, sh: &crate::shapes::Shapes) {
         if sh.is_empty() {
             return;
@@ -877,6 +1054,15 @@ impl Deck {
         let mut xml = String::new();
         for ((id, x, y, w, h), s) in sh.placed(mx, top, bottom).into_iter().zip(&sh.shapes) {
             let r = (x * f.w, y * f.h, w * f.w, h * f.h);
+            if s.card {
+                let (group, sid) = self.card(s, r, &id);
+                xml.push_str(&group);
+                if let Some(sl) = self.slides.last_mut() {
+                    sl.boxes.retain(|b| b.0 != id);
+                    sl.boxes.push((id, sid, r, s.kind.clone()));
+                }
+                continue;
+            }
             let geom = match s.kind.as_str() {
                 "round" => "roundRect",
                 "ellipse" => "ellipse",

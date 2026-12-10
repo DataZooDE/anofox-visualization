@@ -558,8 +558,10 @@ pub fn render_dashboard_doc(
                 });
                 continue;
             }
-            doc.blocks
-                .push(Block::Prose(title_of(rows, roles), html_nodes(&html)));
+            doc.blocks.push(Block::Prose(
+                title_of(rows, roles),
+                shape_pictures(html_nodes(&html), opts.asset_root.as_deref()),
+            ));
             continue;
         }
         if has(&|r| matches!(r, Role::Table | Role::PagedTable)) {
@@ -3467,6 +3469,40 @@ fn image_href(src: &str, asset_root: Option<&std::path::Path>) -> Option<String>
             .map(|(mime, bytes)| crate::host::app_brand::data_uri(&mime, &bytes)),
         SrcKind::Bad(_) => None,
     }
+}
+
+/// #1523: the pictures of a ```` ```{=shapes} ```` block's cards as `data:`
+/// URIs from the report's `assets/` (dropped when they can't be read).
+fn shape_pictures(
+    mut nodes: Vec<serde_json::Value>,
+    asset_root: Option<&std::path::Path>,
+) -> Vec<serde_json::Value> {
+    use serde_json::Value;
+    fn text(v: &Value) -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Array(a) => a.iter().map(text).collect(),
+            Value::Object(m) => m.get("c").map(text).unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+    for n in nodes.iter_mut() {
+        if n.get("raw").and_then(Value::as_str) != Some("shapes") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&text(&n["c"])) else {
+            continue;
+        };
+        let mut sh = crate::shapes::Shapes::from_json(&v);
+        if !sh.shapes.iter().any(|s| s.picture.is_some()) {
+            continue;
+        }
+        for s in &mut sh.shapes {
+            s.picture = s.picture.take().and_then(|p| image_href(&p, asset_root));
+        }
+        n["c"] = Value::Array(vec![Value::String(sh.json().to_string())]);
+    }
+    nodes
 }
 
 /// `src`'s own aspect (width, height): decoded from a `data:` payload, or
