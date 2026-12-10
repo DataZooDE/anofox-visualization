@@ -132,6 +132,16 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
             .find(|(from, _)| from.trim().eq_ignore_ascii_case(layout.trim()))
             .map_or(layout, |(_, to)| to.trim().to_string());
         let items = d.items(&xml, part, n);
+        // #1537: a large title alone (and a lead line) is a section slide
+        let layout = if n_shown > 1 && is_section(&items) {
+            map.iter()
+                .find(|(from, _)| from.trim().eq_ignore_ascii_case("Section Header"))
+                .map_or("Section Header".to_string(), |(_, to)| {
+                    to.trim().to_string()
+                })
+        } else {
+            layout
+        };
         let slide = d.slide_md(n, n_shown == 1, &layout, items);
         match slide {
             SlideMd::Front(f) => front = Some(f),
@@ -237,6 +247,15 @@ impl Deck {
                     }
                     let kind = ph.map(|t| attr(t, "type").unwrap_or("body").to_string());
                     if matches!(kind.as_deref(), Some("sldNum" | "ftr")) {
+                        continue;
+                    }
+                    // a page number written as text ("3 / 11"): the deck numbers its own
+                    let plain: String = paras
+                        .iter()
+                        .map(|p| p.plain.trim())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if is_page_number(&plain) {
                         continue;
                     }
                     out.push(Item::Text {
@@ -451,7 +470,7 @@ impl Deck {
                     Item::Text { rect, paras, .. }
                         if !used.contains(&i)
                             && rect.1 >= tr.1 + tr.3 * 0.5
-                            && rect.1 <= tr.1 + tr.3 + 0.15
+                            && rect.1 <= tr.1 + tr.3 + 0.45
                             && (rect.0 - tr.0).abs() < 0.3
                             && paras.iter().filter(|p| !p.plain.trim().is_empty()).count() == 1
                             && paras.iter().map(|p| p.size).fold(0.0, f64::max) < tsize =>
@@ -660,6 +679,41 @@ impl Deck {
             if body.is_empty() { "" } else { "\n" }
         ))
     }
+}
+
+/// "3 / 11", "3/11": a page number as text.
+fn is_page_number(t: &str) -> bool {
+    let parts: Vec<&str> = t.split('/').map(str::trim).collect();
+    parts.len() == 2
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// A section slide (#1537): text only — one line in type of 36 pt and up,
+/// at most one more short line — no pictures, cards or tables.
+fn is_section(items: &[Item]) -> bool {
+    let mut big = 0;
+    let mut other = 0;
+    for it in items {
+        match it {
+            Item::Text { paras, .. } => {
+                let lines: Vec<&Para> = paras
+                    .iter()
+                    .filter(|p| !p.plain.trim().is_empty())
+                    .collect();
+                if lines.iter().any(|p| p.size >= 36.0) {
+                    big += 1;
+                } else if lines.iter().map(|p| p.plain.len()).sum::<usize>() < 120 {
+                    other += 1;
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    big == 1 && other <= 1
 }
 
 /// The pictures waiting for the text: one paragraph, side by side.
@@ -1246,5 +1300,44 @@ mod tests {
             .1;
         let img = image::load_from_memory(cropped).unwrap();
         assert_eq!((img.width(), img.height()), (50, 50));
+    }
+}
+
+#[cfg(test)]
+mod tests_1537 {
+    use super::*;
+
+    fn text(size: f64, t: &str) -> Item {
+        Item::Text {
+            rect: (0.0, 0.0, 1.0, 1.0),
+            ph: None,
+            idx: None,
+            paras: vec![Para {
+                md: t.into(),
+                plain: t.into(),
+                bullet: false,
+                size,
+                bold: true,
+                color: None,
+            }],
+        }
+    }
+
+    /// #1537: page numbers as text are recognised; a large title alone (and
+    /// a lead line) is a section slide, anything more is not.
+    #[test]
+    fn page_numbers_and_section_slides() {
+        assert!(is_page_number("3 / 11") && is_page_number("1/3"));
+        assert!(!is_page_number("24/7 support") && !is_page_number("2026/05/18"));
+        assert!(is_section(&[
+            text(64.0, "Backup"),
+            text(16.0, "Material on demand")
+        ]));
+        assert!(!is_section(&[text(26.0, "A title"), text(12.0, "text")]));
+        assert!(!is_section(&[
+            text(64.0, "Backup"),
+            text(12.0, "a"),
+            text(12.0, "b")
+        ]));
     }
 }
