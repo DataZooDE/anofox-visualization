@@ -35,6 +35,7 @@ dependencies = [
  "flate2",
  "ggplot-rs",
  "hayagriva",
+ "image",
  "include_dir",
  "jsonwebtoken",
  "libc",

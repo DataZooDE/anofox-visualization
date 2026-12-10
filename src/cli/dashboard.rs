@@ -63,6 +63,8 @@ const USAGE: &str = "usage:\n  \
      dashboard template check <brand.potx> [--pdf layouts.pdf]\n  \
                                              a PowerPoint template's layouts, and what\n  \
                                              will go wrong; --pdf: a slide per layout\n  \
+     dashboard import <deck.pptx> [-o dir] [--template t.potx] [--map m.txt]\n  \
+                                             a PowerPoint deck as deck.md + assets/\n  \
      dashboard <file.sql|report.md> [out.pdf|deck.pptx] --layout [--json]\n  \
                                              where every heading, figure and table landed,\n  \
                                              page by page (or slide by slide), how full each\n  \
@@ -217,6 +219,8 @@ pub fn main() {
         Some("state") => cmd_state(&args[1..]),
         // #1530: a PowerPoint template, checked
         Some("template") => cmd_template(&args[1..]),
+        // #1530: a PowerPoint deck as a Markdown deck
+        Some("import") => cmd_import(&args[1..]),
         // #1504: a report file, edited together (the page and an AI CLI)
         #[cfg(feature = "serve")]
         Some("edit") => crate::cli::serve::edit_main(&args[1..]),
@@ -901,6 +905,109 @@ fn cmd_template(args: &[String]) {
     {
         let _ = (bytes, pdf);
         eprintln!("error: dashboard template needs a build with --features pdf");
+        std::process::exit(2)
+    }
+}
+
+/// `dashboard import deck.pptx [-o dir] [--force]` (#1530): the deck as
+/// `dir/deck.md`, its pictures in `dir/assets/`, the deck itself as
+/// `dir/template.pptx`; what was left out is printed.
+fn cmd_import(args: &[String]) {
+    let usage = "usage: dashboard import <deck.pptx> [-o dir] [--template brand.potx] [--map layouts.txt] [--force]";
+    let Some(file) = args
+        .iter()
+        .find(|a| !a.starts_with('-') && a.to_ascii_lowercase().ends_with(".pptx"))
+    else {
+        eprintln!("{usage}");
+        std::process::exit(2);
+    };
+    let force = args.iter().any(|a| a == "--force");
+    let opt = |k: &str| {
+        args.iter()
+            .position(|a| a == k)
+            .and_then(|i| args.get(i + 1))
+    };
+    let template = opt("--template");
+    let map = opt("--map")
+        .map(|m| {
+            std::fs::read_to_string(m).unwrap_or_else(|e| {
+                eprintln!("error: --map {m}: {e}");
+                std::process::exit(1)
+            })
+        })
+        .unwrap_or_default();
+    let dir = args
+        .iter()
+        .position(|a| a == "-o")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(file).with_extension(""));
+    let bytes = std::fs::read(file).unwrap_or_else(|e| {
+        eprintln!("error: {file}: {e}");
+        std::process::exit(1)
+    });
+    #[cfg(feature = "pdf")]
+    {
+        let md_path = dir.join("deck.md");
+        if md_path.exists() && !force {
+            eprintln!(
+                "error: {} exists — --force to write over it",
+                md_path.display()
+            );
+            std::process::exit(1);
+        }
+        let tpl_name = template
+            .and_then(|t| Path::new(t).file_name())
+            .map_or("template.pptx".to_string(), |n| {
+                n.to_string_lossy().into_owned()
+            });
+        let map = crate::report_import::parse_map(&map);
+        let imp = crate::report_import::import(&bytes, &map, &tpl_name).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            std::process::exit(1)
+        });
+        let write = |p: &Path, b: &[u8]| {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            std::fs::write(p, b).unwrap_or_else(|e| {
+                eprintln!("error: write {}: {e}", p.display());
+                std::process::exit(1)
+            });
+        };
+        write(&md_path, imp.md.as_bytes());
+        match template {
+            Some(t) => {
+                let b = std::fs::read(t).unwrap_or_else(|e| {
+                    eprintln!("error: --template {t}: {e}");
+                    std::process::exit(1)
+                });
+                write(&dir.join(&tpl_name), &b);
+            }
+            None => write(&dir.join(&tpl_name), &bytes),
+        }
+        for (name, b) in &imp.assets {
+            write(&dir.join(name), b);
+        }
+        let slides = imp.md.matches("\n# ").count();
+        println!(
+            "wrote {} ({slides} slides), {} pictures in {}, {tpl_name}",
+            md_path.display(),
+            imp.assets.len(),
+            dir.join("assets").display()
+        );
+        for r in &imp.report {
+            println!("  - {r}");
+        }
+        println!(
+            "next: dashboard template check {}",
+            dir.join(&tpl_name).display()
+        );
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = (bytes, dir, force);
+        eprintln!("error: dashboard import needs a build with --features pdf");
         std::process::exit(2)
     }
 }

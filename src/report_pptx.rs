@@ -122,7 +122,8 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
             Block::Section(t) => d.heading(t, false),
             Block::Prose(title, nodes) => {
                 if let Some(t) = title {
-                    d.text_block(&[para(vec![run(t, true, false, false)], 0)], 16.0, None);
+                    let pt = d.text_pt();
+                    d.text_block(&[para(vec![run(t, true, false, false)], 0)], pt, None);
                 }
                 // #1516: a ```{=shapes} block draws its boxes and arrows where
                 // it stands; the text around it flows as before
@@ -138,7 +139,8 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                     if shapes.is_some() || pics.is_some() || numbered.is_some() || n.is_null() {
                         let paras = paras_of(&std::mem::take(&mut text));
                         if !paras.is_empty() {
-                            d.text_block(&paras, 16.0, None);
+                            let pt = d.text_pt();
+                            d.text_block(&paras, pt, None);
                         }
                         if let Some(v) = shapes {
                             d.shapes(&crate::shapes::Shapes::from_json(&v));
@@ -754,6 +756,12 @@ impl Deck {
         );
         self.placeholder(ph, &body)
             .replacen("<a:bodyPr/>", &fit_body_pr(f), 1)
+    }
+
+    /// The text's size on a slide (points): a template's body text (its
+    /// *Title and Content* layout's text placeholder), else 16.
+    fn text_pt(&self) -> f64 {
+        self.tpl.as_ref().and_then(|t| t.text_pt).unwrap_or(16.0)
     }
 
     /// A slide with `title` (its heading at the top).
@@ -2303,6 +2311,9 @@ struct Template {
     master_phs: Vec<(String, String, Option<Rect>)>,
     title_style: Option<(f64, bool)>,
     body_style: Option<(f64, bool)>,
+    /// the body text's size (points): the *Title and Content* layout's
+    /// text placeholder (#1530)
+    text_pt: Option<f64>,
     /// the template's own notes master (P3), if it has one
     notes_master: Option<NotesMaster>,
 }
@@ -2501,6 +2512,7 @@ impl Template {
             subtitle_ph,
             date_ph,
             frame,
+            text_pt: body_l.and_then(|l| body_text_size(&l.xml)),
             layouts,
             master_phs: m_ph,
             title_style,
@@ -2511,7 +2523,7 @@ impl Template {
 }
 
 /// The start tag `<name …>` (or `<name …/>`) of the first `name` element.
-fn start_tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn start_tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let open = format!("<{name}");
     let mut from = 0;
     while let Some(i) = xml[from..].find(&open) {
@@ -2527,7 +2539,7 @@ fn start_tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// An attribute's value in a start tag (either quote).
-fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     for q in ['"', '\''] {
         let pat = format!("{name}={q}");
         let mut from = 0;
@@ -2544,7 +2556,7 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// The `<tag …/>` (or `<tag …>…</tag>`) elements of `xml`, whole.
-fn elements<'a>(xml: &'a str, tag: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+pub(crate) fn elements<'a>(xml: &'a str, tag: &'a str) -> impl Iterator<Item = &'a str> + 'a {
     let mut from = 0;
     std::iter::from_fn(move || {
         let (at, end) = element_at(xml, tag, from)?;
@@ -2554,7 +2566,7 @@ fn elements<'a>(xml: &'a str, tag: &'a str) -> impl Iterator<Item = &'a str> + '
 }
 
 /// The next `tag` element at or after `from`: its start and end.
-fn element_at(xml: &str, tag: &str, from: usize) -> Option<(usize, usize)> {
+pub(crate) fn element_at(xml: &str, tag: &str, from: usize) -> Option<(usize, usize)> {
     let start = start_tag(&xml[from..], tag)?;
     let at = from + xml[from..].find(start)?;
     let mut end = at + start.len();
@@ -2566,7 +2578,7 @@ fn element_at(xml: &str, tag: &str, from: usize) -> Option<(usize, usize)> {
 }
 
 /// `xml` with only the `tag` elements `keep` takes.
-fn retain(xml: &str, tag: &str, keep: impl Fn(&str) -> bool) -> String {
+pub(crate) fn retain(xml: &str, tag: &str, keep: impl Fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(xml.len());
     let mut from = 0;
     while let Some((at, end)) = element_at(xml, tag, from) {
@@ -2684,6 +2696,19 @@ fn fit_body_pr(f: f64) -> String {
     } else {
         "<a:bodyPr/>".into()
     }
+}
+
+/// A layout's first text placeholder's type size (points), if it sets one.
+fn body_text_size(xml: &str) -> Option<f64> {
+    elements(xml, "p:sp")
+        .find(|sp| {
+            start_tag(sp, "p:ph")
+                .is_some_and(|ph| matches!(attr(ph, "type"), None | Some("body" | "obj")))
+        })
+        .and_then(|sp| start_tag(sp, "a:defRPr"))
+        .and_then(|t| attr(t, "sz"))
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|v| v / 100.0)
 }
 
 fn ph_details(xml: &str) -> Vec<PhDetail> {
@@ -3027,6 +3052,7 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
             "theme": theme,
             "look": look,
             "fonts": fonts,
+            "text_size": t.text_pt,
             "title": name_of(&t.title_layout),
             "content": name_of(&t.content_layout),
             "layouts": layouts,
@@ -3262,7 +3288,7 @@ pub fn layout_sheet(template: &[u8]) -> Result<crate::report_pdf::Doc, String> {
 
 /// A relationship's target as a part name: `../media/image1.png` from
 /// `ppt/slideLayouts` is `ppt/media/image1.png`.
-fn resolve_part(dir: &str, target: &str) -> String {
+pub(crate) fn resolve_part(dir: &str, target: &str) -> String {
     if let Some(abs) = target.strip_prefix('/') {
         return abs.to_string();
     }
@@ -3281,7 +3307,7 @@ fn resolve_part(dir: &str, target: &str) -> String {
 
 /// The files of a zip (stored or deflated), from its central directory.
 /// At most 2,000 files and 100 MB unpacked: a template, not an archive.
-fn unzip(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub(crate) fn unzip(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     use std::io::Read;
     const MAX: usize = 100 << 20;
     let u16_at = |k: usize| -> Result<usize, String> {

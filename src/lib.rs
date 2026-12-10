@@ -60,6 +60,8 @@ pub mod plugin;
 pub mod report;
 #[cfg(feature = "pdf")]
 pub mod report_docx;
+#[cfg(feature = "pdf")]
+pub mod report_import;
 pub mod report_pdf;
 #[cfg(feature = "pdf")]
 pub mod report_pptx;
