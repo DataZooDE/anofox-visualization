@@ -2508,6 +2508,15 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
         "accent": accent, "ink": dk1, "bg": lt1, "heading": tc("dk2", &dk1),
         "card": mix(&accent, &lt1, 0.15), "muted": mix(&dk1, &lt1, 0.65), "line": mix(&dk1, &lt1, 0.25),
     });
+    // the theme's fonts: headings (major) and text (minor)
+    let font = |tag: &str| {
+        element_at(&theme_xml, tag, 0)
+            .and_then(|(a, b)| start_tag(&theme_xml[a..b], "a:latin"))
+            .and_then(|t| attr(t, "typeface"))
+            .unwrap_or("")
+            .to_string()
+    };
+    let fonts = json!({"major": font("a:majorFont"), "minor": font("a:minorFont")});
     let f = t.frame;
     Ok(Design {
         json: json!({
@@ -2515,6 +2524,7 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
             "frame": {"x": f.x, "top": f.top, "w": f.bw, "bottom": f.bottom},
             "theme": theme,
             "look": look,
+            "fonts": fonts,
             "title": name_of(&t.title_layout),
             "content": name_of(&t.content_layout),
             "layouts": layouts,

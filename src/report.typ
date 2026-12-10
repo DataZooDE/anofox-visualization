@@ -3,7 +3,16 @@
 // markup. Charts are /fig-N.svg.
 
 #let doc = json("/doc.json")
-#let sans = "Hanken Grotesk"
+// #1525: a template set in Arial or Helvetica is drawn in Liberation Sans
+// (Arial's metrics); other fonts are not embedded: Hanken Grotesk
+#let tpl-font(role) = {
+  let d = doc.at("design", default: none)
+  if not doc.at("slides", default: false) or d == none { return none }
+  let f = lower(d.at("fonts", default: (:)).at(role, default: ""))
+  if f in ("arial", "helvetica", "helvetica neue", "liberation sans", "arimo") { "Liberation Sans" } else { none }
+}
+#let sans = if tpl-font("minor") != none { tpl-font("minor") } else { "Hanken Grotesk" }
+#let sans-head = if tpl-font("major") != none { tpl-font("major") } else { sans }
 #let muted = luma(90)
 #let rule = luma(200)
 // #1479 P4: slides — 16:9, a title slide, a slide per part and section
@@ -103,7 +112,7 @@
 #let cover(src, w, h) = box(width: w * 1in, height: h * 1in, clip: true, image(src, width: 100%, height: 100%, fit: "cover"))
 #let ph-text(p, body) = at-in(p, box(width: p.w * 1in, height: p.h * 1in,
   align(if p.anchor == "ctr" { horizon } else if p.anchor == "b" { bottom } else { top },
-    text(font: sans, size: p.size * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), body))))
+    text(font: sans-head, size: p.size * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), body))))
 // the slide this page shows: its <rp-slide> mark (the last at or before the
 // page), whether the page continues it, and its number among the slides on
 // its layout
@@ -148,7 +157,7 @@
   fill: white, header: none, footer: none,
   background: context tpl-back(), foreground: context tpl-front(),
 ) if tpl
-#set text(size: 16pt, fill: ink-tpl) if tpl
+#set text(font: sans, size: 16pt, fill: ink-tpl) if tpl
 // a chart or picture fits what is left of the slide
 #let fig-h = if tpl { (frame.bottom - frame.top) * 0.85in } else { 10.5cm }
 // a slide on its layout: the mark the page's background and foreground
