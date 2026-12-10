@@ -1194,6 +1194,50 @@ fn layout_of(doc: &Value, out: &typst_layout::PagedDocument) -> Layout {
             );
         }
     }
+    // #1529: text made smaller to fit (or cut even at its smallest)
+    let mut seen = std::collections::HashSet::new();
+    for c in Label::new(typst::utils::PicoStr::intern("rp-fit"))
+        .map(|l| intro.query(&Selector::Label(l)))
+        .unwrap_or_default()
+        .iter()
+    {
+        let (Some(loc), Some(m)) = (c.location(), c.to_packed::<MetadataElem>()) else {
+            continue;
+        };
+        let (Some(pos), typst::foundations::Value::Dict(d)) = (intro.position(loc), &m.value)
+        else {
+            continue;
+        };
+        let get = |k: &str| d.get(k).ok().cloned();
+        let what = get("what")
+            .and_then(|v| v.cast::<typst::foundations::Str>().ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let share = get("share")
+            .and_then(|v| v.cast::<f64>().ok())
+            .unwrap_or(1.0);
+        let cut = get("cut")
+            .and_then(|v| v.cast::<bool>().ok())
+            .unwrap_or(false);
+        let page = pos.page.get();
+        if !seen.insert((page, what.clone())) {
+            continue;
+        }
+        if cut {
+            lay.warn("text/cut", page, format!(
+                "{what} doesn't fit even at 60 % of its size: it is cut — shorten it, or give it more room"
+            ));
+        } else if share < 0.8 {
+            lay.warn(
+                "text/shrunk",
+                page,
+                format!(
+                    "{what} is set at {} % of its size to fit — shorten it",
+                    (share * 100.0).round()
+                ),
+            );
+        }
+    }
     lay
 }
 
@@ -1712,6 +1756,35 @@ mod tests {
         };
         assert!(typst_input(&plain).0.get("design").is_none());
         assert!(!svg_pages(&plain).unwrap().svgs[0].contains("width=\"720pt\""));
+    }
+
+    /// #1529: a title too long for its placeholder shrinks — reported
+    /// below 80 % — and is reported cut when even 60 % doesn't fit.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn text_shrinks_to_fit() {
+        let doc = |title: &str| Doc {
+            title: "Deck".into(),
+            slides: true,
+            lang: "en".into(),
+            template: Some(include_bytes!("../tests/fixtures/report/brand.potx").to_vec()),
+            blocks: vec![Block::Part("Short".into()), Block::Part(title.into())],
+            ..Default::default()
+        };
+        let codes = |d: &Doc| -> Vec<(String, usize)> {
+            layout(d)
+                .unwrap()
+                .warnings
+                .into_iter()
+                .map(|w| (w.code, w.page))
+                .collect()
+        };
+        assert!(codes(&doc("A fitting title")).is_empty());
+        let long =
+            "A title that goes on and on about everything the slide holds and then some more words";
+        assert_eq!(codes(&doc(long)), [("text/shrunk".to_string(), 3)]);
+        let huge = long.repeat(6);
+        assert_eq!(codes(&doc(&huge)), [("text/cut".to_string(), 3)]);
     }
 
     /// enough to break across pages.

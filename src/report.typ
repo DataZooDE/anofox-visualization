@@ -110,14 +110,29 @@
 }
 #let at-in(it, body) = place(top + left, dx: it.x * 1in, dy: it.y * 1in, body)
 #let cover(src, w, h) = box(width: w * 1in, height: h * 1in, clip: true, image(src, width: 100%, height: 100%, fit: "cover"))
-#let ph-text(p, body) = at-in(p, box(width: p.w * 1in, height: p.h * 1in,
-  align(if p.anchor == "ctr" { horizon } else if p.anchor == "b" { bottom } else { top },
-    {
-      // PowerPoint's single line spacing, at the placeholder's own size
-      set text(font: sans-head, size: p.size * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), hyphenate: false)
-      set par(leading: 0.45em, justify: false)
-      body
-    })))
+// #1529: the largest share of its size, from 100 % down to 60 %, at which
+// `render(share)` fits w × h — (share, cut); in context
+#let fit-share(render, w, h) = {
+  for k in range(0, 9) {
+    let f = 1 - k * 0.05
+    if measure(block(width: w, render(f))).height <= h + 0.5pt { return (f, false) }
+  }
+  (0.6, true)
+}
+// where text was made smaller to fit (for the layout report)
+#let fit-mark(what, f, cut) = if f < 1 or cut { [#metadata((what: what, share: f, cut: cut)) <rp-fit>] }
+#let ph-text(p, body, what: "text") = {
+  let render(f) = {
+    // PowerPoint's single line spacing, at the placeholder's own size
+    set text(font: sans-head, size: p.size * f * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), hyphenate: false)
+    set par(leading: 0.45em, justify: false)
+    body
+  }
+  let (f, cut) = fit-share(render, p.w * 1in, p.h * 1in)
+  at-in(p, box(width: p.w * 1in, height: p.h * 1in,
+    align(if p.anchor == "ctr" { horizon } else if p.anchor == "b" { bottom } else { top }, render(f))))
+  fit-mark(what, f, cut)
+}
 // the slide this page shows: its <rp-slide> mark (the last at or before the
 // page), whether the page continues it, and its number among the slides on
 // its layout
@@ -147,11 +162,11 @@
   let s = slide-now()
   if s == none { return }
   let ph = lay(s.v.layout).ph
-  if "title" in ph { ph-text(ph.title, if s.cont { s.v.title + " (cont.)" } else { s.v.title }) }
+  if "title" in ph { ph-text(ph.title, if s.cont { s.v.title + " (cont.)" } else { s.v.title }, what: "the title") }
   if s.cont { return }
   let sub = s.v.subtitle
   if sub != none {
-    if "subtitle" in ph { ph-text(ph.subtitle, sub) } else if "body" in ph { ph-text(ph.body, sub) }
+    if "subtitle" in ph { ph-text(ph.subtitle, sub, what: "the subtitle") } else if "body" in ph { ph-text(ph.body, sub, what: "the subtitle") }
   }
   if "number" in ph and s.v.kind == "slide" { ph-text(ph.number, (if s.n < 10 { "0" } else { "" }) + str(s.n)) }
   if "date" in ph and s.v.date != none { ph-text(ph.date, s.v.date) }
@@ -315,7 +330,11 @@
     nodes = nodes.slice(1)
   }
   if title != none {
-    place(top + left, dx: pad, dy: yy, box(width: iw, height: 0.36in, align(left + horizon, text(size: 14pt, weight: "bold", fill: ink, hyphenate: false, title))))
+    // #1529: a long title shrinks to its line
+    let render(f) = text(size: 14pt * f, weight: "bold", fill: ink, hyphenate: false, title)
+    let (f, cut) = fit-share(render, iw, 0.36in)
+    place(top + left, dx: pad, dy: yy, box(width: iw, height: 0.36in, align(left + horizon, render(f))))
+    fit-mark("card #" + s.id + "'s title", f, cut)
     yy += 0.42in
     place(top + left, dx: pad, dy: yy, line(length: iw, stroke: 0.75pt + shape-colour("line", luma(220))))
     yy += 0.1in
@@ -329,12 +348,17 @@
     if ph > 0.05in { place(top + left, dx: pad, dy: foot - ph, box(width: iw, height: ph, align(center + bottom, image(pic, height: ph, fit: "contain")))) }
   }
   if nodes.len() > 0 {
-    place(top + left, dx: pad, dy: yy, box(width: iw, height: calc.max(0.2in, foot - ph - 0.08in - yy), clip: true, {
-      set text(size: if s.size == none { 10pt } else { s.size * 1pt }, fill: ink, hyphenate: false)
+    // #1529: the text shrinks to the room above the picture
+    let room = calc.max(0.2in, foot - ph - 0.08in - yy)
+    let render(f) = {
+      set text(size: (if s.size == none { 10pt } else { s.size * 1pt }) * f, fill: ink, hyphenate: false)
       set par(justify: false, leading: 0.5em, spacing: 0.7em)
       set align(left)
       nodes.map(blk).join()
-    }))
+    }
+    let (f, cut) = fit-share(render, iw, room)
+    place(top + left, dx: pad, dy: yy, box(width: iw, height: room, clip: true, render(f)))
+    fit-mark("card #" + s.id + "'s text", f, cut)
   }
 })
 #let draw-shapes(n, inline) = context {
