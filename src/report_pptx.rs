@@ -133,7 +133,9 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                         .flatten();
                     // #1522: a paragraph of pictures only (`![alt](assets/x.jpg)`)
                     let pics = image_paragraph(n);
-                    if shapes.is_some() || pics.is_some() || n.is_null() {
+                    // #1523: a list whose items start in bold (an agenda)
+                    let numbered = numbered_items(n);
+                    if shapes.is_some() || pics.is_some() || numbered.is_some() || n.is_null() {
                         let paras = paras_of(&std::mem::take(&mut text));
                         if !paras.is_empty() {
                             d.text_block(&paras, 16.0, None);
@@ -141,7 +143,20 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                         if let Some(v) = shapes {
                             d.shapes(&crate::shapes::Shapes::from_json(&v));
                         }
-                        for (src, alt) in pics.unwrap_or_default() {
+                        if let Some(items) = numbered {
+                            d.numbered(&items);
+                        }
+                        let pics = pics.unwrap_or_default();
+                        // several pictures: side by side (#1522)
+                        if pics.len() > 1 && pics.iter().all(|(s, _)| pic_of(s).is_some()) {
+                            d.picture_row(
+                                pics.iter()
+                                    .filter_map(|(s, a)| Some((pic_of(s)?, a.clone())))
+                                    .collect(),
+                            );
+                            continue;
+                        }
+                        for (src, alt) in pics {
                             match pic_of(&src) {
                                 Some(p) => d.slide_picture(p, &alt),
                                 None => d.text_block(
@@ -488,6 +503,40 @@ fn image_paragraph(n: &Value) -> Option<Vec<(String, String)>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// An ordered list whose items each start in bold (#1523): per item its
+/// bold text and the rest; `None` for any other node.
+fn numbered_items(n: &Value) -> Option<Vec<(String, String)>> {
+    if n.get("t").and_then(Value::as_str) != Some("ol") {
+        return None;
+    }
+    let mut out = Vec::new();
+    for li in n
+        .get("c")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|x| x.is_object())
+    {
+        let c: Vec<&Value> = li
+            .get("c")
+            .and_then(Value::as_array)?
+            .iter()
+            .filter(|x| !x.as_str().is_some_and(|s| s.trim().is_empty()))
+            .collect();
+        let first = c.first()?;
+        if first.get("t").and_then(Value::as_str) != Some("b") {
+            return None;
+        }
+        let rest: String = c[1..]
+            .iter()
+            .map(|x| text_of(x))
+            .collect::<String>()
+            .trim()
+            .to_string();
+        out.push((text_of(first).trim().to_string(), rest));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// `<a:srcRect>` cropping a `pw` × `ph` picture to fill a `w` × `h` frame
 /// (centred), empty when the shapes match.
 fn cover_crop(pw: f64, ph: f64, w: f64, h: f64) -> String {
@@ -758,11 +807,23 @@ impl Deck {
                     self.missing_layouts
                         .push((self.slides.len(), name.trim().to_string()));
                 }
-                l.map(|l| (l.file.clone(), ph_details(&l.xml)))
+                l.map(|l| {
+                    let phs = ph_details(&l.xml);
+                    // the first text placeholder's top: where the blocks start
+                    let body_top = phs
+                        .iter()
+                        .zip(placeholders(&l.xml))
+                        .find(|(p, _)| {
+                            !p.number && matches!(p.kind.as_deref(), None | Some("body" | "obj"))
+                        })
+                        .and_then(|(_, r)| r.2)
+                        .map(|r| r.1);
+                    (l.file.clone(), phs, body_top)
+                })
             }
             _ => None,
         };
-        let Some((file, phs)) = found else {
+        let Some((file, phs, body_top)) = found else {
             if let Some(sub) = subtitle.filter(|s| !s.trim().is_empty()) {
                 self.text_block(
                     &[para(vec![run(sub.trim(), false, false, false)], 0)],
@@ -807,7 +868,15 @@ impl Deck {
                 })
             });
         let mut sub_text = None;
-        match (subtitle.map(str::trim).filter(|s| !s.is_empty()), sub_ph) {
+        let sub = subtitle.map(str::trim).filter(|s| !s.is_empty());
+        // the blocks start at the layout's content placeholder, unless the
+        // subtitle takes it
+        if sub.is_none() || sub_ph.is_some_and(|p| p.kind.as_deref() == Some("subTitle")) {
+            if let Some(top) = body_top {
+                self.y = self.y.max(top);
+            }
+        }
+        match (sub, sub_ph) {
             (Some(sub), Some(ph)) => shapes.push_str(&self.placeholder(&tag(ph), &p(sub))),
             (Some(sub), None) => sub_text = Some(sub.to_string()),
             _ => {}
@@ -866,6 +935,183 @@ impl Deck {
     /// connectors glued to the boxes they join (they follow when a box is
     /// moved in PowerPoint). Placed boxes go where they say; the others in
     /// a row under what is on the slide, which then continues below them.
+    /// A shape with text: `geom` a preset, `fill` / `line` its `<a:…>`
+    /// fill and outline, `body` its paragraphs, no insets.
+    #[allow(clippy::too_many_arguments)]
+    fn sp(
+        &mut self,
+        name: &str,
+        geom: &str,
+        r: Rect,
+        fill: &str,
+        line: &str,
+        body: &str,
+        anchor: &str,
+    ) -> (String, u32) {
+        let id = self.id();
+        let body = if body.is_empty() {
+            "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>"
+        } else {
+            body
+        };
+        (
+            format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{} {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}{line}</p:spPr>\
+<p:txBody><a:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"{anchor}\"><a:normAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>",
+                esc(name), e(r.0), e(r.1), e(r.2), e(r.3)
+            ),
+            id,
+        )
+    }
+
+    /// A card (#1523) at `r` (inches) as one group: the round box, its
+    /// number in a badge, its title over a rule, its text, its picture at
+    /// the foot. Returns the group and the box's shape id (for arrows).
+    fn card(&mut self, s: &crate::shapes::Shape, r: Rect, name: &str) -> (String, u32) {
+        let (x, y, w, h) = r;
+        let pad = 0.17;
+        let ink = s
+            .color
+            .as_deref()
+            .and_then(|c| self.box_colour(c))
+            .unwrap_or_else(|| self.look.ink.clone());
+        let fill = match s
+            .fill
+            .as_deref()
+            .map_or(Some(self.look.bg.clone()), |c| self.box_colour(c))
+        {
+            Some(c) => format!("<a:solidFill>{}</a:solidFill>", clr(&c)),
+            None => "<a:noFill/>".into(),
+        };
+        let line = match s.line.as_deref().and_then(|c| self.box_colour(c)) {
+            Some(c) => format!(
+                "<a:ln w=\"9525\"><a:solidFill>{}</a:solidFill></a:ln>",
+                clr(&c)
+            ),
+            None => "<a:ln><a:noFill/></a:ln>".into(),
+        };
+        let geom = if s.kind == "rect" {
+            "rect"
+        } else {
+            "roundRect"
+        };
+        let (mut out, box_id) = self.sp(name, geom, r, &fill, &line, "", "t");
+        // a small corner radius, as cards have
+        out = out.replacen(
+            &format!("prst=\"{geom}\"><a:avLst/>"),
+            &format!("prst=\"{geom}\"><a:avLst><a:gd name=\"adj\" fmla=\"val 6000\"/></a:avLst>"),
+            1,
+        );
+        let mut yy = y + pad;
+        let iw = w - 2.0 * pad;
+        if let Some(n) = &s.number {
+            let body = self
+                .paras_xml(
+                    &[para(vec![run(n, true, false, false)], 0)],
+                    13.0,
+                    &self.look.bg.clone(),
+                )
+                .replace("<a:pPr ", "<a:pPr algn=\"ctr\" ");
+            let fill = format!("<a:solidFill>{}</a:solidFill>", clr(&ink));
+            out.push_str(
+                &self
+                    .sp(
+                        "Badge",
+                        "ellipse",
+                        (x + pad, yy, 0.42, 0.42),
+                        &fill,
+                        "<a:ln><a:noFill/></a:ln>",
+                        &body,
+                        "ctr",
+                    )
+                    .0,
+            );
+            yy += 0.52;
+        }
+        let (title, text) = crate::shapes::card_parts(&s.text);
+        if let Some(t) = title {
+            let body = self.paras_xml(&[para(vec![run(&t, true, false, false)], 0)], 14.0, &ink);
+            out.push_str(
+                &self
+                    .sp(
+                        "Title",
+                        "rect",
+                        (x + pad, yy, iw, 0.36),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "ctr",
+                    )
+                    .0,
+            );
+            yy += 0.42;
+            let rule = format!(
+                "<a:solidFill>{}</a:solidFill>",
+                clr(&self.look.line.clone())
+            );
+            out.push_str(
+                &self
+                    .sp(
+                        "Rule",
+                        "rect",
+                        (x + pad, yy, iw, 0.012),
+                        &rule,
+                        "<a:ln><a:noFill/></a:ln>",
+                        "",
+                        "t",
+                    )
+                    .0,
+            );
+            yy += 0.1;
+        }
+        let bottom = y + h - pad;
+        let pic = s.picture.as_deref().and_then(pic_of);
+        let pic_h = pic.as_ref().map_or(0.0, |p| {
+            (iw * p.h / p.w.max(1.0))
+                .min(h * 0.4)
+                .min((bottom - yy - 0.5).max(0.0))
+        });
+        if !text.is_empty() {
+            let size = s.size.unwrap_or(10.0);
+            let body = self.paras_xml(&box_paras(&text), size, &ink);
+            let th = (bottom - pic_h - 0.08 - yy).max(0.2);
+            out.push_str(
+                &self
+                    .sp(
+                        "Text",
+                        "rect",
+                        (x + pad, yy, iw, th),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "t",
+                    )
+                    .0,
+            );
+        }
+        if let (Some(p), true) = (pic, pic_h > 0.05) {
+            // the picture whole, as wide as fits, centred at the foot
+            let pw = (pic_h * p.w / p.h.max(1.0)).min(iw);
+            let ph = pw * p.h / p.w.max(1.0);
+            let xfrm = format!(
+                "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+                e(x + pad + (iw - pw) / 2.0), e(bottom - ph), e(pw), e(ph)
+            );
+            out.push_str(&self.pic_xml(p.bytes, p.ext, &xfrm, "", "", ""));
+        }
+        let gid = self.id();
+        let (ox, oy, cx, cy) = (e(x), e(y), e(w), e(h));
+        (
+            format!(
+                "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{gid}\" name=\"Card {}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+<p:grpSpPr><a:xfrm><a:off x=\"{ox}\" y=\"{oy}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"{ox}\" y=\"{oy}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>{out}</p:grpSp>",
+                esc(name)
+            ),
+            box_id,
+        )
+    }
+
     fn shapes(&mut self, sh: &crate::shapes::Shapes) {
         if sh.is_empty() {
             return;
@@ -877,6 +1123,15 @@ impl Deck {
         let mut xml = String::new();
         for ((id, x, y, w, h), s) in sh.placed(mx, top, bottom).into_iter().zip(&sh.shapes) {
             let r = (x * f.w, y * f.h, w * f.w, h * f.h);
+            if s.card {
+                let (group, sid) = self.card(s, r, &id);
+                xml.push_str(&group);
+                if let Some(sl) = self.slides.last_mut() {
+                    sl.boxes.retain(|b| b.0 != id);
+                    sl.boxes.push((id, sid, r, s.kind.clone()));
+                }
+                continue;
+            }
             let geom = match s.kind.as_str() {
                 "round" => "roundRect",
                 "ellipse" => "ellipse",
@@ -1146,6 +1401,81 @@ impl Deck {
 <p:spPr>{sp_pr}</p:spPr></p:pic>",
             esc(alt)
         )
+    }
+
+    /// Numbered items (#1523): a big number beside a bold title line and
+    /// the line below it, one under the other.
+    fn numbered(&mut self, items: &[(String, String)]) {
+        let ink = self.look.ink.clone();
+        for (k, (title, rest)) in items.iter().enumerate() {
+            let h = if rest.is_empty() { 0.42 } else { 0.5 };
+            self.room(h);
+            let f = self.f;
+            let num = self.paras_xml(
+                &[para(vec![run(&(k + 1).to_string(), true, false, false)], 0)],
+                30.0,
+                &ink,
+            );
+            let (mut sh, _) = self.sp(
+                "Number",
+                "rect",
+                (f.x, self.y, 0.65, h),
+                "<a:noFill/>",
+                "",
+                &num,
+                "ctr",
+            );
+            let mut lines = vec![para(vec![run(title, true, false, false)], 0)];
+            if !rest.is_empty() {
+                lines.push(para(vec![run(rest, false, false, false)], 0));
+            }
+            let body = self.paras_xml(&lines, 12.0, &ink);
+            sh.push_str(
+                &self
+                    .sp(
+                        "Item",
+                        "rect",
+                        (f.x + 0.72, self.y, f.bw - 0.72, h),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "ctr",
+                    )
+                    .0,
+            );
+            self.push(sh, h + 0.12);
+        }
+    }
+
+    /// Pictures side by side (#1522): one height, as large as the room
+    /// left allows, centred.
+    fn picture_row(&mut self, pics: Vec<(Pic, String)>) {
+        let gap = 0.2;
+        if self.f.bottom - self.y < (self.f.bottom - self.f.top) * 0.4 && !self.fresh {
+            self.room(f64::MAX / 4.0);
+        }
+        self.room(0.0);
+        let aspects: f64 = pics.iter().map(|(p, _)| p.w / p.h.max(1.0)).sum();
+        let avail_h = self.f.bottom - self.y;
+        let h = ((self.f.bw - gap * (pics.len() - 1) as f64) / aspects).min(avail_h);
+        let total: f64 = pics
+            .iter()
+            .map(|(p, _)| h * p.w / p.h.max(1.0))
+            .sum::<f64>()
+            + gap * (pics.len() - 1) as f64;
+        let mut x = self.f.x + (self.f.bw - total) / 2.0;
+        let y = self.y;
+        let mut sh = String::new();
+        for (p, alt) in pics {
+            let w = h * p.w / p.h.max(1.0);
+            let xfrm = format!(
+                "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+                e(x), e(y), e(w), e(h)
+            );
+            sh.push_str(&self.pic_xml(p.bytes, p.ext, &xfrm, "", "", &alt));
+            x += w + gap;
+        }
+        self.push(sh, h + 0.15);
     }
 
     /// A picture behind the slide being filled (#1522, `background-image=`),
@@ -2458,9 +2788,7 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
                     "number"
                 }
                 // the first text placeholder takes a subtitle
-                "body" | "obj" if ph.contains_key("subtitle") || ph.contains_key("body") => {
-                    continue
-                }
+                "body" | "obj" if ph.contains_key("body") => continue,
                 "body" | "obj" => "body",
                 _ => continue,
             };
@@ -2508,6 +2836,15 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
         "accent": accent, "ink": dk1, "bg": lt1, "heading": tc("dk2", &dk1),
         "card": mix(&accent, &lt1, 0.15), "muted": mix(&dk1, &lt1, 0.65), "line": mix(&dk1, &lt1, 0.25),
     });
+    // the theme's fonts: headings (major) and text (minor)
+    let font = |tag: &str| {
+        element_at(&theme_xml, tag, 0)
+            .and_then(|(a, b)| start_tag(&theme_xml[a..b], "a:latin"))
+            .and_then(|t| attr(t, "typeface"))
+            .unwrap_or("")
+            .to_string()
+    };
+    let fonts = json!({"major": font("a:majorFont"), "minor": font("a:minorFont")});
     let f = t.frame;
     Ok(Design {
         json: json!({
@@ -2515,6 +2852,7 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
             "frame": {"x": f.x, "top": f.top, "w": f.bw, "bottom": f.bottom},
             "theme": theme,
             "look": look,
+            "fonts": fonts,
             "title": name_of(&t.title_layout),
             "content": name_of(&t.content_layout),
             "layouts": layouts,
@@ -2953,6 +3291,52 @@ mod tests {
         assert!(s3.contains("Before.") && s3.contains("descr=\"The team\""));
         assert!(s3.find("Before.") < s3.find("descr=\"The team\""));
         assert!(!names.contains(&"ppt/slides/slide4.xml"));
+    }
+
+    /// #1523: cards are groups (box, badge, title, rule, text, picture),
+    /// eight of them wrap into two rows of four; a bold-led numbered list
+    /// is an agenda.
+    #[test]
+    fn cards_and_agendas() {
+        let card = |n: usize| crate::shapes::Shape {
+            id: format!("c{n}"),
+            card: true,
+            kind: "round".into(),
+            number: Some(format!("0{n}")),
+            text: "### Title\nSome text.".into(),
+            ..Default::default()
+        };
+        let sh = crate::shapes::Shapes {
+            shapes: (1..=8).map(card).collect(),
+            arrows: vec![],
+        };
+        let placed = sh.placed(0.05, 0.2, 0.9);
+        assert_eq!(placed[0].2, placed[3].2, "four in the first row");
+        assert!(
+            placed[4].2 > placed[0].2 + placed[0].4,
+            "the fifth starts the second row"
+        );
+        assert!((placed[4].1 - placed[0].1).abs() < 1e-9);
+        let mut d = Deck::new(template_look(), None);
+        d.new_slide("Cards");
+        d.shapes(&crate::shapes::Shapes {
+            shapes: vec![card(1)],
+            arrows: vec![],
+        });
+        let x = &d.slides[0].shapes;
+        assert_eq!(x.matches("<p:grpSp>").count(), 1, "{x}");
+        assert!(x.contains("prst=\"ellipse\"") && x.contains(">01<"));
+        assert!(x.contains(">Title<") && x.contains(">Some text.<"));
+        assert!(x.contains("name=\"Rule "));
+        let items = numbered_items(&html_nodes("<ol><li><strong>Intro</strong> What to expect</li><li><strong>Two</strong></li></ol>")[0]).unwrap();
+        assert_eq!(
+            items,
+            [
+                ("Intro".to_string(), "What to expect".to_string()),
+                ("Two".to_string(), String::new())
+            ]
+        );
+        assert!(numbered_items(&html_nodes("<ol><li>plain</li></ol>")[0]).is_none());
     }
 
     /// #1521: a section header's number placeholder — named so, or in large

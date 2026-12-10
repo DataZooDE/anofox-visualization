@@ -1371,7 +1371,8 @@ fn typeset_once(
 /// The PDF's fonts (`duckext/fonts/`, with their licences there): Libertinus
 /// Serif for the text (OFL), Hanken Grotesk for headings and chart text
 /// (OFL), DejaVu Sans Mono for code and DejaVu Sans Symbols for the signs
-/// the others lack.
+/// the others lack; Liberation Sans (OFL, Arial's metrics) for slides on a
+/// template set in Arial or Helvetica (#1525).
 #[cfg(feature = "pdf")]
 pub(crate) const FONTS: &[&[u8]] = &[
     include_bytes!("../duckext/fonts/LibertinusSerif-Regular.otf"),
@@ -1382,6 +1383,8 @@ pub(crate) const FONTS: &[&[u8]] = &[
     include_bytes!("../duckext/fonts/HankenGrotesk-SemiBold.ttf"),
     include_bytes!("../duckext/fonts/DejaVuSansMono.ttf"),
     include_bytes!("../duckext/fonts/DejaVuSans-Symbols.ttf"),
+    include_bytes!("../duckext/fonts/LiberationSans-Regular.ttf"),
+    include_bytes!("../duckext/fonts/LiberationSans-Bold.ttf"),
 ];
 
 #[cfg(test)]
@@ -1695,6 +1698,13 @@ mod tests {
             "{}",
             &pages.svgs[0][..200]
         );
+        // #1523: a card row and an agenda typeset (no error)
+        let mut cards = doc.clone();
+        cards.blocks.push(Block::Prose(
+            None,
+            html_nodes("<ol><li><strong>Intro</strong> What</li></ol><pre data-raw=\"shapes\"><code>{\"shapes\":[{\"id\":\"a\",\"text\":\"### T\\nx\",\"kind\":\"round\",\"card\":true,\"number\":\"01\"}],\"arrows\":[]}</code></pre>"),
+        ));
+        assert!(svg_pages(&cards).is_ok());
         // without a template: the built-in 16:9 slides
         let plain = Doc {
             template: None,
