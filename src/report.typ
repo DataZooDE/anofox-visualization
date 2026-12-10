@@ -4,15 +4,18 @@
 
 #let doc = json("/doc.json")
 // #1525: a template set in Arial or Helvetica is drawn in Liberation Sans
-// (Arial's metrics); other fonts are not embedded: Hanken Grotesk
+// (Arial's metrics); another font is used when the report's fonts/ folder
+// brings it, else Hanken Grotesk
 #let tpl-font(role) = {
   let d = doc.at("design", default: none)
   if not doc.at("slides", default: false) or d == none { return none }
-  let f = lower(d.at("fonts", default: (:)).at(role, default: ""))
-  if f in ("arial", "helvetica", "helvetica neue", "liberation sans", "arimo") { "Liberation Sans" } else { none }
+  let name = d.at("fonts", default: (:)).at(role, default: "")
+  let f = lower(name)
+  if f in ("arial", "helvetica", "helvetica neue", "liberation sans", "arimo") { "Liberation Sans" }
+  else if name != "" and not name.starts-with("+") { name } else { none }
 }
-#let sans = if tpl-font("minor") != none { tpl-font("minor") } else { "Hanken Grotesk" }
-#let sans-head = if tpl-font("major") != none { tpl-font("major") } else { sans }
+#let sans = if tpl-font("minor") != none { (tpl-font("minor"), "Hanken Grotesk") } else { "Hanken Grotesk" }
+#let sans-head = if tpl-font("major") != none { (tpl-font("major"), "Hanken Grotesk") } else { sans }
 #let muted = luma(90)
 #let rule = luma(200)
 // #1479 P4: slides — 16:9, a title slide, a slide per part and section
@@ -138,13 +141,15 @@
 #let ph-text(p, body, what: "text") = {
   let render(f) = {
     // PowerPoint's single line spacing, at the placeholder's own size
-    set text(font: sans-head, size: p.size * f * 1pt, weight: if p.bold { "bold" } else { "regular" }, fill: hex(p.color, ink-tpl), hyphenate: false)
+    set text(font: if p.at("major", default: true) { sans-head } else { sans }, size: p.size * f * 1pt, weight: if p.bold { "bold" } else { "regular" }, style: if p.at("italic", default: false) { "italic" } else { "normal" }, fill: hex(p.color, ink-tpl), hyphenate: false)
     set par(leading: 0.45em, justify: false)
     body
   }
   let (f, cut) = fit-share(render, p.w * 1in, p.h * 1in)
+  let h = p.at("align", default: "l")
+  let ha = if h == "ctr" { center } else if h == "r" { right } else { left }
   at-in(p, box(width: p.w * 1in, height: p.h * 1in,
-    align(if p.anchor == "ctr" { horizon } else if p.anchor == "b" { bottom } else { top }, render(f))))
+    align(ha + if p.anchor == "ctr" { horizon } else if p.anchor == "b" { bottom } else { top }, render(f))))
   fit-mark(what, f, cut)
 }
 // the slide this page shows: its <rp-slide> mark (the last at or before the
@@ -165,6 +170,14 @@
   if l.bg != none { place(rect(width: 100%, height: 100%, fill: hex(l.bg, white))) }
   for it in l.items {
     if it.t == "rect" { at-in(it, rect(width: it.w * 1in, height: it.h * 1in, fill: hex(it.fill, white), radius: if it.round { calc.min(it.w, it.h) * 0.15in } else { 0pt })) }
+    else if it.t == "text" {
+      // a layout's own text (a claim, a footer line)
+      at-in(it, box(width: it.w * 1in, {
+        set text(font: if it.major { sans-head } else { sans }, size: it.size * 1pt, weight: if it.bold { "bold" } else { "regular" }, style: if it.italic { "italic" } else { "normal" }, fill: hex(it.color, ink-tpl), hyphenate: false)
+        set par(leading: 0.4em, justify: false, spacing: 0.4em)
+        for l in it.lines { par(l) }
+      }))
+    }
     else { at-in(it, crop-img(it.src, it.w, it.h, it.crop)) }
   }
   if s.cont { return }
@@ -185,6 +198,7 @@
   }
   if "number" in ph and s.v.kind == "slide" { ph-text(ph.number, (if s.n < 10 { "0" } else { "" }) + str(s.n)) }
   if "date" in ph and s.v.date != none { ph-text(ph.date, s.v.date) }
+  if "slidenum" in ph { ph-text(ph.slidenum, str(here().page())) }
 }
 #set page(
   width: dw * 1in, height: dh * 1in,
@@ -194,7 +208,8 @@
 ) if tpl
 // the template's body text size (its content layout's text placeholder)
 #let text-pt = dsg("text_size", none)
-#set text(font: sans, size: if text-pt == none { 16pt } else { text-pt * 1pt }, fill: ink-tpl) if tpl
+#set text(font: sans, size: if text-pt == none { 16pt } else { text-pt * 1pt }, fill: ink-tpl, hyphenate: false) if tpl
+#set par(spacing: 0.85em) if tpl
 // and its line spacing (percent of single)
 #let line-pct = dsg("line_spacing", none)
 #set par(leading: 0.65em + (line-pct - 100) / 100 * 1.2em) if tpl and line-pct != none and line-pct > 100
@@ -278,8 +293,8 @@
   }
   else if t == "p" { par(n.c.map(inl).join()) }
   // on a template's slide: ### a block heading in its title font, #### a label
-  else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 0.7em, below: 0.35em, text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join())) }
-  else if t == "h" and tpl and n.at("level", default: 2) >= 4 { block(above: 0.8em, below: 0.35em, text(font: sans-head, weight: "bold", size: 0.8em, fill: accent-tpl, tracking: 0.03em, upper(n.c.map(inl).join()))) }
+  else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 1.1em, below: 0.55em, text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join())) }
+  else if t == "h" and tpl and n.at("level", default: 2) >= 4 { block(above: 1.2em, below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: accent-tpl, tracking: 0.03em, upper(n.c.map(inl).join()))) }
   else if t == "h" { block(above: 1em, below: 0.6em, text(font: sans, weight: "semibold", n.c.map(inl).join())) }
   else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
   else if t == "columns" {
@@ -312,15 +327,25 @@
   }
   else if t == "hr" { line(length: 100%, stroke: 0.5pt + rule) }
   else if t == "table" {
+    // rows directly under the table, or under a head and a body
     let rows = ()
-    for part in n.c { if type(part) == dictionary { for r in part.c { if type(r) == dictionary and r.t == "tr" { rows.push(r) } } } }
+    for part in n.c { if type(part) == dictionary {
+      if part.t == "tr" { rows.push(part) }
+      else { for r in part.c { if type(r) == dictionary and r.t == "tr" { rows.push(r) } } }
+    } }
     let ncol = if rows.len() > 0 { cells(rows.at(0)).len() } else { 1 }
+    // on a template's slide: the header row in the accent colour, rules between rows
+    set text(size: 0.9em, hyphenate: false) if tpl
     table(
-      columns: ncol, stroke: none, inset: (x: 5pt, y: 3pt),
+      columns: if tpl { (1fr,) * ncol } else { ncol }, stroke: none, inset: if tpl { (x: 7pt, y: 5pt) } else { (x: 5pt, y: 3pt) },
+      fill: (_, y) => if tpl and y == 0 { accent-tpl } else { none },
       ..rows.enumerate().map(((i, r)) => cells(r).map(cl => {
         let a = cl.at("align", default: "left")
         let al = if a == "right" { right } else if a == "center" { center } else { left }
-        table.cell(align: al, if cl.t == "th" { strong(cl.c.map(inl).join()) } else { cl.c.map(inl).join() })
+        let body = cl.c.map(inl).join()
+        if tpl and cl.t == "th" { table.cell(align: al, text(fill: white, weight: "bold", body)) }
+        else if tpl { table.cell(align: al, stroke: (bottom: 0.5pt + rule), body) }
+        else { table.cell(align: al, if cl.t == "th" { strong(body) } else { body }) }
       })).flatten()
     )
   }
@@ -570,7 +595,10 @@
     // #1468 R5: a tinted box with a bar on the left, as in the app
     // (a note on a template's slide: its accent colour, the title a label)
     let col = if b.kind == "warning" { rgb("#b45309") } else if b.kind == "success" { rgb("#15803d") } else { accent-tpl }
-    block(width: 100%, above: 0.9em, below: 0.9em, inset: (left: 10pt, right: 9pt, y: 7pt), fill: if tpl { col.lighten(85%) } else { col.lighten(93%) }, stroke: (left: 2.5pt + col), {
+    // on a template's slide, a callout that ends the slide is its takeaway: at its foot
+    let next = doc.blocks.at(i + 1, default: none)
+    if tpl and (next == none or next.t in ("part", "section")) { v(1fr) }
+    block(width: 100%, above: 0.9em, below: 0.9em, inset: if tpl { (left: 14pt, right: 12pt, y: 10pt) } else { (left: 10pt, right: 9pt, y: 7pt) }, radius: if tpl { (right: 3pt) } else { 0pt }, fill: if tpl { col.lighten(85%) } else { col.lighten(93%) }, stroke: (left: (if tpl { 3pt } else { 2.5pt }) + col), {
       if b.title != none and tpl and b.kind == "note" { block(below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: col, tracking: 0.03em, upper(b.title))) }
       else if b.title != none { block(below: 0.45em, text(font: sans, weight: "semibold", fill: col.darken(25%), b.title)) }
       for n in b.c { blk(n) }

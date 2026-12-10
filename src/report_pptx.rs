@@ -99,6 +99,25 @@ fn item_of(b: &Block) -> String {
     }
 }
 
+/// A callout's paragraphs: its title (a label on a template) and its text.
+fn callout_paras(title: &Option<String>, nodes: &[Value], tpl: bool) -> Vec<Para> {
+    let mut paras = Vec::new();
+    if let Some(t) = title {
+        let lvl = if tpl { LABEL } else { 0 };
+        paras.push(para(vec![run(t, true, false, false)], lvl));
+    }
+    paras.extend(paras_of(nodes));
+    paras
+}
+
+/// Whether the block after `blocks[i]` starts another slide (or there is none).
+fn ends_slide(blocks: &[Block], i: usize) -> bool {
+    matches!(
+        blocks.get(i + 1),
+        None | Some(Block::Part(_) | Block::Section(_) | Block::Appendix(_) | Block::Slide { .. })
+    )
+}
+
 /// The deck, built; [`Deck::finish`] writes it.
 fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
     let mut d = match template {
@@ -109,7 +128,16 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
     let figures = doc.figures();
     let mut fig = 0;
     let mut kpis: Vec<(Vec<u8>, f64, f64)> = Vec::new();
-    for b in &doc.blocks {
+    for (bi, b) in doc.blocks.iter().enumerate() {
+        // on a template, a callout that ends its slide sits at the foot: the
+        // blocks before it keep its room free
+        d.reserve = 0.0;
+        if d.tpl.is_some() && ends_slide(&doc.blocks, bi + 1) {
+            if let Some(Block::Callout { title, nodes, .. }) = doc.blocks.get(bi + 1) {
+                let paras = callout_paras(title, nodes, true);
+                d.reserve = d.text_h(&paras, d.text_pt(), d.f.bw) + 0.15;
+            }
+        }
         if !matches!(b, Block::Figure { kpi: true, .. }) && !kpis.is_empty() {
             d.kpi_row(std::mem::take(&mut kpis));
         }
@@ -233,13 +261,7 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                 })
             }
             Block::Callout { kind, title, nodes } => {
-                let mut paras = Vec::new();
-                if let Some(t) = title {
-                    // on a template: a label in its accent colour
-                    let lvl = if d.tpl.is_some() { LABEL } else { 0 };
-                    paras.push(para(vec![run(t, true, false, false)], lvl));
-                }
-                paras.extend(paras_of(nodes));
+                let paras = callout_paras(title, nodes, d.tpl.is_some());
                 // a note takes the accent colour; on a template, its text size
                 let accent = d.look.accent.clone();
                 let bar = match kind.as_str() {
@@ -248,6 +270,12 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                     _ => accent.as_str(),
                 };
                 let pt = if d.tpl.is_some() { d.text_pt() } else { 15.0 };
+                if d.tpl.is_some() && ends_slide(&doc.blocks, bi) && !d.fresh {
+                    let h = d.text_h(&paras, pt, d.f.bw);
+                    if d.y + h <= d.f.bottom {
+                        d.y = d.f.bottom - h;
+                    }
+                }
                 d.text_block(&paras, pt, Some(bar));
             }
         }
@@ -456,7 +484,8 @@ fn text_height(paras: &[Para], pt: f64, width: f64) -> f64 {
 /// [`text_height`] for a template that sets its line spacing (`pct`): its
 /// lines at 1.2 em times that, plus the space after each paragraph.
 fn text_height_spaced(paras: &[Para], pt: f64, width: f64, pct: f64) -> f64 {
-    let per_line = ((width - 0.2) * 72.0 / (pt * 0.5)).max(10.0);
+    // (a proportional text font: under half an em a character)
+    let per_line = ((width - 0.2) * 72.0 / (pt * 0.46)).max(10.0);
     let line = 1.2 * (pct / 100.0).max(1.0);
     let points: f64 = paras
         .iter()
@@ -700,6 +729,8 @@ struct Deck {
     fitted: Vec<(usize, String, f64, bool)>,
     /// the text size of the columns being placed (one for all of them)
     col_pt: Option<f64>,
+    /// room kept free at the slide's foot (for a closing callout)
+    reserve: f64,
 }
 
 impl Deck {
@@ -722,6 +753,7 @@ impl Deck {
             missing_layouts: Vec::new(),
             fitted: Vec::new(),
             col_pt: None,
+            reserve: 0.0,
         }
     }
 
@@ -1760,7 +1792,7 @@ impl Deck {
             .sum();
         let avail = f.bw - gap * (cols.len() as f64 - 1.0);
         // one text size for all columns: the largest at which each fits
-        let room = f.bottom - y0;
+        let room = (f.bottom - self.reserve - y0).max(1.0);
         let mut pt = self.text_pt();
         let fits = |pt: f64| {
             cols.iter().all(|c| {
@@ -1828,10 +1860,14 @@ impl Deck {
         let w = self.f.bw;
         let h = self
             .text_h(paras, pt, w)
-            .min((self.f.bottom - self.y).max(0.5));
+            .min((self.f.bottom - self.reserve - self.y).max(0.5));
         let ink = self.look.ink.clone();
         let body = self.paras_xml(paras, pt, &ink);
-        let sh = self.text_shape(self.f.x, self.y, w, h, &body, None, None);
+        // the box reaches down to the room kept free (top-aligned text, so
+        // a viewer never shrinks it for want of height); the flow goes on
+        // under the estimate
+        let tall = (self.f.bottom - self.reserve - self.y).max(h);
+        let sh = self.text_shape(self.f.x, self.y, w, tall, &body, None, None);
         self.push(sh, h + 0.12);
         paras.clear();
     }
@@ -2074,6 +2110,12 @@ impl Deck {
                 } else {
                     deck.look.ink.clone()
                 };
+                // no grid but the rules drawn here (a viewer's default table style has one)
+                let no_lines = if filled {
+                    "<a:lnL><a:noFill/></a:lnL><a:lnR><a:noFill/></a:lnR><a:lnT><a:noFill/></a:lnT>"
+                } else {
+                    ""
+                };
                 let fill = if head && filled {
                     format!("<a:solidFill>{}</a:solidFill>", clr(&deck.look.accent))
                 } else {
@@ -2089,11 +2131,13 @@ impl Deck {
                         "<a:lnB w=\"12700\"><a:solidFill>{}</a:solidFill></a:lnB>",
                         clr(&deck.look.line)
                     )
+                } else if filled {
+                    "<a:lnB><a:noFill/></a:lnB>".to_string()
                 } else {
                     String::new()
                 };
                 format!(
-                    "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn=\"{}\"/>{}</a:p></a:txBody><a:tcPr marL=\"64008\" marR=\"64008\" marT=\"27432\" marB=\"27432\">{border}{fill}</a:tcPr></a:tc>",
+                    "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn=\"{}\"/>{}</a:p></a:txBody><a:tcPr marL=\"64008\" marR=\"64008\" marT=\"27432\" marB=\"27432\">{no_lines}{border}{fill}</a:tcPr></a:tc>",
                     if right { "r" } else { "l" },
                     deck.runs_xml(&[run(v, head || bold, false, false)], pt, &color)
                 )
@@ -3263,6 +3307,11 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
         let (off, ext) = (start_tag(x, "a:off"), start_tag(x, "a:ext"));
         Some((n(off, "x")?, n(off, "y")?, n(ext, "cx")?, n(ext, "cy")?))
     };
+    let major_font = element_at(&theme_xml, "a:majorFont", 0)
+        .and_then(|(a, b)| start_tag(&theme_xml[a..b], "a:latin"))
+        .and_then(|t| attr(t, "typeface"))
+        .unwrap_or("+mj-lt")
+        .to_string();
     // the shapes a layout or master draws: filled rectangles and pictures
     // (groups left out)
     let mut drawn = |xml: &str, part: &str| -> Vec<Value> {
@@ -3310,13 +3359,41 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
                 out.push(
                     json!({"t": "img", "x": x, "y": y, "w": w, "h": h, "src": src, "crop": crop}),
                 );
-            } else if let Some(fill) =
-                element_at(el, "p:spPr", 0).and_then(|(a, b)| colour(&el[a..b]))
-            {
-                let geom = start_tag(el, "a:prstGeom")
-                    .and_then(|t| attr(t, "prst"))
-                    .unwrap_or("rect");
-                out.push(json!({"t": "rect", "x": x, "y": y, "w": w, "h": h, "fill": fill, "round": geom == "roundRect"}));
+            } else {
+                if let Some(fill) = element_at(el, "p:spPr", 0).and_then(|(a, b)| colour(&el[a..b]))
+                {
+                    let geom = start_tag(el, "a:prstGeom")
+                        .and_then(|t| attr(t, "prst"))
+                        .unwrap_or("rect");
+                    out.push(json!({"t": "rect", "x": x, "y": y, "w": w, "h": h, "fill": fill, "round": geom == "roundRect"}));
+                }
+                // a layout's own text (a claim, a footer line): its paragraphs
+                // in its first run's size, weight, italics, colour and font
+                let paras: Vec<String> = elements(el, "a:p")
+                    .map(|p| {
+                        elements(p, "a:t")
+                            .map(|t| {
+                                let inner = t.find('>').map_or("", |i| &t[i + 1..]);
+                                crate::report_import::unescape(inner.trim_end_matches("</a:t>"))
+                            })
+                            .collect::<String>()
+                    })
+                    .filter(|t| !t.trim().is_empty())
+                    .collect();
+                if !paras.is_empty() {
+                    let r = element_at(el, "a:rPr", 0).map_or("", |(a, b)| &el[a..b]);
+                    let tag = start_tag(r, "a:rPr");
+                    let face = start_tag(r, "a:latin").and_then(|t| attr(t, "typeface"));
+                    out.push(json!({
+                        "t": "text", "x": x, "y": y, "w": w, "h": h,
+                        "lines": paras,
+                        "size": tag.and_then(|t| attr(t, "sz")).and_then(|v| v.parse::<f64>().ok()).map_or(18.0, |v| v / 100.0),
+                        "bold": tag.and_then(|t| attr(t, "b")) == Some("1"),
+                        "italic": tag.and_then(|t| attr(t, "i")) == Some("1"),
+                        "color": colour(r),
+                        "major": face.is_some_and(|f| f == "+mj-lt" || f == major_font),
+                    }));
+                }
             }
         }
         out
@@ -3383,7 +3460,12 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
                 .and_then(|t| attr(t, "anchor"))
                 .unwrap_or("t");
             let big = sz.is_some_and(|s| s >= 40.0);
+            let lst = element_at(sp, "a:lstStyle", 0).map_or("", |(a, b)| &sp[a..b]);
+            let face = start_tag(lst, "a:latin").and_then(|t| attr(t, "typeface"));
+            let major = face.map_or(title, |f| f == "+mj-lt" || f == major_font);
+            let italic = start_tag(lst, "a:defRPr").and_then(|t| attr(t, "i")) == Some("1");
             let role = match kind {
+                "sldNum" => "slidenum",
                 "title" | "ctrTitle" => "title",
                 "subTitle" => "subtitle",
                 "dt" => "date",
@@ -3406,6 +3488,9 @@ pub fn slide_design(template: &[u8]) -> Result<Design, String> {
                     "bold": b.or(m.1).unwrap_or(false),
                     "color": c.or_else(|| m.2.clone()),
                     "anchor": anchor,
+                    "major": major,
+                    "italic": italic,
+                    "align": start_tag(lst, "a:lvl1pPr").and_then(|t| attr(t, "algn")).unwrap_or("l"),
                 }),
             );
         }

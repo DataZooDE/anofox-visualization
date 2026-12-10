@@ -4231,6 +4231,7 @@ fn edit_typeset(req: Request, st: &EditFile, what: &str, b: &serde_json::Value) 
         // #1525: slides in the template's look, read from the report's folder
         if doc.slides && crate::report::reference_doc_ok(&doc.reference_doc) {
             doc.template = edit_folder_read(&st.dir, &doc.reference_doc).ok();
+            doc.fonts = crate::report_pdf::report_fonts(&st.dir);
         }
         return match what {
             "pages" => match crate::report_pdf::svg_pages(&doc) {
