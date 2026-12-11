@@ -2125,6 +2125,8 @@ where
                     .roles
                     .iter()
                     .any(|(_, r)| matches!(r, Role::Category | Role::Value(Kind::Heatmap)))
+                    // (#1552: several measure columns are series it can name)
+                    && p.roles.iter().filter(|(_, r)| matches!(r, Role::Value(_))).count() < 2
                 {
                     warn(
                         Severity::Warning,
@@ -7990,8 +7992,13 @@ fn role_ignored_diags(roles: &[(usize, Role)], rows: &[Map<String, Value>]) -> V
     if !matches!(kind, Gauge | Bullet) {
         ignored(Role::Range, "it sets a ::GAUGE's domain or a ::BULLET's bands; on a chart use ::YBREAKS or ::YSCALE");
     }
-    if !has(Role::Category) && !matches!(kind, Gauge) {
-        ignored(Role::GaugeColors, "on a chart it maps ::CATEGORY levels to colours ('below:bad; above:#9aa3af'); add the ::CATEGORY column");
+    // (#1552: or the series that several measure columns name)
+    let measures = roles
+        .iter()
+        .filter(|(_, r)| matches!(r, Role::Value(_)))
+        .count();
+    if !has(Role::Category) && !matches!(kind, Gauge) && measures < 2 {
+        ignored(Role::GaugeColors, "on a chart it maps ::CATEGORY levels (or the series several measure columns name) to colours ('below:bad; above:#9aa3af'); add the ::CATEGORY column");
     }
     ignored(Role::Direction, "it lays out a ::DIAGRAM");
     if !matches!(kind, Waterfall) {

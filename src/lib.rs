@@ -1635,6 +1635,39 @@ fn mapped_scale(
     )
 }
 
+/// The colours of a combo's series (#1552): each named by the `::COLORS`
+/// level map (by the column's name) in its colour, the others in palette
+/// colours by their place, as before.
+fn combo_palette(
+    o: &RenderOptions,
+    names: &[String],
+    cols: &[Column],
+) -> Vec<ggplot_rs::scale::color::RGBAColor> {
+    let map = cols
+        .iter()
+        .find(|c| c.role == Role::GaugeColors)
+        .and_then(|c| c.values.first())
+        .map(value_str)
+        .filter(|s| thresholds::is_level_map(s))
+        .and_then(|s| thresholds::parse_level_colors(&s).ok())
+        .unwrap_or_default();
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            // (a name with " (right axis)" added still matches)
+            let base = n.strip_suffix(" (right axis)").unwrap_or(n);
+            match map.iter().find(|(m, _)| m == base) {
+                Some((_, c)) => {
+                    let (r, g, b) = c.rgb(&o.theme);
+                    ggplot_rs::scale::color::RGBAColor::new(r, g, b)
+                }
+                None => dz_color(o, i),
+            }
+        })
+        .collect()
+}
+
 /// The colour of `level` as the chart's category scale draws it: from the
 /// `::COLORS` level map when the chart has one ([`mapped_scale`]'s order),
 /// else [`dz_scale`]'s. A band or any other layer keyed to one series uses it,
@@ -5433,17 +5466,19 @@ fn cartesian(
         // Combo measures → distinct palette colours in column order, keyed by
         // column header. A pure bar combo is coloured through `fill` (a
         // bar's own colour), everything else through `color` (#292).
+        // #1552: a series the `::COLORS` level map names takes its colour
+        let palette = combo_palette(o, &combo_names, cols);
         plot = if pure_bar_combo {
             plot.scale_fill(
                 ScaleColorDiscrete::new(Aesthetic::Fill)
                     .with_levels(combo_names.clone())
-                    .with_palette(dz_palette(o)),
+                    .with_palette(palette),
             )
         } else {
             plot.scale_color(
                 ScaleColorDiscrete::new(Aesthetic::Color)
                     .with_levels(combo_names.clone())
-                    .with_palette(dz_palette(o)),
+                    .with_palette(palette),
             )
         };
     }
