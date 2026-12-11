@@ -481,6 +481,8 @@ fn element(tag: &str, attrs: serde_json::Map<String, Value>, c: Vec<Value>) -> V
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "h",
         "p" | "ul" | "ol" | "li" | "blockquote" | "pre" | "code" | "del" | "a" | "br" | "hr"
         | "table" | "tr" | "th" | "td" | "img" | "sup" | "sub" => tag,
+        // #1551: a formula (its text rendering kept as the content)
+        "span" if attrs.contains_key("tex") => "math",
         _ => return c,
     };
     let mut m = serde_json::Map::new();
@@ -521,6 +523,13 @@ fn attributes(s: &str) -> serde_json::Map<String, Value> {
             // #1522: a picture inlined from the report's assets/ (slides)
             "src" if val.starts_with("data:image/") => {
                 m.insert(key.into(), Value::String(val));
+            }
+            // #1551: a formula's LaTeX, and whether it is set apart
+            "data-tex" => {
+                m.insert("tex".into(), Value::String(val));
+            }
+            "class" if val.split_whitespace().any(|c| c == "md-math-display") => {
+                m.insert("display".into(), Value::Bool(true));
             }
             // #1479 P3: a ```{=typst} block, raw Typst for the template
             "data-raw" => {
@@ -602,10 +611,69 @@ fn typst_input(doc: &Doc) -> TypstInput {
         }
     }
     data_images(&mut json, &mut files);
+    // (the browser's typesetter has no math font: formulas keep their text)
+    if !MATH_FONTS.is_empty() {
+        math_typst(&mut json);
+    }
     for (k, f) in doc.fonts.iter().enumerate() {
         files.push((format!("/font-{}", k + 1), f.clone()));
     }
     (json, doc.figures(), files)
+}
+
+/// Each formula under `v` with its Typst math (`typ`, #1551) when it converts
+/// and sets; else it keeps its text rendering.
+#[cfg(feature = "pdf")]
+fn math_typst(v: &mut Value) {
+    match v {
+        Value::Object(m) if m.get("t").and_then(Value::as_str) == Some("math") => {
+            if let Some(typ) = m.get("tex").and_then(Value::as_str).and_then(math_check) {
+                m.insert("typ".into(), Value::String(typ));
+            }
+        }
+        Value::Object(m) => m.values_mut().for_each(math_typst),
+        Value::Array(a) => a.iter_mut().for_each(math_typst),
+        _ => {}
+    }
+}
+
+/// A formula set by Typst as a PNG (#1551, PowerPoint's display math): its
+/// bytes and size in points, at `pt` points; `None` when it doesn't convert.
+#[cfg(feature = "pdf")]
+pub(crate) fn math_png(tex: &str, pt: f64, color: &str) -> Option<(Vec<u8>, f64, f64)> {
+    if MATH_FONTS.is_empty() {
+        return None;
+    }
+    let typ = math_check(tex)?;
+    let src = format!(
+        "#set page(width: auto, height: auto, margin: (x: 2pt, y: 0.7em), fill: none)\n#set text(size: {pt}pt, fill: rgb(\"#{color}\"))\n$ {typ} $"
+    );
+    let out = typeset_main(&src, &json!({}), &[], &[]).ok()?;
+    let page = out.pages().first()?;
+    let svg = typst_svg::svg(page, &typst_svg::SvgOptions::default());
+    crate::report_docx::rasterize(&svg).ok()
+}
+
+/// `tex` as Typst math that sets without an error (cached), else `None`.
+#[cfg(feature = "pdf")]
+pub(crate) fn math_check(tex: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(hit) = cache.lock().ok()?.get(tex) {
+        return hit.clone();
+    }
+    let typ = crate::math_typst::to_typst(tex).ok().filter(|typ| {
+        let src = format!("#set page(width: auto, height: auto, margin: 1pt)\n$ {typ} $");
+        typeset_main(&src, &json!({}), &[], &[]).is_ok()
+    });
+    if let Ok(mut c) = cache.lock() {
+        if c.len() < 4096 {
+            c.insert(tex.to_string(), typ.clone());
+        }
+    }
+    typ
 }
 
 /// Each `data:image/…` string under `v` as a file `/img-N.ext` (#1522):
@@ -1347,6 +1415,7 @@ fn shared() -> &'static Shared {
     S.get_or_init(|| {
         let fonts: Vec<typst::text::Font> = FONTS
             .iter()
+            .chain(MATH_FONTS)
             .copied()
             .flat_map(|data| typst::text::Font::iter(typst::foundations::Bytes::new(data)))
             .collect();
@@ -1401,6 +1470,17 @@ fn raw_blocks(v: &Value, out: &mut Vec<Value>) {
 /// else (no file system, no network, no system fonts).
 #[cfg(feature = "pdf")]
 fn typeset_once(
+    doc: &Value,
+    figures: &[String],
+    extra: &[(String, Vec<u8>)],
+) -> Result<typst_layout::PagedDocument, String> {
+    typeset_main(TEMPLATE, doc, figures, extra)
+}
+
+/// [`typeset_once`] with `main` as the Typst source (a formula's check).
+#[cfg(feature = "pdf")]
+fn typeset_main(
+    main_src: &str,
     doc: &Value,
     figures: &[String],
     extra: &[(String, Vec<u8>)],
@@ -1485,7 +1565,7 @@ fn typeset_once(
     let world = W {
         own,
         shared: shared(),
-        main: Source::new(id("/report.typ"), TEMPLATE.to_string()),
+        main: Source::new(id("/report.typ"), main_src.to_string()),
         files,
     };
     typst::compile::<typst_layout::PagedDocument>(&world)
@@ -1511,6 +1591,15 @@ pub(crate) const FONTS: &[&[u8]] = &[
     include_bytes!("../duckext/fonts/LiberationSans-Regular.ttf"),
     include_bytes!("../duckext/fonts/LiberationSans-Bold.ttf"),
 ];
+
+/// The math font (#1551, Libertinus Math, OFL): formulas typeset natively
+/// (not in the browser's typesetter, whose formulas keep their text form).
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+const MATH_FONTS: &[&[u8]] = &[include_bytes!(
+    "../duckext/fonts/LibertinusMath-Regular.ttf"
+)];
+#[cfg(all(feature = "pdf", target_arch = "wasm32"))]
+const MATH_FONTS: &[&[u8]] = &[];
 
 #[cfg(test)]
 mod tests {
