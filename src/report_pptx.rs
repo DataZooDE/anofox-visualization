@@ -110,6 +110,22 @@ fn callout_paras(title: &Option<String>, nodes: &[Value], tpl: bool) -> Vec<Para
     paras
 }
 
+/// The LaTeX of a paragraph that is one formula set apart (#1551).
+fn display_math(n: &Value) -> Option<String> {
+    let c = n.get("c").and_then(Value::as_array)?;
+    let mut real = c
+        .iter()
+        .filter(|x| !x.as_str().is_some_and(|s| s.trim().is_empty()));
+    let m = real.next()?;
+    if real.next().is_some()
+        || m.get("t").and_then(Value::as_str) != Some("math")
+        || m.get("display").and_then(Value::as_bool) != Some(true)
+    {
+        return None;
+    }
+    m.get("tex").and_then(Value::as_str).map(str::to_string)
+}
+
 /// Whether the block after `blocks[i]` starts another slide (or there is none).
 fn ends_slide(blocks: &[Block], i: usize) -> bool {
     matches!(
@@ -172,6 +188,18 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                             d.text_block(&paras, pt, None);
                         }
                         d.columns(n);
+                        continue;
+                    }
+                    // #1551: a formula set apart: a picture of it, centred
+                    if let Some(tex) = display_math(n) {
+                        let paras = paras_of(&std::mem::take(&mut text));
+                        if !paras.is_empty() {
+                            let pt = d.text_pt();
+                            d.text_block(&paras, pt, None);
+                        }
+                        if !d.math_picture(&tex) {
+                            text.push(n.clone());
+                        }
                         continue;
                     }
                     // a Markdown table: a native table
@@ -2178,6 +2206,35 @@ impl Deck {
         let sh = self.text_shape(self.f.x, self.y, w, tall, &body, None, None);
         self.push(sh, h + 0.12);
         paras.clear();
+    }
+
+    /// A formula set apart, as a picture at 1.25 times the text size,
+    /// centred (#1551); false when it can't be set.
+    fn math_picture(&mut self, tex: &str) -> bool {
+        let pt = self.text_pt() * 1.25;
+        // the text colour when it is a plain one, else a near-black
+        let ink = match self.look.ink.as_str() {
+            c if c.len() == 6 && c.chars().all(|x| x.is_ascii_hexdigit()) => c.to_string(),
+            _ => "1A1A1A".to_string(),
+        };
+        let Some((png, w_pt, h_pt)) = crate::report_pdf::math_png(tex, pt, &ink) else {
+            return false;
+        };
+        let (mut w, mut h) = (w_pt / 72.0, h_pt / 72.0);
+        if w > self.f.bw {
+            h *= self.f.bw / w;
+            w = self.f.bw;
+        }
+        self.room(h + 0.2);
+        let x = self.f.x + (self.f.bw - w) / 2.0;
+        let y = self.y + 0.1;
+        let xfrm = format!(
+            "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+            e(x), e(y), e(w), e(h)
+        );
+        let sh = self.pic_xml(png, "png", &xfrm, "", "", tex);
+        self.push(sh, h + 0.25);
+        true
     }
 
     /// Pictures side by side (#1522): one height, as large as the room
