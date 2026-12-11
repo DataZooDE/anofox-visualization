@@ -334,17 +334,24 @@
       else { for r in part.c { if type(r) == dictionary and r.t == "tr" { rows.push(r) } } }
     } }
     let ncol = if rows.len() > 0 { cells(rows.at(0)).len() } else { 1 }
-    // on a template's slide: the header row in the accent colour, rules between rows
-    set text(size: 0.9em, hyphenate: false) if tpl
+    // on a template's slide: full width, columns as wide as their text
+    // needs, the header row in the accent colour, rows banded in its tint
+    let plain(x) = if type(x) == str { x } else if type(x) == dictionary { x.at("c", default: ()).map(plain).join(default: "") } else { "" }
+    let widths = range(ncol).map(k => {
+      let longest = calc.max(0, ..rows.map(r => { let c = cells(r); if k < c.len() { plain(c.at(k)).len() } else { 0 } }))
+      calc.min(calc.max(longest, 8), 45) * 1fr
+    })
+    set text(hyphenate: false) if tpl
     table(
-      columns: if tpl { (1fr,) * ncol } else { ncol }, stroke: none, inset: if tpl { (x: 7pt, y: 5pt) } else { (x: 5pt, y: 3pt) },
-      fill: (_, y) => if tpl and y == 0 { accent-tpl } else { none },
+      columns: if tpl { widths } else { ncol }, stroke: none, inset: if tpl { (x: 9pt, y: 7pt) } else { (x: 5pt, y: 3pt) },
+      fill: (_, y) => if tpl and y == 0 { accent-tpl } else if tpl and calc.even(y) { accent-tpl.lighten(92%) } else { none },
+      align: horizon,
       ..rows.enumerate().map(((i, r)) => cells(r).map(cl => {
         let a = cl.at("align", default: "left")
         let al = if a == "right" { right } else if a == "center" { center } else { left }
         let body = cl.c.map(inl).join()
-        if tpl and cl.t == "th" { table.cell(align: al, text(fill: white, weight: "bold", body)) }
-        else if tpl { table.cell(align: al, stroke: (bottom: 0.5pt + rule), body) }
+        if tpl and cl.t == "th" { table.cell(align: al + horizon, text(fill: white, weight: "bold", body)) }
+        else if tpl { table.cell(align: al + horizon, body) }
         else { table.cell(align: al, if cl.t == "th" { strong(body) } else { body }) }
       })).flatten()
     )
@@ -369,6 +376,44 @@
 // #1523: a card — the round box, its number in a badge, its title (a first
 // heading) over a rule, its text, its picture at the foot; as PowerPoint
 // draws it (report_pptx's card)
+// on a template's slide: a tinted panel with an accent bar on top, the
+// number large in the accent colour, the title in the title font over a
+// short accent rule, the text in the text font
+#let draw-card-tpl(s, w, h, ink) = box(width: w, height: h, {
+  let accent = accent-tpl
+  let fill = if s.fill == none { accent.lighten(90%) } else { shape-colour(s.fill, accent.lighten(90%)) }
+  place(rect(width: w, height: h, fill: fill))
+  place(rect(width: w, height: 0.05in, fill: accent))
+  let pad = 0.2in
+  let iw = w - 2 * pad
+  let yy = pad + 0.05in
+  if s.at("number", default: none) != none {
+    place(top + left, dx: pad, dy: yy, text(font: sans-head, size: 26pt, weight: "bold", fill: accent, s.number))
+    yy += 0.55in
+  }
+  let nodes = s.c
+  if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
+    let title = nodes.at(0).c.map(inl).join()
+    nodes = nodes.slice(1)
+    let t = block(width: iw, text(font: sans-head, size: 15pt, weight: "bold", fill: shape-colour(s.at("title_color", default: none), ink), hyphenate: false, title))
+    place(top + left, dx: pad, dy: yy, t)
+    yy += measure(t).height + 0.1in
+    place(top + left, dx: pad, dy: yy, rect(width: 0.45in, height: 0.035in, fill: accent))
+    yy += 0.16in
+  }
+  if nodes.len() > 0 {
+    let room = calc.max(0.2in, h - pad - yy)
+    let render(f) = {
+      set text(size: (if s.size == none { 0.9 * (if text-pt == none { 16 } else { text-pt }) } else { s.size }) * f * 1pt, fill: ink, hyphenate: false)
+      set par(justify: false, spacing: 0.7em)
+      set align(left)
+      nodes.map(blk).join()
+    }
+    let (f, cut) = fit-share(render, iw, room)
+    place(top + left, dx: pad, dy: yy, box(width: iw, height: room, clip: true, render(f)))
+    fit-mark("card #" + s.id + "'s text", f, cut)
+  }
+})
 #let draw-card(s, w, h, fill, stroke, ink) = box(width: w, height: h, {
   place(rect(width: w, height: h, fill: fill, stroke: stroke, radius: if s.kind == "rect" { 0pt } else { 0.06 * calc.min(w, h) }))
   let pad = 0.17in
@@ -417,6 +462,7 @@
     fit-mark("card #" + s.id + "'s text", f, cut)
   }
 })
+#let reserve = state("rp-reserve", 0pt)
 #let draw-shapes(n, inline) = context {
   let (W, H) = (page.width, page.height)
   // the content area's corner (the margins of the slides / pages above)
@@ -432,7 +478,7 @@
   let row-w = (W - 2 * mx - gap * (k-n - 1)) / k-n
   let row-h = calc.max(0.16 * H, ..free.map(s => if s.h == none { 0pt } else { s.h * H }))
   // a card in a row fills the rest of the slide (#1523)
-  let foot = if tpl { frame.bottom * 1in } else { H - 1.4cm }
+  let foot = if tpl { frame.bottom * 1in - reserve.get() } else { H - 1.4cm }
   if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, (foot - y0 - 0.05in - gap-v * (rows - 1)) / rows) }
   let accent = shape-colour("accent", rgb("#1d4ed8"))
   let card = shape-colour("card", luma(243))
@@ -462,7 +508,8 @@
     let shape = if s.at("card", default: false) {
       let c-ink = shape-colour(s.color, ink)
       let c-line = shape-colour(s.line, none)
-      draw-card(s, w, h, shape-colour(s.fill, shape-colour("bg", white)), if c-line == none { none } else { 0.75pt + c-line }, c-ink)
+      if tpl { draw-card-tpl(s, w, h, c-ink) }
+      else { draw-card(s, w, h, shape-colour(s.fill, shape-colour("bg", white)), if c-line == none { none } else { 0.75pt + c-line }, c-ink) }
     } else if s.kind == "ellipse" {
       ellipse(width: w, height: h, fill: fill, stroke: stroke, inset: 8pt, body)
     } else if s.kind == "diamond" {
@@ -573,6 +620,20 @@
 // #1507: where each block ends (and a table starts): the layout report
 // (inside the block: a mark between two blocks travels with the next one)
 #let box-mark(i, at) = [#metadata((i: i, at: at)) <rp-box>]
+// #1468 R5: a callout — a tinted box with a bar on the left, as in the app
+// (a note on a template's slide: its accent colour, the title a label);
+// `i` none when only measured
+#let callout-box(b, i) = {
+  let col = if b.kind == "warning" { rgb("#b45309") } else if b.kind == "success" { rgb("#15803d") } else { accent-tpl }
+  block(width: 100%, above: 0.9em, below: 0.9em, inset: if tpl { (left: 14pt, right: 12pt, y: 10pt) } else { (left: 10pt, right: 9pt, y: 7pt) }, radius: if tpl { (right: 3pt) } else { 0pt }, fill: if tpl { col.lighten(85%) } else { col.lighten(93%) }, stroke: (left: (if tpl { 3pt } else { 2.5pt }) + col), {
+    if b.title != none and tpl and b.kind == "note" { block(below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: col, tracking: 0.03em, upper(b.title))) }
+    else if b.title != none { block(below: 0.45em, text(font: sans, weight: "semibold", fill: col.darken(25%), b.title)) }
+    for n in b.c { blk(n) }
+    if i != none { box-mark(i, "end") }
+  })
+}
+// whether block i ends its slide (the last, or a part or section next)
+#let closing(i) = { let next = doc.blocks.at(i + 1, default: none); next == none or next.t in ("part", "section") }
 #for (i, b) in doc.blocks.enumerate() {
   // a mark after each heading: where it landed, for the Reports page's
   // scroll sync (#1479 P5)
@@ -592,20 +653,18 @@
     box-mark(i, "end")
   }
   else if b.t == "callout" {
-    // #1468 R5: a tinted box with a bar on the left, as in the app
-    // (a note on a template's slide: its accent colour, the title a label)
-    let col = if b.kind == "warning" { rgb("#b45309") } else if b.kind == "success" { rgb("#15803d") } else { accent-tpl }
     // on a template's slide, a callout that ends the slide is its takeaway: at its foot
-    let next = doc.blocks.at(i + 1, default: none)
-    if tpl and (next == none or next.t in ("part", "section")) { v(1fr) }
-    block(width: 100%, above: 0.9em, below: 0.9em, inset: if tpl { (left: 14pt, right: 12pt, y: 10pt) } else { (left: 10pt, right: 9pt, y: 7pt) }, radius: if tpl { (right: 3pt) } else { 0pt }, fill: if tpl { col.lighten(85%) } else { col.lighten(93%) }, stroke: (left: (if tpl { 3pt } else { 2.5pt }) + col), {
-      if b.title != none and tpl and b.kind == "note" { block(below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: col, tracking: 0.03em, upper(b.title))) }
-      else if b.title != none { block(below: 0.45em, text(font: sans, weight: "semibold", fill: col.darken(25%), b.title)) }
-      for n in b.c { blk(n) }
-      box-mark(i, "end")
-    })
+    if tpl and closing(i) { v(1fr) }
+    callout-box(b, i)
   }
   else if b.t == "prose" {
+    // the room a closing callout after it needs (cards stop above it)
+    if tpl {
+      let next = doc.blocks.at(i + 1, default: none)
+      if next != none and next.t == "callout" and closing(i + 1) {
+        context reserve.update(measure(block(width: frame.w * 1in, callout-box(next, none))).height + 0.25in)
+      } else { reserve.update(0pt) }
+    }
     let body = {
       if b.title != none { block(below: 0.5em, text(font: sans, weight: "semibold", b.title)) }
       for n in b.c { if type(n) == dictionary and n.t == "shapes" { draw-shapes(n, true) } else { blk(n) } }

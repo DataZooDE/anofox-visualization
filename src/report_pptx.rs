@@ -1227,7 +1227,149 @@ impl Deck {
     /// A card (#1523) at `r` (inches) as one group: the round box, its
     /// number in a badge, its title over a rule, its text, its picture at
     /// the foot. Returns the group and the box's shape id (for arrows).
+    /// A card on a template's slide: a tinted panel with an accent bar on
+    /// top, the number large in the accent colour, the title in the title
+    /// font over a short accent rule, the text in the text font (as the PDF).
+    fn card_tpl(&mut self, s: &crate::shapes::Shape, r: Rect, name: &str) -> (String, u32) {
+        let (x, y, w, h) = r;
+        let pad = 0.2;
+        let ink = s
+            .color
+            .as_deref()
+            .and_then(|c| self.box_colour(c))
+            .unwrap_or_else(|| self.look.ink.clone());
+        let accent = self.look.accent.clone();
+        let fill = s
+            .fill
+            .as_deref()
+            .and_then(|c| self.box_colour(c))
+            .unwrap_or_else(|| "@accent1/10/90".into());
+        let no_line = "<a:ln><a:noFill/></a:ln>";
+        let solid = |c: &str| format!("<a:solidFill>{}</a:solidFill>", clr(c));
+        let (mut out, box_id) = self.sp(name, "rect", r, &solid(&fill), no_line, "", "t");
+        out.push_str(
+            &self
+                .sp(
+                    "Bar",
+                    "rect",
+                    (x, y, w, 0.05),
+                    &solid(&accent),
+                    no_line,
+                    "",
+                    "t",
+                )
+                .0,
+        );
+        let iw = w - 2.0 * pad;
+        let mut yy = y + pad + 0.05;
+        let head = self.head_font();
+        if let Some(n) = &s.number {
+            let body = format!(
+                "<a:p><a:pPr marL=\"0\" indent=\"0\"><a:buNone/></a:pPr>{}</a:p>",
+                self.runs_xml_in(&[run(n, true, false, false)], 26.0, &accent, &head)
+            );
+            out.push_str(
+                &self
+                    .sp(
+                        "Number",
+                        "rect",
+                        (x + pad, yy, iw, 0.5),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "t",
+                    )
+                    .0,
+            );
+            yy += 0.55;
+        }
+        let (title, text) = crate::shapes::card_parts(&s.text);
+        if let Some(t) = title {
+            let title_ink = s
+                .title_color
+                .as_deref()
+                .and_then(|c| self.box_colour(c))
+                .unwrap_or_else(|| ink.clone());
+            let lines = (t.chars().count() as f64 * 15.0 * 0.55 / 72.0 / iw)
+                .ceil()
+                .max(1.0);
+            let th = lines * 15.0 * 1.25 / 72.0;
+            let body = format!(
+                "<a:p><a:pPr marL=\"0\" indent=\"0\"><a:buNone/></a:pPr>{}</a:p>",
+                self.runs_xml_in(&[run(&t, true, false, false)], 15.0, &title_ink, &head)
+            );
+            out.push_str(
+                &self
+                    .sp(
+                        "Title",
+                        "rect",
+                        (x + pad, yy, iw, th),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "t",
+                    )
+                    .0,
+            );
+            yy += th + 0.1;
+            out.push_str(
+                &self
+                    .sp(
+                        "Rule",
+                        "rect",
+                        (x + pad, yy, 0.45, 0.035),
+                        &solid(&accent),
+                        no_line,
+                        "",
+                        "t",
+                    )
+                    .0,
+            );
+            yy += 0.16;
+        }
+        if !text.is_empty() {
+            let th = (y + h - pad - yy).max(0.2);
+            let size = s.size.unwrap_or(self.text_pt() * 0.9);
+            let paras = box_paras(&text);
+            let mut f = 1.0;
+            while f > 0.6 && self.text_h(&paras, size * f, iw + 0.2) > th {
+                f -= 0.05;
+            }
+            if f < 0.8 {
+                self.fitted
+                    .push((self.slides.len(), format!("card #{name}'s text"), f, false));
+            }
+            let body = self.paras_xml(&paras, size * f, &ink);
+            out.push_str(
+                &self
+                    .sp(
+                        "Text",
+                        "rect",
+                        (x + pad, yy, iw, th),
+                        "<a:noFill/>",
+                        "",
+                        &body,
+                        "t",
+                    )
+                    .0,
+            );
+        }
+        let gid = self.id();
+        let (ox, oy, cx, cy) = (e(x), e(y), e(w), e(h));
+        (
+            format!(
+                "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{gid}\" name=\"Card {}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+<p:grpSpPr><a:xfrm><a:off x=\"{ox}\" y=\"{oy}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"{ox}\" y=\"{oy}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>{out}</p:grpSp>",
+                esc(name)
+            ),
+            box_id,
+        )
+    }
+
     fn card(&mut self, s: &crate::shapes::Shape, r: Rect, name: &str) -> (String, u32) {
+        if self.tpl.is_some() {
+            return self.card_tpl(s, r, name);
+        }
         let (x, y, w, h) = r;
         let pad = 0.17;
         let ink = s
@@ -1405,7 +1547,7 @@ impl Deck {
         let unplaced = sh.shapes.iter().any(|s| s.x.is_none() || s.y.is_none());
         self.room(if unplaced { 1.2 } else { 0.0 });
         let f = self.f;
-        let (mx, top, bottom) = (f.x / f.w, self.y / f.h, f.bottom / f.h);
+        let (mx, top, bottom) = (f.x / f.w, self.y / f.h, (f.bottom - self.reserve) / f.h);
         let mut xml = String::new();
         for ((id, x, y, w, h), s) in sh.placed(mx, top, bottom).into_iter().zip(&sh.shapes) {
             let r = (x * f.w, y * f.h, w * f.w, h * f.h);
@@ -2073,7 +2215,7 @@ impl Deck {
             .iter()
             .map(|r| r.iter().map(|c| c.1).collect())
             .collect();
-        let pt = (self.text_pt() * 0.9).max(9.0);
+        let pt = self.text_pt();
         self.table_with(&t, &bold, pt, true);
     }
 
@@ -2094,14 +2236,52 @@ impl Deck {
         if let Some(tot) = &t.totals {
             rows.push((tot.clone(), true));
         }
+        // a filled (slide) table: columns as wide as their text needs, rows
+        // as tall as their longest cell wraps to
+        let col_w: Vec<f64> = if filled {
+            let weight = |k: usize| {
+                let longest = std::iter::once(t.heads.get(k).map_or(0, |h| h.chars().count()))
+                    .chain(
+                        rows.iter()
+                            .map(|(r, _)| r.get(k).map_or(0, |c| c.chars().count())),
+                    )
+                    .max()
+                    .unwrap_or(0);
+                longest.clamp(8, 45) as f64
+            };
+            let ws: Vec<f64> = (0..ncol).map(weight).collect();
+            let sum: f64 = ws.iter().sum::<f64>().max(1.0);
+            ws.iter().map(|x| w * x / sum).collect()
+        } else {
+            vec![w / ncol as f64; ncol]
+        };
+        let height_of = |r: &[String]| {
+            if !filled {
+                return row_h;
+            }
+            let lines = (0..ncol)
+                .map(|k| {
+                    let n = r.get(k).map_or(0, |c| c.chars().count()) as f64;
+                    (n * pt * 0.5 / 72.0 / (col_w[k] - 0.25).max(0.3))
+                        .ceil()
+                        .max(1.0)
+                })
+                .fold(1.0, f64::max);
+            lines * pt * 1.25 / 72.0 + 0.2
+        };
+        let head_h = height_of(&t.heads);
         let mut start = 0;
         loop {
-            self.room(row_h * 3.0);
-            let fit = (((self.f.bottom - self.y) / row_h).floor() as usize)
-                .saturating_sub(1)
-                .max(1);
-            let end = (start + fit).min(rows.len());
-            let cell = |deck: &Deck, v: &str, k: usize, head: bool, bold: bool| {
+            self.room(head_h + rows.get(start).map_or(0.0, |r| height_of(&r.0)) * 2.0);
+            let mut end = start;
+            let mut used = head_h;
+            while end < rows.len()
+                && (end == start || used + height_of(&rows[end].0) <= self.f.bottom - self.y)
+            {
+                used += height_of(&rows[end].0);
+                end += 1;
+            }
+            let cell = |deck: &Deck, v: &str, k: usize, head: bool, bold: bool, band: bool| {
                 let right = t.numeric.get(k) == Some(&true);
                 let color = if head && filled {
                     deck.look.bg.clone()
@@ -2118,15 +2298,12 @@ impl Deck {
                 };
                 let fill = if head && filled {
                     format!("<a:solidFill>{}</a:solidFill>", clr(&deck.look.accent))
+                } else if band && filled {
+                    format!("<a:solidFill>{}</a:solidFill>", clr("@accent1/8/92"))
                 } else {
                     "<a:noFill/>".to_string()
                 };
-                let border = if filled && !head {
-                    format!(
-                        "<a:lnB w=\"6350\"><a:solidFill>{}</a:solidFill></a:lnB>",
-                        clr(&deck.look.line)
-                    )
-                } else if head && !filled {
+                let border = if head && !filled {
                     format!(
                         "<a:lnB w=\"12700\"><a:solidFill>{}</a:solidFill></a:lnB>",
                         clr(&deck.look.line)
@@ -2137,19 +2314,21 @@ impl Deck {
                     String::new()
                 };
                 format!(
-                    "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn=\"{}\"/>{}</a:p></a:txBody><a:tcPr marL=\"64008\" marR=\"64008\" marT=\"27432\" marB=\"27432\">{no_lines}{border}{fill}</a:tcPr></a:tc>",
+                    "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn=\"{}\"/>{}</a:p></a:txBody><a:tcPr marL=\"{m}\" marR=\"{m}\" marT=\"{mv}\" marB=\"{mv}\" anchor=\"ctr\">{no_lines}{border}{fill}</a:tcPr></a:tc>",
                     if right { "r" } else { "l" },
-                    deck.runs_xml(&[run(v, head || bold, false, false)], pt, &color)
+                    deck.runs_xml(&[run(v, head || bold, false, false)], pt, &color),
+                    m = if filled { 114300 } else { 64008 },
+                    mv = if filled { 64008 } else { 27432 },
                 )
             };
             let mut x = String::new();
-            x.push_str(&format!("<a:tr h=\"{}\">", e(row_h)));
+            x.push_str(&format!("<a:tr h=\"{}\">", e(head_h)));
             for (k, h) in t.heads.iter().enumerate() {
-                x.push_str(&cell(self, h, k, true, false));
+                x.push_str(&cell(self, h, k, true, false, false));
             }
             x.push_str("</a:tr>");
             for (ri, (r, bold)) in rows[start..end].iter().enumerate() {
-                x.push_str(&format!("<a:tr h=\"{}\">", e(row_h)));
+                x.push_str(&format!("<a:tr h=\"{}\">", e(height_of(r))));
                 for k in 0..ncol {
                     let b = bold_cells
                         .get(start + ri)
@@ -2162,14 +2341,20 @@ impl Deck {
                         k,
                         false,
                         *bold || b,
+                        ri % 2 == 1,
                     ));
                 }
                 x.push_str("</a:tr>");
             }
-            let grid: String = (0..ncol)
-                .map(|_| format!("<a:gridCol w=\"{}\"/>", e(w / ncol as f64)))
+            let grid: String = col_w
+                .iter()
+                .map(|cw| format!("<a:gridCol w=\"{}\"/>", e(*cw)))
                 .collect();
-            let h = row_h * (end - start + 1) as f64;
+            let h = head_h
+                + rows[start..end]
+                    .iter()
+                    .map(|(r, _)| height_of(r))
+                    .sum::<f64>();
             let id = self.id();
             let sh = format!(
                 "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"Table {id}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>\
