@@ -9,13 +9,13 @@ description: >
   table", or describes the charts, KPIs, tables, filters, drill-downs or a
   process diagram they want; also for `dashboard --check` lint codes,
   layout, themes and locale, and the gotchas that silently break a panel.
-version: 2026.12.7
+version: 2026.12.11
 user-invocable: false
 ---
 
 # Anofox Visualization — ::ROLE Dashboards (build-dashboard)
 
-**Extension:** `anofox_visualization` (CalVer 2026.12.7) | **Tools:** `dashboard` CLI (`--describe`, `--check`, `--roles`), browser builder, `serve` | **Docs:** `docs/DOCS.md`, `docs/dashboard-design.md` in the repository
+**Extension:** `anofox_visualization` (CalVer 2026.12.11) | **Tools:** `dashboard` CLI (`--describe`, `--check`, `--roles`), browser builder, `serve` | **Docs:** `docs/DOCS.md`, `docs/dashboard-design.md` in the repository
 
 A dashboard is a `.sql` script. Tag output columns with `::ROLE` casts; each annotated `SELECT` becomes a panel (chart, KPI, table, input). Statements without a role (`CREATE TABLE`, `SET`, `LOAD`, …) run as setup, in order, on one session. Your output is one SQL script.
 

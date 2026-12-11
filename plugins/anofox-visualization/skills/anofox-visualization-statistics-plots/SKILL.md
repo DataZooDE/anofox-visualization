@@ -13,13 +13,13 @@ description: >
   come from Python or R (the anofox_viz package: from_statsmodels,
   from_sklearn, from_lifelines, from_statsforecast, …; pandas / polars,
   Jupyter, R broom tables).
-version: 2026.12.7
+version: 2026.12.11
 user-invocable: false
 ---
 
 # Anofox Visualization — Statistics Plots (contract macros) Cheat Sheet
 
-**Extension:** `anofox_visualization` (CalVer 2026.12.7) | **Contract:** `anofox_contract_version()` = `'1'` | **Producers:** `anofox_statistics` v0.13, `anofox_forecast`, `anofox_tabular` | **DuckDB:** v1.5.6
+**Extension:** `anofox_visualization` (CalVer 2026.12.11) | **Contract:** `anofox_contract_version()` = `'1'` | **Producers:** `anofox_statistics` v0.13, `anofox_forecast`, `anofox_tabular` | **DuckDB:** v1.5.6
 
 anofox-statistics and anofox-forecast return plot-ready **long tables** with fixed columns (the anofox integration contract: `terms`, `summary`, `obs`, `prediction`, `curve`, `test`, `events`). One macro per schema renders such a table to SVG. The schemas and their producers are documented in the **anofox-statistics-plotting** skill of the anofox-statistics plugin; this skill is the consumer side.
 

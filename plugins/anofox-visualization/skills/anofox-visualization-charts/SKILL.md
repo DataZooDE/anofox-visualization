@@ -11,13 +11,13 @@ description: >
   SQL", asks what anofox_render expects, how to install or load
   anofox_visualization, or why a chart call fails. Model output tables: the
   statistics-plots skill; ::ROLE dashboards: the dashboards skill.
-version: 2026.12.7
+version: 2026.12.11
 user-invocable: false
 ---
 
 # Anofox Visualization — Charts in SQL Cheat Sheet
 
-**Extension:** `anofox_visualization` (CalVer 2026.12.7) | **DuckDB:** v1.5.x (pinned v1.5.6) | **Engine:** [ggplot-rs](https://github.com/sipemu/ggplot-rs), every chart is an SVG string
+**Extension:** `anofox_visualization` (CalVer 2026.12.11) | **DuckDB:** v1.5.x (pinned v1.5.6) | **Engine:** [ggplot-rs](https://github.com/sipemu/ggplot-rs), every chart is an SVG string
 
 ## Install and builds
 
