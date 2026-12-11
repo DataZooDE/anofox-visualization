@@ -293,7 +293,7 @@
   }
   else if t == "p" { par(n.c.map(inl).join()) }
   // on a template's slide: ### a block heading in its title font, #### a label
-  else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 1.1em, below: 0.55em, text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join())) }
+  else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 1.1em, below: 0.55em, { set par(leading: 0.4em); text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join()) }) }
   else if t == "h" and tpl and n.at("level", default: 2) >= 4 { block(above: 1.2em, below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: accent-tpl, tracking: 0.03em, upper(n.c.map(inl).join()))) }
   else if t == "h" { block(above: 1em, below: 0.6em, text(font: sans, weight: "semibold", n.c.map(inl).join())) }
   else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
@@ -343,7 +343,7 @@
     })
     set text(hyphenate: false) if tpl
     table(
-      columns: if tpl { widths } else { ncol }, stroke: none, inset: if tpl { (x: 9pt, y: 7pt) } else { (x: 5pt, y: 3pt) },
+      columns: if tpl { widths } else { ncol }, stroke: none, inset: if tpl { (x: 9pt, y: 5pt) } else { (x: 5pt, y: 3pt) },
       fill: (_, y) => if tpl and y == 0 { accent-tpl } else if tpl and calc.even(y) { accent-tpl.lighten(92%) } else { none },
       align: horizon,
       ..rows.enumerate().map(((i, r)) => cells(r).map(cl => {
@@ -395,7 +395,7 @@
   if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
     let title = nodes.at(0).c.map(inl).join()
     nodes = nodes.slice(1)
-    let t = block(width: iw, text(font: sans-head, size: 15pt, weight: "bold", fill: shape-colour(s.at("title_color", default: none), ink), hyphenate: false, title))
+    let t = block(width: iw, { set par(leading: 0.4em); text(font: sans-head, size: 15pt, weight: "bold", fill: shape-colour(s.at("title_color", default: none), ink), hyphenate: false, title) })
     place(top + left, dx: pad, dy: yy, t)
     yy += measure(t).height + 0.1in
     place(top + left, dx: pad, dy: yy, rect(width: 0.45in, height: 0.035in, fill: accent))
@@ -467,8 +467,9 @@
   let (W, H) = (page.width, page.height)
   // the content area's corner (the margins of the slides / pages above)
   let (mx, my) = if tpl { (frame.x * 1in, frame.top * 1in) } else if slides { (1.7cm, 1.3cm) } else { (2.5cm, 2.6cm) }
-  let y0 = here().position().y
   let free = n.shapes.filter(s => s.x == none or s.y == none)
+  // on a template's slide, a row of boxes keeps a gap to the text above it
+  let y0 = here().position().y + if tpl and free.len() > 0 { 0.12in } else { 0pt }
   // cards sit closer together, as in a slide deck, four to a row (#1523)
   let cards = free.len() > 0 and free.all(s => s.at("card", default: false))
   let k-n = calc.max(if cards { calc.min(free.len(), 4) } else { free.len() }, 1)

@@ -2267,7 +2267,7 @@ impl Deck {
                         .max(1.0)
                 })
                 .fold(1.0, f64::max);
-            lines * pt * 1.25 / 72.0 + 0.2
+            lines * pt * 1.2 / 72.0 + 0.12
         };
         let head_h = height_of(&t.heads);
         let mut start = 0;
@@ -2318,7 +2318,7 @@ impl Deck {
                     if right { "r" } else { "l" },
                     deck.runs_xml(&[run(v, head || bold, false, false)], pt, &color),
                     m = if filled { 114300 } else { 64008 },
-                    mv = if filled { 64008 } else { 27432 },
+                    mv = if filled { 45720 } else { 27432 },
                 )
             };
             let mut x = String::new();
