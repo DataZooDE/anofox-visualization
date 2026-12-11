@@ -2752,10 +2752,11 @@ impl Deck {
         let notes = self.has_notes().then(|| t.notes_master.clone());
         let add_master = matches!(notes, Some(None));
         let notes = notes.map(|m| m.unwrap_or_else(NotesMaster::ours));
-        let dropped = |name: &str| {
+        let dropped = |name: &str, replaced: &[String]| {
             name.starts_with("ppt/slides/")
                 || name.starts_with("ppt/notesSlides/")
                 || name == "docProps/core.xml"
+                || replaced.iter().any(|r| r == name)
         };
         // layouts with a slide-number placeholder: their slides fill it
         let numbered: Vec<(String, String)> = t
@@ -2772,10 +2773,98 @@ impl Deck {
                 ))
             })
             .collect();
+        // the report's fonts that the template's themes name: embedded
+        let families: Vec<String> = t
+            .parts
+            .iter()
+            .filter(|(name, _)| name.starts_with("ppt/theme/") && name.ends_with(".xml"))
+            .flat_map(|(_, data)| {
+                let x = String::from_utf8_lossy(data).into_owned();
+                ["a:majorFont", "a:minorFont"]
+                    .iter()
+                    .filter_map(|tag| {
+                        let (a, b) = element_at(&x, tag, 0)?;
+                        start_tag(&x[a..b], "a:latin")
+                            .and_then(|t| attr(t, "typeface"))
+                            .map(str::to_string)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let (faces, _) = crate::pptx_fonts::faces_for(&doc.fonts, &families);
+        // a template's own embedded fonts of these families (often subsets of
+        // the characters its sample slides used) give way to the full ones:
+        // their entries, relationships and files go
+        let mut replaced_rids: Vec<String> = Vec::new();
+        if let Some((_, pres)) = t.parts.iter().find(|(n, _)| n == "ppt/presentation.xml") {
+            let pres = String::from_utf8_lossy(pres);
+            for ef in elements(&pres, "p:embeddedFont") {
+                let tf = start_tag(ef, "p:font")
+                    .and_then(|t| attr(t, "typeface"))
+                    .unwrap_or("");
+                if faces.iter().any(|f| f.family.eq_ignore_ascii_case(tf)) {
+                    let mut from = 0;
+                    while let Some(i) = ef[from..].find("r:id=\"") {
+                        let a = from + i + 6;
+                        let Some(e) = ef[a..].find('"') else { break };
+                        replaced_rids.push(ef[a..a + e].to_string());
+                        from = a + e;
+                    }
+                }
+            }
+        }
+        let replaced_files: Vec<String> = t
+            .parts
+            .iter()
+            .find(|(n, _)| n == "ppt/_rels/presentation.xml.rels")
+            .map(|(_, d)| {
+                let r = String::from_utf8_lossy(d).into_owned();
+                elements(&r, "Relationship")
+                    .filter(|el| {
+                        attr(el, "Id").is_some_and(|i| replaced_rids.iter().any(|x| x == i))
+                    })
+                    .filter_map(|el| attr(el, "Target").map(|t| resolve_part("ppt", t)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut font_list = String::new();
+        let mut font_rels = String::new();
+        let mut font_files: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut fams: Vec<String> = Vec::new();
+        for f in &faces {
+            if !fams.contains(&f.family) {
+                fams.push(f.family.clone());
+            }
+        }
+        for fam in &fams {
+            let mut slots = String::new();
+            for (tag, bold, italic) in [
+                ("regular", false, false),
+                ("bold", true, false),
+                ("italic", false, true),
+                ("boldItalic", true, true),
+            ] {
+                if let Some(f) = faces
+                    .iter()
+                    .find(|f| &f.family == fam && f.bold == bold && f.italic == italic)
+                {
+                    let k = font_files.len() + 1;
+                    font_files.push((format!("ppt/fonts/anofox-font{k}.fntdata"), f.eot.clone()));
+                    font_rels.push_str(&format!(
+                        "<Relationship Id=\"rIdAnofoxFont{k}\" Type=\"{REL}/font\" Target=\"fonts/anofox-font{k}.fntdata\"/>"
+                    ));
+                    slots.push_str(&format!("<p:{tag} r:id=\"rIdAnofoxFont{k}\"/>"));
+                }
+            }
+            font_list.push_str(&format!(
+                "<p:embeddedFont><p:font typeface=\"{}\"/>{slots}</p:embeddedFont>",
+                esc(fam)
+            ));
+        }
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         let mut have_core = false;
         for (name, data) in t.parts {
-            if dropped(&name) {
+            if dropped(&name, &replaced_files) {
                 have_core |= name == "docProps/core.xml";
                 continue;
             }
@@ -2806,6 +2895,15 @@ impl Deck {
                             );
                         }
                     }
+                    if !font_files.is_empty()
+                        && !ct.to_ascii_lowercase().contains("extension=\"fntdata\"")
+                    {
+                        ct = ct.replacen(
+                            "<Default ",
+                            "<Default Extension=\"fntdata\" ContentType=\"application/x-fontdata\"/><Default ",
+                            1,
+                        );
+                    }
                     if notes.is_some() {
                         let theme = add_master.then_some("/ppt/theme/anofox-notes-theme.xml");
                         let mut o = notes_overrides(&self.slides, theme);
@@ -2829,18 +2927,29 @@ impl Deck {
                 }
                 "ppt/_rels/presentation.xml.rels" => retain(&text(), "Relationship", |el| {
                     !attr(el, "Type").unwrap_or("").ends_with("/slide")
+                        && !attr(el, "Id").is_some_and(|i| replaced_rids.iter().any(|x| x == i))
                 })
                 .replacen(
                     "</Relationships>",
                     &format!(
-                        "{}{}</Relationships>",
+                        "{}{}{font_rels}</Relationships>",
                         slide_rels(n),
                         if add_master { NOTES_MASTER_REL } else { "" }
                     ),
                     1,
                 ),
                 "ppt/presentation.xml" => {
-                    let p = presentation_with(&text(), &sld_ids(n))?;
+                    let mut p = presentation_with(&text(), &sld_ids(n))?;
+                    if !font_list.is_empty() {
+                        // the template's entries for the families replaced go
+                        p = retain(&p, "p:embeddedFont", |ef| {
+                            let tf = start_tag(ef, "p:font")
+                                .and_then(|t| attr(t, "typeface"))
+                                .unwrap_or("");
+                            !faces.iter().any(|f| f.family.eq_ignore_ascii_case(tf))
+                        });
+                        p = with_embedded_fonts(&p, &font_list);
+                    }
                     if add_master {
                         p.replacen(
                             "</p:sldMasterIdLst>",
@@ -2858,6 +2967,7 @@ impl Deck {
             };
             files.push((name, data.into_bytes()));
         }
+        files.extend(font_files);
         files.push(("docProps/core.xml".into(), core_xml(doc).into_bytes()));
         if add_master {
             files.extend(notes_master_parts("../theme/anofox-notes-theme.xml"));
@@ -3338,6 +3448,37 @@ fn without(xml: &str, tag: &str, in_ext: bool) -> String {
 
 /// The template's `presentation.xml` with the deck's slide list (its own
 /// slides, sections and custom shows gone).
+/// `presentation.xml` with its embedded fonts (`list`, the
+/// `<p:embeddedFont>` elements): the list after the notes size (as the
+/// schema orders it) and `embedTrueTypeFonts="1"`, without which PowerPoint
+/// ignores them.
+fn with_embedded_fonts(xml: &str, list: &str) -> String {
+    let mut p = xml.to_string();
+    // a list the template has: ours joins it
+    if let Some(at) = p.find("</p:embeddedFontLst>") {
+        p.insert_str(at, list);
+    } else if let Some(at) = p.find("<p:notesSz") {
+        let end = p[at..]
+            .find("/>")
+            .map(|e| at + e + 2)
+            .or_else(|| p[at..].find("</p:notesSz>").map(|e| at + e + 12));
+        if let Some(end) = end {
+            p.insert_str(
+                end,
+                &format!("<p:embeddedFontLst>{list}</p:embeddedFontLst>"),
+            );
+        }
+    }
+    if !p.contains("embedTrueTypeFonts=") {
+        p = p.replacen(
+            "<p:presentation ",
+            "<p:presentation embedTrueTypeFonts=\"1\" ",
+            1,
+        );
+    }
+    p
+}
+
 fn presentation_with(xml: &str, ids: &str) -> Result<String, String> {
     let mut x = without(xml, "p:sldIdLst", false);
     x = without(&x, "p:custShowLst", false);
@@ -4379,6 +4520,26 @@ mod tests {
             "{s2}"
         );
         assert!(!s2.contains("1D4ED8"), "the note's bar is the accent: {s2}");
+    }
+
+    /// Embedded fonts: the list after the notes size and the flag PowerPoint
+    /// needs; a list the template has takes ours too.
+    #[test]
+    fn embedded_fonts_in_the_presentation() {
+        let list =
+            "<p:embeddedFont><p:font typeface=\"Lato\"/><p:regular r:id=\"rF\"/></p:embeddedFont>";
+        let p = with_embedded_fonts(
+            "<p:presentation xmlns:p=\"x\"><p:sldSz cx=\"1\" cy=\"1\"/><p:notesSz cx=\"1\" cy=\"1\"/><p:defaultTextStyle/></p:presentation>",
+            list,
+        );
+        assert!(
+            p.starts_with("<p:presentation embedTrueTypeFonts=\"1\" "),
+            "{p}"
+        );
+        assert!(p.contains(&format!("<p:notesSz cx=\"1\" cy=\"1\"/><p:embeddedFontLst>{list}</p:embeddedFontLst><p:defaultTextStyle/>")), "{p}");
+        let q = with_embedded_fonts("<p:presentation embedTrueTypeFonts=\"1\" x=\"\"><p:embeddedFontLst></p:embeddedFontLst></p:presentation>", list);
+        assert_eq!(q.matches("<p:embeddedFontLst>").count(), 1);
+        assert!(q.contains(list));
     }
 
     #[test]
