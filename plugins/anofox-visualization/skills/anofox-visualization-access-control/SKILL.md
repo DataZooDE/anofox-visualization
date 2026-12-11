@@ -11,7 +11,7 @@ description: >
   sees only its rows", "hide or mask a column", "embed a dashboard in our
   app", "API key for a script", "audit who looked at what", or gets a 401 or
   a refused start from auth or policy. Serving itself: the serving skill.
-version: 2026.12.7
+version: 2026.12.11
 user-invocable: false
 ---
 

@@ -151,6 +151,10 @@ NATIVE: dict[str, str] = {
 }
 
 # Module configuration / status functions: not analysis results, not plotted.
+# Checks that ask a language model (through anofox_decide): a hosted model
+# would send the demo values to its provider and CI has no local one, so
+# they are not run here.
+NEEDS_MODEL = {"anofox_tab_semantic_check"}
 NOT_RESULTS = {"anofox_tab_email_config", "anofox_tab_pii_config", "anofox_tab_pii_status",
                "anofox_tab_phonenumber_status", "anofox_tab_postal_status", "anofox_ner_status"}
 
@@ -284,7 +288,7 @@ def cases(producers: list[str]) -> list[dict]:
     """Producer names → plot cases (raw probe, auto, specific | generic)."""
     out = []
     for name in producers:
-        if name in NOT_RESULTS:
+        if name in NOT_RESULTS or name in NEEDS_MODEL:
             continue
         if name not in RECIPES:
             out.append({"name": name, "missing": True})
@@ -421,9 +425,9 @@ def main() -> int:
     aliases = sorted(n for n in names_ if not n.startswith("anofox_") and f"anofox_tab_{n}" in names_)
     producers = sorted(names_ - set(aliases))
     tagged = sorted({n for n, t in rows if t == "true" and n in producers})
-    results_ = [p for p in producers if p not in NOT_RESULTS]
+    results_ = [p for p in producers if p not in NOT_RESULTS and p not in NEEDS_MODEL]
     print(f"{len(producers)} table functions ({len(results_)} result producers, "
-          f"{len(producers) - len(results_)} config/status), {len(tagged)} tagged anofox.contract")
+          f"{len(producers) - len(results_)} config/status or model checks), {len(tagged)} tagged anofox.contract")
     todo = cases(producers)
     missing = [c["name"] for c in todo if c.get("missing")]
     runs = [c for c in todo if not c.get("missing")]
@@ -455,6 +459,8 @@ def main() -> int:
         print(f"SKIP {n}: alias of anofox_tab_{n}")
     for n in sorted(NOT_RESULTS & set(producers)):
         print(f"SKIP {n}: module configuration / status, not a result")
+    for n in sorted(NEEDS_MODEL & set(producers)):
+        print(f"SKIP {n}: asks a language model (anofox_decide), not run in CI")
 
     # Coverage: producer → schema → plot calls OK / raw detection.
     plots = [r for r in results if r[4]["which"] not in ("raw", "extra")]
