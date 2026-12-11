@@ -130,12 +130,13 @@
 }
 // #1529: the largest share of its size, from 100 % down to 60 %, at which
 // `render(share)` fits w × h — (share, cut); in context
-#let fit-share(render, w, h) = {
+#let fit-share(render, w, h, min: 0.6) = {
   for k in range(0, 9) {
     let f = 1 - k * 0.05
+    if f < min - 0.001 { break }
     if measure(block(width: w, render(f))).height <= h + 0.5pt { return (f, false) }
   }
-  (0.6, true)
+  (calc.max(min, 0.6), true)
 }
 // where text was made smaller to fit (for the layout report)
 #let fit-mark(what, f, cut) = if f < 1 or cut { [#metadata((what: what, share: f, cut: cut)) <rp-fit>] }
@@ -213,6 +214,10 @@
 // and its line spacing (percent of single)
 #let line-pct = dsg("line_spacing", none)
 #set par(leading: 0.65em + (line-pct - 100) / 100 * 1.2em) if tpl and line-pct != none and line-pct > 100
+// a template card's text size: the body size, or its own `size=` (#1549)
+#let card-pt(s) = if s.at("size", default: none) != none { s.size } else if text-pt == none { 16 } else { text-pt }
+// text on a template's slide shrinks to fit, but not below 14 pt (#1549)
+#let floor-share(pt) = if tpl and pt > 14 { 14 / pt } else if tpl { 1 } else { 0.6 }
 // paragraphs further apart than lines
 #let tpl-leading = if tpl and line-pct != none and line-pct > 100 { 0.65em + (line-pct - 100) / 100 * 1.2em } else { 0.65em }
 #set par(spacing: tpl-leading + 0.5em) if tpl
@@ -391,25 +396,34 @@
   if s.at("number", default: none) != none { yy += 0.55in }
   let nodes = s.c
   if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
-    let t = block(width: iw, { set par(leading: 0.4em); text(font: sans-head, size: 15pt, weight: "bold", hyphenate: false, nodes.at(0).c.map(inl).join()) })
+    let t = block(width: iw, { set par(leading: 0.4em); text(font: sans-head, size: card-pt(s) * 1.2 * 1pt, weight: "bold", hyphenate: false, nodes.at(0).c.map(inl).join()) })
     yy += measure(t).height + 0.1in + 0.16in
     nodes = nodes.slice(1)
   }
   (yy, nodes)
 }
 #let card-tpl-render(s, nodes, ink, f) = {
-  set text(size: (if s.size == none { 0.9 * (if text-pt == none { 16 } else { text-pt }) } else { s.size }) * f * 1pt, fill: ink, hyphenate: false)
+  set text(size: card-pt(s) * f * 1pt, fill: ink, hyphenate: false)
   set par(justify: false, spacing: tpl-leading + 0.45em)
   set align(left)
   nodes.map(blk).join()
 }
-// the share of its text size a template card needs to fit (in context)
+// the share of its text size a template card needs to fit (in context);
+// never below the slide's floor of 14 pt (#1549)
 #let card-tpl-share(s, w, h, text-y: none) = {
   let iw = w - 0.4in
   let (yy, nodes) = card-tpl-text(s, iw)
   if text-y != none { yy = text-y }
   if nodes.len() == 0 { return 1 }
-  fit-share(f => card-tpl-render(s, nodes, black, f), iw, calc.max(0.2in, h - 0.2in - yy)).at(0)
+  fit-share(f => card-tpl-render(s, nodes, black, f), iw, calc.max(0.2in, h - 0.2in - yy), min: floor-share(card-pt(s))).at(0)
+}
+// how tall a template card is with its text at full size (in context, #1548)
+#let card-tpl-need(s, w, text-y: none) = {
+  let iw = w - 0.4in
+  let (yy, nodes) = card-tpl-text(s, iw)
+  if text-y != none { yy = calc.max(yy, text-y) }
+  if nodes.len() == 0 { return yy + 0.1in }
+  yy + measure(block(width: iw, card-tpl-render(s, nodes, black, 1))).height + 0.25in
 }
 #let draw-card-tpl(s, w, h, ink, share: none, text-y: none) = box(width: w, height: h, {
   let accent = accent-tpl
@@ -427,7 +441,7 @@
   if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
     let title = nodes.at(0).c.map(inl).join()
     nodes = nodes.slice(1)
-    let t = block(width: iw, { set par(leading: 0.4em); text(font: sans-head, size: 15pt, weight: "bold", fill: shape-colour(s.at("title_color", default: none), ink), hyphenate: false, title) })
+    let t = block(width: iw, { set par(leading: 0.4em); text(font: sans-head, size: card-pt(s) * 1.2 * 1pt, weight: "bold", fill: shape-colour(s.at("title_color", default: none), ink), hyphenate: false, title) })
     place(top + left, dx: pad, dy: yy, t)
     yy += measure(t).height + 0.1in
     place(top + left, dx: pad, dy: yy, rect(width: 0.45in, height: 0.035in, fill: accent))
@@ -439,7 +453,7 @@
     let room = calc.max(0.2in, h - pad - yy)
     let render(f) = card-tpl-render(s, nodes, ink, f)
     // a row of cards shares one text size (`share`, the smallest any needs)
-    let (f, cut) = if share != none { (share, false) } else { fit-share(render, iw, room) }
+    let (f, cut) = if share != none { (share, false) } else { fit-share(render, iw, room, min: floor-share(card-pt(s))) }
     // (clipped a little above its first line: accents reach over it)
     place(top + left, dx: pad, dy: yy - 4pt, box(width: iw, height: room + 4pt, clip: true, inset: (top: 4pt), render(f)))
     fit-mark("card #" + s.id + "'s text", f, cut)
@@ -511,10 +525,15 @@
   let row-h = calc.max(0.16 * H, ..free.map(s => if s.h == none { 0pt } else { s.h * H }))
   // a card in a row fills the rest of the slide (#1523)
   let foot = if tpl { frame.bottom * 1in - reserve.get() } else { H - 1.4cm }
-  if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, (foot - y0 - 0.05in - gap-v * (rows - 1)) / rows) }
-  // template cards in rows: one text size for all of them
+  let room-h = (foot - y0 - 0.05in - gap-v * (rows - 1)) / rows
   let cw(s) = if s.w == none { row-w } else { calc.min(s.w * W, row-w) }
   let card-text-y = if tpl and cards and free.len() > 1 { calc.max(..free.map(s => card-tpl-text(s, cw(s) - 0.4in).at(0))) } else { none }
+  // on a template, cards are as tall as the tallest one needs, at most the
+  // room left (#1548); elsewhere they fill the rest of the slide (#1523)
+  if tpl and cards and free.all(s => s.h == none) {
+    row-h = calc.min(room-h, calc.max(..free.map(s => card-tpl-need(s, cw(s), text-y: card-text-y))))
+  } else if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, room-h) }
+  // template cards in rows: one text size for all of them
   let card-share = if tpl and cards {
     calc.min(..free.map(s => card-tpl-share(s, cw(s), if s.h == none { row-h } else { s.h * H }, text-y: card-text-y)))
   } else { none }
@@ -692,7 +711,6 @@
   }
   else if b.t == "callout" {
     // on a template's slide, a callout that ends the slide is its takeaway: at its foot
-    if tpl and closing(i) { v(1fr) }
     callout-box(b, i)
   }
   else if b.t == "prose" {

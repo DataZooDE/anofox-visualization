@@ -270,12 +270,6 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
                     _ => accent.as_str(),
                 };
                 let pt = if d.tpl.is_some() { d.text_pt() } else { 15.0 };
-                if d.tpl.is_some() && ends_slide(&doc.blocks, bi) && !d.fresh {
-                    let h = d.text_h(&paras, pt, d.f.bw);
-                    if d.y + h <= d.f.bottom {
-                        d.y = d.f.bottom - h;
-                    }
-                }
                 d.text_block(&paras, pt, Some(bar));
             }
         }
@@ -1326,13 +1320,18 @@ impl Deck {
                 .as_deref()
                 .and_then(|c| self.box_colour(c))
                 .unwrap_or_else(|| ink.clone());
-            let lines = (t.chars().count() as f64 * 15.0 * 0.55 / 72.0 / iw)
+            let lines = (t.chars().count() as f64 * self.card_title_pt(s) * 0.55 / 72.0 / iw)
                 .ceil()
                 .max(1.0);
-            let th = lines * 15.0 * 1.25 / 72.0;
+            let th = lines * self.card_title_pt(s) * 1.25 / 72.0;
             let body = format!(
                 "<a:p><a:pPr marL=\"0\" indent=\"0\"><a:buNone/></a:pPr>{}</a:p>",
-                self.runs_xml_in(&[run(&t, true, false, false)], 15.0, &title_ink, &head)
+                self.runs_xml_in(
+                    &[run(&t, true, false, false)],
+                    self.card_title_pt(s),
+                    &title_ink,
+                    &head
+                )
             );
             out.push_str(
                 &self
@@ -1369,7 +1368,7 @@ impl Deck {
         }
         if !text.is_empty() {
             let th = (y + h - pad - yy).max(0.2);
-            let size = s.size.unwrap_or(self.text_pt() * 0.9);
+            let size = s.size.unwrap_or(self.text_pt());
             let paras = box_paras(&text);
             // a row of cards shares one text size (the smallest any needs)
             let f = if s.x.is_none() || s.y.is_none() {
@@ -1411,19 +1410,37 @@ impl Deck {
     /// The share of its text size a template card needs to fit (as
     /// [`Deck::card_tpl`] lays it out).
     /// Where a template card's text starts, from its top (inches).
-    fn card_tpl_text_y(s: &crate::shapes::Shape, w: f64) -> f64 {
+    fn card_tpl_text_y(&self, s: &crate::shapes::Shape, w: f64) -> f64 {
         let iw = w - 0.4;
         let mut yy = 0.25;
         if s.number.is_some() {
             yy += 0.55;
         }
         if let (Some(t), _) = crate::shapes::card_parts(&s.text) {
-            let lines = (t.chars().count() as f64 * 15.0 * 0.55 / 72.0 / iw)
+            let lines = (t.chars().count() as f64 * self.card_title_pt(s) * 0.55 / 72.0 / iw)
                 .ceil()
                 .max(1.0);
-            yy += lines * 15.0 * 1.25 / 72.0 + 0.26;
+            yy += lines * self.card_title_pt(s) * 1.25 / 72.0 + 0.26;
         }
         yy
+    }
+
+    /// A template card's title size: 1.2 times its text (#1549).
+    fn card_title_pt(&self, s: &crate::shapes::Shape) -> f64 {
+        s.size.unwrap_or(self.text_pt()) * 1.2
+    }
+
+    /// How tall a template card is with its text at full size (#1548);
+    /// `text_y` a common text start for its row.
+    fn card_tpl_need(&self, s: &crate::shapes::Shape, w: f64, text_y: Option<f64>) -> f64 {
+        let iw = w - 0.4;
+        let yy = self.card_tpl_text_y(s, w).max(text_y.unwrap_or(0.0));
+        let (_, text) = crate::shapes::card_parts(&s.text);
+        if text.is_empty() {
+            return yy + 0.1;
+        }
+        let size = s.size.unwrap_or(self.text_pt());
+        yy + self.text_h(&box_paras(&text), size, iw + 0.2) * 1.12 + 0.25
     }
 
     fn card_tpl_share(&self, s: &crate::shapes::Shape, r: Rect) -> f64 {
@@ -1432,17 +1449,19 @@ impl Deck {
         let yy = self
             .card_text_y
             .filter(|_| s.x.is_none() || s.y.is_none())
-            .unwrap_or_else(|| Self::card_tpl_text_y(s, w));
+            .unwrap_or_else(|| self.card_tpl_text_y(s, w));
         let (_, text) = crate::shapes::card_parts(&s.text);
         if text.is_empty() {
             return 1.0;
         }
         let th = (h - 0.2 - yy).max(0.2);
-        let size = s.size.unwrap_or(self.text_pt() * 0.9);
+        let size = s.size.unwrap_or(self.text_pt());
         let paras = box_paras(&text);
         let mut f: f64 = 1.0;
         // (with a little room to spare: a viewer that finds it too tight shrinks it)
-        while f > 0.6 && self.text_h(&paras, size * f, iw + 0.2) * 1.12 > th {
+        // not below the slide's floor of 14 pt (#1549)
+        let floor = (14.0 / size).min(1.0);
+        while f > floor + 1e-9 && self.text_h(&paras, size * f, iw + 0.2) * 1.12 > th {
             f -= 0.05;
         }
         f
@@ -1632,6 +1651,34 @@ impl Deck {
         let (mx, top, bottom) = (f.x / f.w, self.y / f.h, (f.bottom - self.reserve) / f.h);
         let mut xml = String::new();
         // template cards in rows: one text size for all of them
+        // on a template, a row of cards is as tall as the tallest needs, at
+        // most the room left (#1548): the bottom moves up to it
+        let all_cards = sh
+            .shapes
+            .iter()
+            .all(|s| s.card && s.h.is_none() && (s.x.is_none() || s.y.is_none()));
+        let bottom = if self.tpl.is_some() && all_cards && !sh.shapes.is_empty() {
+            let first = sh.placed(mx, top, bottom);
+            let ty = (first.len() > 1).then(|| {
+                first
+                    .iter()
+                    .zip(&sh.shapes)
+                    .map(|((_, _, _, w, _), s)| self.card_tpl_text_y(s, w * f.w))
+                    .fold(0.0, f64::max)
+            });
+            let need = first
+                .iter()
+                .zip(&sh.shapes)
+                .map(|((_, _, _, w, _), s)| self.card_tpl_need(s, w * f.w, ty))
+                .fold(0.0, f64::max);
+            let per_row = sh.shapes.len().clamp(1, 4);
+            let rows = sh.shapes.len().div_ceil(per_row) as f64;
+            let gap_v = 0.021 * f.w;
+            let want = top + (need * rows + gap_v * (rows - 1.0)) / f.h;
+            want.min(bottom)
+        } else {
+            bottom
+        };
         let placed = sh.placed(mx, top, bottom);
         let free_cards: Vec<(f64, &crate::shapes::Shape)> = placed
             .iter()
@@ -1642,7 +1689,7 @@ impl Deck {
         self.card_text_y = (self.tpl.is_some() && free_cards.len() > 1).then(|| {
             free_cards
                 .iter()
-                .map(|(w, s)| Self::card_tpl_text_y(s, *w))
+                .map(|(w, s)| self.card_tpl_text_y(s, *w))
                 .fold(0.0, f64::max)
         });
         self.card_share = if self.tpl.is_some() {
@@ -1918,7 +1965,13 @@ impl Deck {
         let placed = self.slides.last().is_some_and(|s| !s.title_slide);
         if placed && !self.fresh && h > avail && avail >= h * 0.7 {
             let mut p = pt;
-            while p > pt * 0.8 && self.text_h(paras, p, w) > avail {
+            // (on a template not below 14 pt, #1549)
+            let floor = if self.tpl.is_some() {
+                14.0_f64.min(pt)
+            } else {
+                pt * 0.8
+            };
+            while p > floor.max(pt * 0.8) && self.text_h(paras, p, w) > avail {
                 p -= 0.5;
             }
             if self.text_h(paras, p, w) <= avail {
@@ -2056,7 +2109,12 @@ impl Deck {
                 paras.is_empty() || self.text_h(&paras, pt, w) <= room
             })
         };
-        let min = (pt * 0.7).max(8.0);
+        // on a template, not below 14 pt (#1549)
+        let min = if self.tpl.is_some() {
+            14.0_f64.min(pt)
+        } else {
+            (pt * 0.7).max(8.0)
+        };
         while pt > min && !fits(pt) {
             pt -= 0.5;
         }
@@ -2210,7 +2268,13 @@ impl Deck {
         let cap_h = if caption.is_empty() { 0.0 } else { 0.4 };
         let max_w = self.f.bw;
         let aspect = hpx / wpx.max(1.0);
-        let mut w = (wpx / 96.0 * 1.4).min(max_w);
+        // on a template a chart or picture fills the content's width (as far
+        // as the room below allows, #1550); else its drawn size
+        let mut w = if self.tpl.is_some() {
+            max_w
+        } else {
+            (wpx / 96.0 * 1.4).min(max_w)
+        };
         // at least a third of the body, else a slide of its own
         if self.f.bottom - self.y - cap_h < (self.f.bottom - self.f.top) * 0.4 && !self.fresh {
             self.room(f64::MAX / 4.0);
@@ -2273,7 +2337,22 @@ impl Deck {
     /// header row filled in the accent colour; cells set in bold stay bold.
     fn md_table(&mut self, node: &Value) {
         let mut rows: Vec<Vec<(String, bool)>> = Vec::new();
+        // a column's alignment (`|---:|` is right) from its cells
+        let mut right: Vec<bool> = Vec::new();
         let mut collect = |r: &Value| {
+            for (k, c) in r
+                .get("c")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|c| matches!(c.get("t").and_then(Value::as_str), Some("th" | "td")))
+                .enumerate()
+            {
+                if right.len() <= k {
+                    right.push(false);
+                }
+                right[k] |= c.get("align").and_then(Value::as_str) == Some("right");
+            }
             let cells = r.get("c").and_then(Value::as_array).into_iter().flatten();
             let row: Vec<(String, bool)> = cells
                 .filter(|c| matches!(c.get("t").and_then(Value::as_str), Some("th" | "td")))
@@ -2312,7 +2391,9 @@ impl Deck {
         let head = rows.remove(0);
         let t = crate::dashboard::TableText {
             heads: head.iter().map(|c| c.0.clone()).collect(),
-            numeric: vec![false; head.len()],
+            numeric: (0..head.len())
+                .map(|k| right.get(k) == Some(&true))
+                .collect(),
             rows: rows
                 .iter()
                 .map(|r| r.iter().map(|c| c.0.clone()).collect())

@@ -339,6 +339,11 @@ pub fn doc_from_results_in(
 /// [`crate::report_pdf::PDF_PX`]. The header gives the title block; what
 /// the inputs were set to is a note at the top. The CLI's `out.pdf`, the
 /// server's `/api/export/<d>.pdf` and scheduled reports use it.
+/// A chart's size on a slide, in px (#1550): the content area's shape
+/// (about 12 × 5.2 in), drawn so its 11 px text is about 12 pt when the chart
+/// fills the slide's width.
+const SLIDE_FIG_PX: (u32, u32) = (780, 335);
+
 pub fn render_dashboard_doc(
     script: &str,
     provider: &mut dyn DataProvider,
@@ -454,11 +459,16 @@ pub fn render_dashboard_doc(
                     }),
                 });
             }
+            let (fw, fh) = if doc.slides {
+                SLIDE_FIG_PX
+            } else {
+                (PDF_PX, PDF_PX * 3 / 4)
+            };
             let svg = crate::figure::render_with_title(
                 &columns_from_result(rows, roles),
                 &cells,
-                PDF_PX,
-                PDF_PX * 3 / 4,
+                fw,
+                fh,
                 &ropts,
             )
             .unwrap_or_else(|e| error_svg_at(Place::Doc, &e.to_string(), PDF_PX));
@@ -477,8 +487,12 @@ pub fn render_dashboard_doc(
         }
         // a contract plot call: one figure per result row
         if let Some(cp) = &panel.contract {
-            for (_, r) in contract_call::render_rows_opts(cp, &json_rows(rows), PDF_PX, 300, &ropts)
-            {
+            let (cw, ch) = if doc.slides {
+                SLIDE_FIG_PX
+            } else {
+                (PDF_PX, 300)
+            };
+            for (_, r) in contract_call::render_rows_opts(cp, &json_rows(rows), cw, ch, &ropts) {
                 if let Ok(svg) = r {
                     doc.blocks.push(Block::Figure {
                         svg,
@@ -595,6 +609,10 @@ pub fn render_dashboard_doc(
         // a tile as tall as its wrapped label needs, as the poster sizes it
         let (w, h) = match &tile {
             Some(k) => (KPI_PX.0, (k.height_in(KPI_PX.0 as f64).max(96.0)) as u32),
+            // #1550: on slides a chart is drawn at the content area's shape
+            // and at a size where its text reads at about 12 pt when it
+            // fills the slide's width
+            None if doc.slides => SLIDE_FIG_PX,
             None => (PDF_PX, 300),
         };
         let kpi = tile.is_some();
