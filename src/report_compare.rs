@@ -16,9 +16,11 @@ pub struct Pair {
 
 /// Render `deck` (a .pptx) into PNG pages in `work`, named `prefix-N.png`.
 fn render(deck: &Path, work: &Path, prefix: &str) -> Result<Vec<PathBuf>, String> {
+    // LibreOffice wants an absolute file URL: a relative one makes it hang
+    let work_abs = std::path::absolute(work).map_err(|e| e.to_string())?;
     let profile = format!(
         "-env:UserInstallation=file://{}",
-        work.join("lo-profile").display()
+        work_abs.join("lo-profile").display()
     );
     let out = Command::new("soffice")
         .args([

@@ -57,6 +57,8 @@ pub mod page;
 pub mod period;
 #[cfg(any(feature = "plugins", feature = "wasm"))]
 pub mod plugin;
+#[cfg(feature = "pdf")]
+pub mod pptx_fonts;
 pub mod report;
 #[cfg(feature = "pdf")]
 pub mod report_compare;

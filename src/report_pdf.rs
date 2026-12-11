@@ -96,6 +96,38 @@ pub struct Doc {
     /// The template's bytes (#1525), set by a host that read the
     /// `reference-doc`: the PDF slides and the Reports page take its look.
     pub template: Option<Vec<u8>>,
+    /// Fonts from the report's `fonts/` folder, read by the host
+    /// ([`report_fonts`]): a template's fonts for the PDF and the preview.
+    pub fonts: Vec<Vec<u8>>,
+}
+
+/// The fonts in `dir/fonts/` (`.ttf`, `.otf`; at most 24, 8 MB each; links
+/// out of the folder skipped): a template's own fonts, which the PDF and the
+/// Reports page's pages set its text in.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn report_fonts(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    let Ok(base) = dir.canonicalize() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(base.join("fonts")) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .filter_map(|e| e.ok()?.path().canonicalize().ok())
+        .filter(|p| p.starts_with(&base))
+        .filter(|p| {
+            p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "ttf" | "otf"))
+        })
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 8 << 20))
+        .take(24)
+        .filter_map(|p| std::fs::read(p).ok())
+        .collect()
 }
 
 /// A theme's colours as `RRGGBB` and its font family (#1506).
@@ -454,6 +486,13 @@ fn element(tag: &str, attrs: serde_json::Map<String, Value>, c: Vec<Value>) -> V
     let mut m = serde_json::Map::new();
     m.insert("t".into(), Value::String(t.into()));
     m.insert("c".into(), Value::Array(c));
+    // a heading's level (slides set ### and #### as a block heading and a label)
+    if t == "h" {
+        m.insert(
+            "level".into(),
+            Value::from(tag[1..].parse::<u64>().unwrap_or(2)),
+        );
+    }
     for (k, v) in attrs {
         m.insert(k, v);
     }
@@ -563,6 +602,9 @@ fn typst_input(doc: &Doc) -> TypstInput {
         }
     }
     data_images(&mut json, &mut files);
+    for (k, f) in doc.fonts.iter().enumerate() {
+        files.push((format!("/font-{}", k + 1), f.clone()));
+    }
     (json, doc.figures(), files)
 }
 
@@ -1374,13 +1416,15 @@ fn typeset_once(
         shared: &'static Shared,
         main: Source,
         files: Vec<(FileId, Bytes)>,
+        /// the shared fonts and the report's own, when it brings some
+        own: Option<(LazyHash<FontBook>, Vec<Font>)>,
     }
     impl World for W {
         fn library(&self) -> &LazyHash<Library> {
             &self.shared.library
         }
         fn book(&self) -> &LazyHash<FontBook> {
-            &self.shared.book
+            self.own.as_ref().map_or(&self.shared.book, |o| &o.0)
         }
         fn main(&self) -> FileId {
             self.main.id()
@@ -1400,7 +1444,11 @@ fn typeset_once(
                 .ok_or_else(|| FileError::NotFound(id.get().vpath().get_without_slash().into()))
         }
         fn font(&self, index: usize) -> Option<Font> {
-            self.shared.fonts.get(index).cloned()
+            self.own
+                .as_ref()
+                .map_or(&self.shared.fonts, |o| &o.1)
+                .get(index)
+                .cloned()
         }
         fn today(&self, _: Option<Duration>) -> Option<Datetime> {
             None
@@ -1421,10 +1469,21 @@ fn typeset_once(
             Bytes::from_string(svg.clone()),
         ));
     }
+    let mut own: Vec<Font> = Vec::new();
     for (name, b) in extra {
+        if name.starts_with("/font-") {
+            own.extend(Font::iter(Bytes::new(b.clone())));
+            continue;
+        }
         files.push((id(name), Bytes::new(b.clone())));
     }
+    let own = (!own.is_empty()).then(|| {
+        let mut fonts = shared().fonts.clone();
+        fonts.extend(own);
+        (LazyHash::new(FontBook::from_fonts(&fonts)), fonts)
+    });
     let world = W {
+        own,
         shared: shared(),
         main: Source::new(id("/report.typ"), TEMPLATE.to_string()),
         files,
@@ -1456,6 +1515,37 @@ pub(crate) const FONTS: &[&[u8]] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The report's fonts/ folder: its .ttf/.otf files are read (others
+    /// not), and a slide deck on a template set in such a font uses it.
+    #[test]
+    fn a_report_brings_its_fonts() {
+        let dir = std::env::temp_dir().join(format!("rp-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("fonts")).unwrap();
+        std::fs::write(
+            dir.join("fonts/Liberation.ttf"),
+            include_bytes!("../duckext/fonts/LiberationSans-Regular.ttf"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("fonts/notes.txt"), "x").unwrap();
+        let fonts = report_fonts(&dir);
+        assert_eq!(fonts.len(), 1);
+        assert!(report_fonts(&dir.join("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        // the document typesets with them (passed to Typst as /font-N)
+        let doc = Doc {
+            title: "T".into(),
+            lang: "en".into(),
+            paper: "a4".into(),
+            fonts,
+            ..Default::default()
+        };
+        let (_, _, files) = typst_input(&doc);
+        assert!(files.iter().any(|(n, _)| n == "/font-1"));
+        if let Err(e) = pdf(&doc) {
+            panic!("{e}");
+        }
+    }
 
     #[test]
     fn html_becomes_nodes() {

@@ -804,6 +804,13 @@ fn cmd_render(args: &[String]) {
             #[cfg(feature = "pdf")]
             if doc.slides {
                 doc.template = template_of(&doc, Path::new(&path))?;
+                if doc.template.is_some() {
+                    let dir = Path::new(&path)
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."));
+                    doc.fonts = crate::report_pdf::report_fonts(dir);
+                }
             }
             let wrote = if is_doc {
                 Some(write_doc(&doc, &out, Path::new(&path)).map(|size| (doc.blocks.len(), size))?)
