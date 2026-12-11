@@ -1518,6 +1518,7 @@ mod tests {
 
     /// The report's fonts/ folder: its .ttf/.otf files are read (others
     /// not), and a slide deck on a template set in such a font uses it.
+    #[cfg(feature = "pdf")]
     #[test]
     fn a_report_brings_its_fonts() {
         let dir = std::env::temp_dir().join(format!("rp-fonts-{}", std::process::id()));
