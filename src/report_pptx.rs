@@ -2268,7 +2268,13 @@ impl Deck {
         let cap_h = if caption.is_empty() { 0.0 } else { 0.4 };
         let max_w = self.f.bw;
         let aspect = hpx / wpx.max(1.0);
-        let mut w = (wpx / 96.0 * 1.4).min(max_w);
+        // on a template a chart or picture fills the content's width (as far
+        // as the room below allows, #1550); else its drawn size
+        let mut w = if self.tpl.is_some() {
+            max_w
+        } else {
+            (wpx / 96.0 * 1.4).min(max_w)
+        };
         // at least a third of the body, else a slide of its own
         if self.f.bottom - self.y - cap_h < (self.f.bottom - self.f.top) * 0.4 && !self.fresh {
             self.room(f64::MAX / 4.0);
