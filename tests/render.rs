@@ -199,6 +199,32 @@ fn zoomable_role_set() {
     }
 }
 
+/// #1552: series named by column aliases (several measure columns, no
+/// ::CATEGORY) take the colours a `::COLORS` level map names.
+#[test]
+fn colors_level_map_paints_series_named_by_columns() {
+    let cols = vec![
+        Column::new("x", Role::X, nums(&[1.0, 2.0, 3.0])),
+        Column::new(
+            "inside the band",
+            parse_role("SCATTER").unwrap(),
+            nums(&[2.0, 4.0, 6.0]),
+        ),
+        Column::new(
+            "outside",
+            parse_role("SCATTER").unwrap(),
+            nums(&[3.0, 5.0, 7.0]),
+        ),
+        Column::new(
+            "c",
+            Role::GaugeColors,
+            strs(&["inside the band:#1F3B57; outside:#E07B39"; 3]),
+        ),
+    ];
+    let svg = render(&cols, 480, 320).unwrap().to_lowercase();
+    assert!(svg.contains("#1f3b57") && svg.contains("#e07b39"), "{svg}");
+}
+
 #[test]
 fn colors_level_map_paints_category_levels_in_status_colours() {
     // SELECT d::XAXIS, p::SCATTER, status::CATEGORY, 'Critical:bad; Watch:warn; OK:good'::COLORS
