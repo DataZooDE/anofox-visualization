@@ -423,11 +423,16 @@ fn paras_of(nodes: &[Value]) -> Vec<Para> {
         let c: &[Value] = m.get("c").and_then(Value::as_array).map_or(&[], |a| a);
         match m.get("t").and_then(Value::as_str).unwrap_or("") {
             "ul" | "ol" => {
+                let lvl = if m.get("t").and_then(Value::as_str) == Some("ol") {
+                    NUMBERED
+                } else {
+                    1
+                };
                 for li in c.iter().filter(|x| x.is_object()) {
                     let lc: &[Value] = li.get("c").and_then(Value::as_array).map_or(&[], |a| a);
                     let mut r = Vec::new();
                     runs_of(lc, false, false, false, &mut r);
-                    out.push(para(r, 1));
+                    out.push(para(r, lvl));
                 }
             }
             "pre" => {
@@ -454,7 +459,8 @@ fn paras_of(nodes: &[Value]) -> Vec<Para> {
                 let mut r = Vec::new();
                 runs_of(c, false, false, false, &mut r);
                 if r.iter().any(|x| !x.0.trim().is_empty()) {
-                    out.push(para(r, 0));
+                    let italic = r.iter().all(|x| x.2 || x.0.trim().is_empty());
+                    out.push(para(r, if italic { TAGLINE } else { 0 }));
                 }
             }
         }
@@ -474,6 +480,7 @@ fn text_height(paras: &[Para], pt: f64, width: f64) -> f64 {
                 // larger, and room above
                 BLOCK_HEAD => (n as f64 * 1.4 / per_line).ceil().max(1.0) * 1.4 + 0.4,
                 LABEL => (n as f64 * 0.8 / per_line).ceil().max(1.0) * 0.8 + 0.4,
+                TAGLINE => (n as f64 / per_line).ceil().max(1.0),
                 l => ((n as f64 + 4.0 * l as f64) / per_line).ceil().max(1.0),
             }
         })
@@ -485,29 +492,40 @@ fn text_height(paras: &[Para], pt: f64, width: f64) -> f64 {
 /// lines at 1.2 em times that, plus the space after each paragraph.
 fn text_height_spaced(paras: &[Para], pt: f64, width: f64, pct: f64) -> f64 {
     // (a proportional text font: under half an em a character)
-    let per_line = ((width - 0.2) * 72.0 / (pt * 0.46)).max(10.0);
-    let line = 1.2 * (pct / 100.0).max(1.0);
+    let per_line = ((width - 0.2) * 72.0 / (pt * 0.42)).max(10.0);
+    // body lines at the template's spacing (measured: about 1.05 em times
+    // it); headings and labels are set single-spaced
+    let body = 1.05 * (pct / 100.0).max(1.0);
+    let n_paras = paras.len();
     let points: f64 = paras
         .iter()
-        .map(|(r, lvl)| {
+        .enumerate()
+        .map(|(k, (r, lvl))| {
             let n = r.iter().map(|x| x.0.chars().count()).sum::<usize>() as f64;
-            let (size, after) = match *lvl {
-                BLOCK_HEAD => (1.4, 9.0),
-                LABEL => (0.8, 9.0),
-                0 => (1.0, 6.0),
-                _ => (1.0, 4.0),
+            let (size, line, before, after) = match *lvl {
+                BLOCK_HEAD => (1.4, 1.2, 6.0, 3.0),
+                LABEL => (0.8, 1.2, 6.0, 3.0),
+                0 | TAGLINE => (1.0, body, 0.0, 6.0),
+                _ => (1.0, body, 0.0, 4.0),
             };
             let lines = (n * size / per_line).ceil().max(1.0);
-            lines * pt * size * line + after
+            // no space before the first paragraph, none after the last
+            let before = if k == 0 { 0.0 } else { before };
+            let after = if k + 1 == n_paras { 0.0 } else { after };
+            lines * pt * size * line + before + after
         })
         .sum();
-    points / 72.0 + 0.15
+    points / 72.0 + 0.12
 }
 
 /// Paragraph levels past the bullets: a block heading (`###` on a slide)
 /// and a label (`####`).
 const BLOCK_HEAD: u8 = 30;
 const LABEL: u8 = 31;
+/// A paragraph all in italics on a template's slide: a tagline, in grey.
+const TAGLINE: u8 = 32;
+/// An item of a numbered list (1., 2., …).
+const NUMBERED: u8 = 33;
 
 /// A box drawn on a slide (#1516): its id, the shape's id in the slide,
 /// its place (inches: x, y, w, h) and kind.
@@ -731,6 +749,10 @@ struct Deck {
     col_pt: Option<f64>,
     /// room kept free at the slide's foot (for a closing callout)
     reserve: f64,
+    /// the text size share of the row of template cards being drawn
+    card_share: Option<f64>,
+    /// where the texts of that row start, from a card's top
+    card_text_y: Option<f64>,
 }
 
 impl Deck {
@@ -754,6 +776,8 @@ impl Deck {
             fitted: Vec::new(),
             col_pt: None,
             reserve: 0.0,
+            card_share: None,
+            card_text_y: None,
         }
     }
 
@@ -803,14 +827,17 @@ impl Deck {
     fn paras_xml(&self, paras: &[Para], pt: f64, color: &str) -> String {
         paras
             .iter()
-            .map(|(r, lvl)| {
-                // a block heading (###) and a label (####) on a slide
+            .enumerate()
+            .map(|(k, (r, lvl))| {
+                // a block heading (###) and a label (####) on a slide (no
+                // space above the first paragraph of a box)
                 if *lvl == BLOCK_HEAD || *lvl == LABEL {
-                    let (size, color, before) = if *lvl == BLOCK_HEAD {
+                    let before = if k == 0 { 0 } else { 600 };
+                    let (size, color) = if *lvl == BLOCK_HEAD {
                         // the text colour: tx2 is not dark on every master
-                        (pt * 1.4, self.look.ink.clone(), 600)
+                        (pt * 1.4, self.look.ink.clone())
                     } else {
-                        (pt * 0.8, self.look.accent.clone(), 600)
+                        (pt * 0.8, self.look.accent.clone())
                     };
                     let runs: Vec<Run> = r
                         .iter()
@@ -832,7 +859,16 @@ impl Deck {
                     .and_then(|t| t.line_pct)
                     .map(|p| format!("<a:lnSpc><a:spcPct val=\"{}\"/></a:lnSpc>", (p * 1000.0).round() as i64))
                     .unwrap_or_default();
-                let ppr = if *lvl > 0 {
+                // a tagline: grey on a template, else as text
+                let color = if *lvl == TAGLINE && self.tpl.is_some() {
+                    self.look.muted.clone()
+                } else {
+                    color.to_string()
+                };
+                let color = color.as_str();
+                let ppr = if *lvl == NUMBERED {
+                    format!("<a:pPr marL=\"285750\" indent=\"-285750\">{ln}<a:spcAft><a:spcPts val=\"400\"/></a:spcAft><a:buFont typeface=\"+mn-lt\"/><a:buAutoNum type=\"arabicPeriod\"/></a:pPr>")
+                } else if *lvl > 0 && *lvl != TAGLINE {
                     format!("<a:pPr marL=\"285750\" indent=\"-285750\">{ln}<a:spcAft><a:spcPts val=\"400\"/></a:spcAft><a:buFont typeface=\"Arial\"/><a:buChar char=\"•\"/></a:pPr>")
                 } else {
                     format!("<a:pPr marL=\"0\" indent=\"0\">{ln}<a:spcAft><a:spcPts val=\"600\"/></a:spcAft><a:buNone/></a:pPr>")
@@ -1327,14 +1363,20 @@ impl Deck {
             );
             yy += 0.16;
         }
+        // a row of cards starts its texts at one height
+        if let Some(ty) = self.card_text_y.filter(|_| s.x.is_none() || s.y.is_none()) {
+            yy = yy.max(y + ty);
+        }
         if !text.is_empty() {
             let th = (y + h - pad - yy).max(0.2);
             let size = s.size.unwrap_or(self.text_pt() * 0.9);
             let paras = box_paras(&text);
-            let mut f = 1.0;
-            while f > 0.6 && self.text_h(&paras, size * f, iw + 0.2) > th {
-                f -= 0.05;
-            }
+            // a row of cards shares one text size (the smallest any needs)
+            let f = if s.x.is_none() || s.y.is_none() {
+                self.card_share.unwrap_or_else(|| self.card_tpl_share(s, r))
+            } else {
+                self.card_tpl_share(s, r)
+            };
             if f < 0.8 {
                 self.fitted
                     .push((self.slides.len(), format!("card #{name}'s text"), f, false));
@@ -1364,6 +1406,46 @@ impl Deck {
             ),
             box_id,
         )
+    }
+
+    /// The share of its text size a template card needs to fit (as
+    /// [`Deck::card_tpl`] lays it out).
+    /// Where a template card's text starts, from its top (inches).
+    fn card_tpl_text_y(s: &crate::shapes::Shape, w: f64) -> f64 {
+        let iw = w - 0.4;
+        let mut yy = 0.25;
+        if s.number.is_some() {
+            yy += 0.55;
+        }
+        if let (Some(t), _) = crate::shapes::card_parts(&s.text) {
+            let lines = (t.chars().count() as f64 * 15.0 * 0.55 / 72.0 / iw)
+                .ceil()
+                .max(1.0);
+            yy += lines * 15.0 * 1.25 / 72.0 + 0.26;
+        }
+        yy
+    }
+
+    fn card_tpl_share(&self, s: &crate::shapes::Shape, r: Rect) -> f64 {
+        let (_, _, w, h) = r;
+        let iw = w - 0.4;
+        let yy = self
+            .card_text_y
+            .filter(|_| s.x.is_none() || s.y.is_none())
+            .unwrap_or_else(|| Self::card_tpl_text_y(s, w));
+        let (_, text) = crate::shapes::card_parts(&s.text);
+        if text.is_empty() {
+            return 1.0;
+        }
+        let th = (h - 0.2 - yy).max(0.2);
+        let size = s.size.unwrap_or(self.text_pt() * 0.9);
+        let paras = box_paras(&text);
+        let mut f: f64 = 1.0;
+        // (with a little room to spare: a viewer that finds it too tight shrinks it)
+        while f > 0.6 && self.text_h(&paras, size * f, iw + 0.2) * 1.12 > th {
+            f -= 0.05;
+        }
+        f
     }
 
     fn card(&mut self, s: &crate::shapes::Shape, r: Rect, name: &str) -> (String, u32) {
@@ -1549,7 +1631,33 @@ impl Deck {
         let f = self.f;
         let (mx, top, bottom) = (f.x / f.w, self.y / f.h, (f.bottom - self.reserve) / f.h);
         let mut xml = String::new();
-        for ((id, x, y, w, h), s) in sh.placed(mx, top, bottom).into_iter().zip(&sh.shapes) {
+        // template cards in rows: one text size for all of them
+        let placed = sh.placed(mx, top, bottom);
+        let free_cards: Vec<(f64, &crate::shapes::Shape)> = placed
+            .iter()
+            .zip(&sh.shapes)
+            .filter(|(_, s)| s.card && (s.x.is_none() || s.y.is_none()))
+            .map(|((_, _, _, w, _), s)| (w * f.w, s))
+            .collect();
+        self.card_text_y = (self.tpl.is_some() && free_cards.len() > 1).then(|| {
+            free_cards
+                .iter()
+                .map(|(w, s)| Self::card_tpl_text_y(s, *w))
+                .fold(0.0, f64::max)
+        });
+        self.card_share = if self.tpl.is_some() {
+            placed
+                .iter()
+                .zip(&sh.shapes)
+                .filter(|(_, s)| s.card && (s.x.is_none() || s.y.is_none()))
+                .map(|((_, x, y, w, h), s)| {
+                    self.card_tpl_share(s, (x * f.w, y * f.h, w * f.w, h * f.h))
+                })
+                .reduce(f64::min)
+        } else {
+            None
+        };
+        for ((id, x, y, w, h), s) in placed.into_iter().zip(&sh.shapes) {
             let r = (x * f.w, y * f.h, w * f.w, h * f.h);
             if s.card {
                 let (group, sid) = self.card(s, r, &id);

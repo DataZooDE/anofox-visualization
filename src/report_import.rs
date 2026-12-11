@@ -1236,7 +1236,12 @@ fn paras_md_at(paras: &[Para], body: f64) -> String {
             if !list.is_empty() {
                 out.push(std::mem::take(&mut list).trim_end().to_string());
             }
-            out.push(p.md.trim().to_string());
+            out.push(
+                p.md.split(' ')
+                    .filter(|w| !w.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
         }
     }
     if !list.is_empty() {
@@ -1335,15 +1340,15 @@ fn md_escape(s: &str) -> String {
 
 /// A heading's text: no `{` that would read as attributes.
 fn heading_text(s: &str) -> String {
-    s.replace('{', "(").replace('}', ")").trim().to_string()
+    one_space(&s.replace('{', "(").replace('}', ")"))
 }
-
-/// An attribute value in `"…"`.
 fn attr_text(s: &str) -> String {
-    s.replace('"', "'")
-        .replace(['\n', '\r'], " ")
-        .trim()
-        .to_string()
+    one_space(&s.replace('"', "'"))
+}
+/// Runs of spaces and line breaks (as decks set them to push text around)
+/// as one space.
+fn one_space(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn yaml(s: &str) -> String {

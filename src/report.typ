@@ -32,6 +32,7 @@
 #let ink-tpl = hex(theme.at("dk1", default: none), black)
 #let accent-tpl = hex(theme.at("accent1", default: none), rgb("#1d4ed8"))
 #let head-tpl = hex(theme.at("dk2", default: none), ink-tpl)
+#let muted-tpl = hex(dsg("look", (:)).at("muted", default: none), luma(90))
 
 #set document(title: doc.title, author: if doc.author == none { () } else { doc.author })
 #set text(font: "Libertinus Serif", size: 10.5pt, lang: doc.lang, hyphenate: true)
@@ -209,10 +210,12 @@
 // the template's body text size (its content layout's text placeholder)
 #let text-pt = dsg("text_size", none)
 #set text(font: sans, size: if text-pt == none { 16pt } else { text-pt * 1pt }, fill: ink-tpl, hyphenate: false) if tpl
-#set par(spacing: 0.85em) if tpl
 // and its line spacing (percent of single)
 #let line-pct = dsg("line_spacing", none)
 #set par(leading: 0.65em + (line-pct - 100) / 100 * 1.2em) if tpl and line-pct != none and line-pct > 100
+// paragraphs further apart than lines
+#let tpl-leading = if tpl and line-pct != none and line-pct > 100 { 0.65em + (line-pct - 100) / 100 * 1.2em } else { 0.65em }
+#set par(spacing: tpl-leading + 0.5em) if tpl
 // a chart or picture fits what is left of the slide
 #let fig-h = if tpl { (frame.bottom - frame.top) * 0.85in } else { 10.5cm }
 // a slide on its layout: the mark the page's background and foreground
@@ -291,6 +294,8 @@
       align(center, stack(dir: ltr, spacing: gap, ..srcs.map(s => image(s, height: hh))))
     } }
   }
+  // on a template's slide, a paragraph all in italics is a tagline: grey
+  else if t == "p" and tpl and n.c.filter(x => not (type(x) == str and x.trim() == "")).len() > 0 and n.c.all(x => (type(x) == str and x.trim() == "") or (type(x) == dictionary and x.t == "i")) { par(text(fill: muted-tpl, n.c.map(inl).join())) }
   else if t == "p" { par(n.c.map(inl).join()) }
   // on a template's slide: ### a block heading in its title font, #### a label
   else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 1.1em, below: 0.55em, { set par(leading: 0.4em); text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join()) }) }
@@ -343,7 +348,7 @@
     })
     set text(hyphenate: false) if tpl
     table(
-      columns: if tpl { widths } else { ncol }, stroke: none, inset: if tpl { (x: 9pt, y: 5pt) } else { (x: 5pt, y: 3pt) },
+      columns: if tpl { widths } else { ncol }, stroke: none, inset: if tpl { (x: 9pt, y: 6pt) } else { (x: 5pt, y: 3pt) },
       fill: (_, y) => if tpl and y == 0 { accent-tpl } else if tpl and calc.even(y) { accent-tpl.lighten(92%) } else { none },
       align: horizon,
       ..rows.enumerate().map(((i, r)) => cells(r).map(cl => {
@@ -379,7 +384,34 @@
 // on a template's slide: a tinted panel with an accent bar on top, the
 // number large in the accent colour, the title in the title font over a
 // short accent rule, the text in the text font
-#let draw-card-tpl(s, w, h, ink) = box(width: w, height: h, {
+// where a template card's text starts (below its number, title and rule)
+// and the nodes it holds
+#let card-tpl-text(s, iw) = {
+  let yy = 0.2in + 0.05in
+  if s.at("number", default: none) != none { yy += 0.55in }
+  let nodes = s.c
+  if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
+    let t = block(width: iw, { set par(leading: 0.4em); text(font: sans-head, size: 15pt, weight: "bold", hyphenate: false, nodes.at(0).c.map(inl).join()) })
+    yy += measure(t).height + 0.1in + 0.16in
+    nodes = nodes.slice(1)
+  }
+  (yy, nodes)
+}
+#let card-tpl-render(s, nodes, ink, f) = {
+  set text(size: (if s.size == none { 0.9 * (if text-pt == none { 16 } else { text-pt }) } else { s.size }) * f * 1pt, fill: ink, hyphenate: false)
+  set par(justify: false, spacing: tpl-leading + 0.45em)
+  set align(left)
+  nodes.map(blk).join()
+}
+// the share of its text size a template card needs to fit (in context)
+#let card-tpl-share(s, w, h, text-y: none) = {
+  let iw = w - 0.4in
+  let (yy, nodes) = card-tpl-text(s, iw)
+  if text-y != none { yy = text-y }
+  if nodes.len() == 0 { return 1 }
+  fit-share(f => card-tpl-render(s, nodes, black, f), iw, calc.max(0.2in, h - 0.2in - yy)).at(0)
+}
+#let draw-card-tpl(s, w, h, ink, share: none, text-y: none) = box(width: w, height: h, {
   let accent = accent-tpl
   let fill = if s.fill == none { accent.lighten(90%) } else { shape-colour(s.fill, accent.lighten(90%)) }
   place(rect(width: w, height: h, fill: fill))
@@ -401,16 +433,15 @@
     place(top + left, dx: pad, dy: yy, rect(width: 0.45in, height: 0.035in, fill: accent))
     yy += 0.16in
   }
+  // a row of cards starts its texts at one height
+  if text-y != none { yy = calc.max(yy, text-y) }
   if nodes.len() > 0 {
     let room = calc.max(0.2in, h - pad - yy)
-    let render(f) = {
-      set text(size: (if s.size == none { 0.9 * (if text-pt == none { 16 } else { text-pt }) } else { s.size }) * f * 1pt, fill: ink, hyphenate: false)
-      set par(justify: false, spacing: 0.7em)
-      set align(left)
-      nodes.map(blk).join()
-    }
-    let (f, cut) = fit-share(render, iw, room)
-    place(top + left, dx: pad, dy: yy, box(width: iw, height: room, clip: true, render(f)))
+    let render(f) = card-tpl-render(s, nodes, ink, f)
+    // a row of cards shares one text size (`share`, the smallest any needs)
+    let (f, cut) = if share != none { (share, false) } else { fit-share(render, iw, room) }
+    // (clipped a little above its first line: accents reach over it)
+    place(top + left, dx: pad, dy: yy - 4pt, box(width: iw, height: room + 4pt, clip: true, inset: (top: 4pt), render(f)))
     fit-mark("card #" + s.id + "'s text", f, cut)
   }
 })
@@ -458,7 +489,7 @@
       nodes.map(blk).join()
     }
     let (f, cut) = fit-share(render, iw, room)
-    place(top + left, dx: pad, dy: yy, box(width: iw, height: room, clip: true, render(f)))
+    place(top + left, dx: pad, dy: yy - 4pt, box(width: iw, height: room + 4pt, clip: true, inset: (top: 4pt), render(f)))
     fit-mark("card #" + s.id + "'s text", f, cut)
   }
 })
@@ -481,6 +512,12 @@
   // a card in a row fills the rest of the slide (#1523)
   let foot = if tpl { frame.bottom * 1in - reserve.get() } else { H - 1.4cm }
   if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, (foot - y0 - 0.05in - gap-v * (rows - 1)) / rows) }
+  // template cards in rows: one text size for all of them
+  let cw(s) = if s.w == none { row-w } else { calc.min(s.w * W, row-w) }
+  let card-text-y = if tpl and cards and free.len() > 1 { calc.max(..free.map(s => card-tpl-text(s, cw(s) - 0.4in).at(0))) } else { none }
+  let card-share = if tpl and cards {
+    calc.min(..free.map(s => card-tpl-share(s, cw(s), if s.h == none { row-h } else { s.h * H }, text-y: card-text-y)))
+  } else { none }
   let accent = shape-colour("accent", rgb("#1d4ed8"))
   let card = shape-colour("card", luma(243))
   let ink = shape-colour("ink", luma(30))
@@ -509,7 +546,7 @@
     let shape = if s.at("card", default: false) {
       let c-ink = shape-colour(s.color, ink)
       let c-line = shape-colour(s.line, none)
-      if tpl { draw-card-tpl(s, w, h, c-ink) }
+      if tpl { let free-card = s.x == none or s.y == none; draw-card-tpl(s, w, h, c-ink, share: if free-card { card-share } else { none }, text-y: if free-card { card-text-y } else { none }) }
       else { draw-card(s, w, h, shape-colour(s.fill, shape-colour("bg", white)), if c-line == none { none } else { 0.75pt + c-line }, c-ink) }
     } else if s.kind == "ellipse" {
       ellipse(width: w, height: h, fill: fill, stroke: stroke, inset: 8pt, body)
