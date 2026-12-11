@@ -1671,7 +1671,7 @@ impl Deck {
                 .zip(&sh.shapes)
                 .map(|((_, _, _, w, _), s)| self.card_tpl_need(s, w * f.w, ty))
                 .fold(0.0, f64::max);
-            let per_row = sh.shapes.len().min(4).max(1);
+            let per_row = sh.shapes.len().clamp(1, 4);
             let rows = sh.shapes.len().div_ceil(per_row) as f64;
             let gap_v = 0.021 * f.w;
             let want = top + (need * rows + gap_v * (rows - 1.0)) / f.h;
