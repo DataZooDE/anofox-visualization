@@ -39,6 +39,8 @@ builder runs on DuckDB-Wasm, nothing to install.
 - **Serve dashboards to others.** A locked, read-only server with login (OIDC, JWT, proxy, API keys), row and column policies, scheduled reports and alerts. [Locked server](https://datazoode.github.io/anofox-visualization/deploy/locked-server/)
 - **Embed them** in your own app (a web component, or signed embed links). [Embedding](https://datazoode.github.io/anofox-visualization/deploy/embedding/)
 - **Plot results from the anofox extensions.** statistics, forecast, tabular, optimize and decide: `anofox_plot(t)` picks the plot. From Python and R too. [Integrations](https://datazoode.github.io/anofox-visualization/integrate/)
+- **Write reports and decks, like Quarto, with SQL.** A `report.md` with SQL chunks renders to PDF, Word, HTML, slides and PowerPoint, with cross-references, citations and a live editor. [Reports](https://datazoode.github.io/anofox-visualization/build/reports/)
+- **Put slides on your company template.** `reference-doc: brand.potx` gives the deck the template's layouts, colours and fonts (embedded in PowerPoint), with cards, columns, tables and takeaways. `dashboard import` turns an existing deck into Markdown. [Slides on a template](https://datazoode.github.io/anofox-visualization/build/reports/#slides-on-your-company-template)
 - **Check dashboards in CI.** `dashboard --check` finds broken panels, design problems and implausible numbers. [CLI](https://datazoode.github.io/anofox-visualization/deploy/cli/)
 - **Add your own features as modules or plugins.** Your own roles, panels, SQL macros and browser files from a separate (also private) crate: built into your own distribution, or compiled to one sandboxed `.wasm` plugin and loaded with `--plugin`. [Modules and plugins](https://datazoode.github.io/anofox-visualization/integrate/extend/)
 
@@ -49,6 +51,7 @@ builder runs on DuckDB-Wasm, nothing to install.
 - **DuckDB 1.5.6 is the release target.** 2.0 is built and tested in CI (non-blocking); the pin moves with 2.0.1.
 - **No drag-and-drop.** Dashboards are SQL. The builder helps you write it; it doesn't hide it.
 - **The AI assistant is off** unless an installation turns it on, and it then uses your own Claude API key. It is still being evaluated.
+- **PowerPoint is generated, not round-tripped.** Edits made in PowerPoint don't flow back into the `.md`; `dashboard import` is a one-time start. Charts are pictures, not editable PowerPoint charts.
 - **Plugins are new.** The `dashboard` CLI, `serve`, the DuckDB extension and the browser builder load them, and the releases ship plugin `.wasm` files; the plugin interface may still change.
 
 ## Quick start

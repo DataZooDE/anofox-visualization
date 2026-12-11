@@ -108,6 +108,43 @@ In the prose:
 - **Appendices**: `# Data {.appendix}` becomes *Appendix A: Data*, after the References and Notes, without a number.
 - **Raw Typst**: a ```` ```{=typst} ```` block goes into the PDF as written — `#pagebreak()`, `#columns(2)[…]` — and nowhere else.
 
+## Slides on your company template
+
+With `format: slides` and `reference-doc: brand.potx`, the PDF, the Reports page and PowerPoint all take the template's look: its slide size, layouts, colours and fonts.
+
+````markdown
+# Three options {layout="Title Only" subtitle="What the market offers"}
+
+::: {.card number=01}
+### Suites
+DOMEA-compliant, in production at federal level.
+:::
+
+::: {.card number=02}
+### Cloud
+Stays as it is, with sovereignty caveats.
+:::
+
+::: {.callout-note title="What it means"}
+The same four questions for every option.
+:::
+````
+
+| On a slide | |
+|---|---|
+| `# Title {layout="…" subtitle="…"}` | the slide on that layout of the template (*Title Only*, *Section Header*, *Closing*, …), its subtitle in the layout's place |
+| `::: {.card number=01}` with `### Title` | a card: a tinted panel with an accent bar, the number large, the title in the template's title font; cards share a row (up to four), with one text size and one text start |
+| `:::: {.columns}` / `::: {.column width="40%"}` | text and pictures side by side |
+| `###` · `####` | a block heading in the title font · a small label in the accent colour |
+| `*a line in italics*` | a grey tagline |
+| a Markdown table | full width, the header in the accent colour, rows banded |
+| `::: {.callout-note title="…"}` last on a slide | the takeaway, at the slide's foot |
+| `![](assets/x.png)` · `picture=` · `background-image=` | a picture in the text, in the layout's picture placeholder, behind the slide |
+
+**Fonts**: put the template's font files (`.ttf`, `.otf`) in a `fonts/` folder next to the report. The PDF and the pages are set in them, and PowerPoint embeds them, so the deck looks the same on a computer without them. Without the files, the text falls back to Hanken Grotesk (Arial and Helvetica to Liberation Sans).
+
+**Start from a company deck**: `dashboard template check brand.potx` lists a template's layouts and what is wrong with them. `dashboard import deck.pptx -o dir` turns a deck into `deck.md` and `assets/`: titles, subtitles, cards, columns, tables, callouts from tinted boxes, cropped pictures. `dashboard compare original.pptx rebuilt.pptx` puts both side by side, slide by slide, and ranks the slides by how much they differ.
+
 A `.sql` story carries the same title block as header lines (`-- @layout story`, `-- @author`, `-- @date`, `-- @abstract`, `-- @format slides`) and renders to the same formats; see [Layout and tabs](../layout/).
 
 Reports are a tool of their own, separate from the dashboard builder. The full reference is in [DOCS.md](https://github.com/DataZooDE/anofox-visualization/blob/master/docs/DOCS.md) (search for *Reports*).
