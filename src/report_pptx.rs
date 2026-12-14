@@ -64,6 +64,17 @@ fn item_of(b: &Block) -> String {
         Block::Part(t) | Block::Appendix(t) => format!("# {t}"),
         Block::Section(t) => format!("## {t}"),
         Block::Prose(_, nodes) => {
+            // columns: their count, not their JSON
+            if let Some(n) = nodes
+                .iter()
+                .find(|n| n.get("raw").and_then(Value::as_str) == Some("columns"))
+            {
+                let k = serde_json::from_str::<Value>(&text_of(n))
+                    .ok()
+                    .and_then(|v| v["columns"].as_array().map(Vec::len))
+                    .unwrap_or(0);
+                return format!("{k} columns");
+            }
             let t: String = nodes.iter().map(text_of).collect::<Vec<_>>().join(" ");
             if t.trim().is_empty() {
                 "prose".into()
@@ -554,6 +565,8 @@ const NUMBERED: u8 = 33;
 type PlacedBox = (String, u32, (f64, f64, f64, f64), String);
 
 struct Slide {
+    /// the smallest body text set on it, in points (#1549)
+    min_pt: f64,
     shapes: String,
     images: Vec<(String, Vec<u8>)>,
     title_slide: bool,
@@ -1041,6 +1054,7 @@ impl Deck {
             title_slide: false,
             layout: None,
             pics_placed: 0,
+            min_pt: f64::MAX,
             back: 0,
             notes: Vec::new(),
             boxes: Vec::new(),
@@ -1229,6 +1243,13 @@ impl Deck {
         self.fresh = false;
     }
 
+    /// Notes body text set at `pt` on the current slide (#1549).
+    fn note_pt(&mut self, pt: f64) {
+        if let Some(s) = self.slides.last_mut() {
+            s.min_pt = s.min_pt.min(pt);
+        }
+    }
+
     /// A colour of a box (#1516): a theme name or `RRGGBB` as the look
     /// draws it; `None` for `none`.
     fn box_colour(&self, c: &str) -> Option<String> {
@@ -1408,6 +1429,7 @@ impl Deck {
                 self.fitted
                     .push((self.slides.len(), format!("card #{name}'s text"), f, false));
             }
+            self.note_pt(size * f);
             let body = self.paras_xml(&paras, size * f, &ink);
             out.push_str(
                 &self
@@ -1908,6 +1930,10 @@ impl Deck {
             if !s.title_slide && items.first().is_none_or(|i| !i.starts_with('#')) {
                 items.insert(0, format!("# {}", s.title));
             }
+            // #1549: the smallest body text on the slide
+            if s.min_pt < f64::MAX {
+                items.push(format!("smallest text {:.0} pt", s.min_pt));
+            }
             lay.pages.push(crate::report_pdf::LayoutPage {
                 n,
                 fill: s.fill,
@@ -2014,6 +2040,7 @@ impl Deck {
         let body = self.paras_xml(paras, pt, &ink);
         let fill = bar.map(|_| self.look.card.clone());
         let sh = self.text_shape(self.f.x, self.y, w, h, &body, fill.as_deref(), bar);
+        self.note_pt(pt);
         self.push(sh, h + 0.12);
     }
 
@@ -2203,6 +2230,7 @@ impl Deck {
         // a viewer never shrinks it for want of height); the flow goes on
         // under the estimate
         let tall = (self.f.bottom - self.reserve - self.y).max(h);
+        self.note_pt(pt);
         let sh = self.text_shape(self.f.x, self.y, w, tall, &body, None, None);
         self.push(sh, h + 0.12);
         paras.clear();
@@ -2608,6 +2636,7 @@ impl Deck {
 <a:tbl><a:tblPr firstRow=\"1\"/><a:tblGrid>{grid}</a:tblGrid>{x}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
                 e(self.f.x), e(self.y), e(w), e(h)
             );
+            self.note_pt(pt);
             self.push(sh, h + 0.2);
             start = end;
             if start >= rows.len() {
@@ -2751,6 +2780,7 @@ impl Deck {
             title_slide: true,
             layout: None,
             pics_placed: 0,
+            min_pt: f64::MAX,
             back: 0,
             notes: Vec::new(),
             boxes: Vec::new(),
@@ -5270,11 +5300,20 @@ mod tests {
         assert!(text.starts_with("PowerPoint: 5 slides\n"), "{text}");
         assert_eq!(
             lay.pages[1].items,
-            ["# Findings", "“Calls help.”", "figure"]
+            [
+                "# Findings",
+                "“Calls help.”",
+                "figure",
+                "smallest text 16 pt"
+            ]
         );
         assert_eq!(
             lay.pages[3].items,
-            ["# Numbers (cont.)", "table (tbl-n, 30 rows)"]
+            [
+                "# Numbers (cont.)",
+                "table (tbl-n, 30 rows)",
+                "smallest text 13 pt"
+            ]
         );
         assert!(lay.pages.iter().all(|p| (0.0..=1.0).contains(&p.fill)));
         assert_eq!(lay.warnings.len(), 1, "{text}");
