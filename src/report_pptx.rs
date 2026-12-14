@@ -5300,11 +5300,20 @@ mod tests {
         assert!(text.starts_with("PowerPoint: 5 slides\n"), "{text}");
         assert_eq!(
             lay.pages[1].items,
-            ["# Findings", "“Calls help.”", "figure"]
+            [
+                "# Findings",
+                "“Calls help.”",
+                "figure",
+                "smallest text 16 pt"
+            ]
         );
         assert_eq!(
             lay.pages[3].items,
-            ["# Numbers (cont.)", "table (tbl-n, 30 rows)"]
+            [
+                "# Numbers (cont.)",
+                "table (tbl-n, 30 rows)",
+                "smallest text 13 pt"
+            ]
         );
         assert!(lay.pages.iter().all(|p| (0.0..=1.0).contains(&p.fill)));
         assert_eq!(lay.warnings.len(), 1, "{text}");
