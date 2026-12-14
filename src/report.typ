@@ -245,6 +245,12 @@
   if type(n) == str { return n }
   let c = n.at("c", default: ()).map(inl).join()
   let t = n.t
+  // #1551: a formula as Typst math when it converted, else its text
+  if t == "math" and n.at("typ", default: none) != none {
+    let display = n.at("display", default: false)
+    let eq = math.equation(block: display, eval(n.typ, mode: "math"))
+    return if display { text(size: 1.25em, eq) } else { eq }
+  }
   if t == "b" { strong(c) }
   else if t == "i" { emph(c) }
   else if t == "del" { strike(c) }
@@ -301,7 +307,11 @@
   }
   // on a template's slide, a paragraph all in italics is a tagline: grey
   else if t == "p" and tpl and n.c.filter(x => not (type(x) == str and x.trim() == "")).len() > 0 and n.c.all(x => (type(x) == str and x.trim() == "") or (type(x) == dictionary and x.t == "i")) { par(text(fill: muted-tpl, n.c.map(inl).join())) }
+  // a paragraph with a formula set apart: no par (it would drop the block)
+  else if t == "p" and n.c.any(x => type(x) == dictionary and x.t == "math" and x.at("display", default: false)) { n.c.map(inl).join() }
   else if t == "p" { par(n.c.map(inl).join()) }
+  // #1551: a formula on its own (display math)
+  else if t == "math" { inl(n) }
   // on a template's slide: ### a block heading in its title font, #### a label
   else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 1.1em, below: 0.55em, { set par(leading: 0.4em); text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join()) }) }
   else if t == "h" and tpl and n.at("level", default: 2) >= 4 { block(above: 1.2em, below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: accent-tpl, tracking: 0.03em, upper(n.c.map(inl).join()))) }

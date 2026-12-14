@@ -51,6 +51,7 @@ pub mod macros;
 pub(crate) mod map;
 pub mod markdown_html;
 pub mod math;
+pub mod math_typst;
 #[doc(hidden)]
 pub mod module;
 pub mod page;
