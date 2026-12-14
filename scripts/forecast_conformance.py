@@ -91,9 +91,16 @@ MEMBERS = "['AutoETS', 'Theta', 'SeasonalNaive']"
 BT = "(SELECT id, ds, y, yhat FROM bt WHERE model_name LIKE 'AutoETS%')"
 
 
+# A per-series producer's key column by place: anofox-forecast names it
+# `group_col` / `unique_id` in its release and after the input column (`id`)
+# on main (#1514), always first.
+KEY_NAMES = "('id', 'group_col', 'unique_id')"
+
+
 def metric(call: str, key: str = "id") -> str:
     """A wide one-metric table (id, <metric>) → summary rows."""
-    return (f"(UNPIVOT (SELECT {key} AS id, 'AutoETS' AS model_id, * EXCLUDE ({key}) FROM {call}) "
+    rest = (f"COLUMNS(c -> c NOT IN {KEY_NAMES})" if key.startswith("#") else f"* EXCLUDE ({key})")
+    return (f"(UNPIVOT (SELECT {key} AS id, 'AutoETS' AS model_id, {rest} FROM {call}) "
             "ON COLUMNS(* EXCLUDE (id, model_id)) INTO NAME metric VALUE value)")
 
 
@@ -149,18 +156,18 @@ def producers(dated: bool) -> dict[str, dict]:
         "(SELECT variable AS id, ds, forecast_value AS yhat FROM ts_forecast_var_by('sv', 'ds', ['y1', 'y2'], 14, '1d'))")
     if dated:
         add("ts_conformal_by", PRED,
-            "(SELECT group_col AS id, date_col AS ds, point AS yhat, lower AS yhat_lower, upper AS yhat_upper, "
+            "(SELECT #1 AS id, #2 AS ds, point AS yhat, lower AS yhat_lower, upper AS yhat_upper, "
             "nominal_level AS level FROM ts_conformal_by('btc', id, ds, actual, forecast, point, params := {'alpha': 0.1}))")
         add("ts_conformal_apply_by", PRED,
-            "(SELECT group_col AS id, date_col AS ds, point AS yhat, lower AS yhat_lower, upper AS yhat_upper "
+            "(SELECT #1 AS id, #2 AS ds, point AS yhat, lower AS yhat_lower, upper AS yhat_upper "
             "FROM ts_conformal_apply_by('fc', id, ds, yhat, 'cal'))")
     else:
         add("ts_conformal_by", PRED,
-            "(SELECT group_col AS id, unnest(generate_series(1, len(point))) AS period, unnest(point) AS yhat, "
+            "(SELECT #1 AS id, unnest(generate_series(1, len(point))) AS period, unnest(point) AS yhat, "
             "unnest(lower) AS yhat_lower, unnest(upper) AS yhat_upper "
             "FROM ts_conformal_by('btc', id, actual, forecast, point, MAP{'alpha': '0.1'}))")
         add("ts_conformal_apply_by", PRED,
-            "(SELECT group_col AS id, unnest(generate_series(1, len(lower))) AS period, "
+            "(SELECT #1 AS id, unnest(generate_series(1, len(lower))) AS period, "
             "unnest(list_transform(list_zip(lower, upper), b -> (b[1] + b[2]) / 2)) AS yhat, "
             "unnest(lower) AS yhat_lower, unnest(upper) AS yhat_upper FROM ts_conformal_apply_by('fc', id, yhat, 3.0))")
     # trend over the data: the detrend fit as yhat, the series as y
@@ -195,7 +202,7 @@ def producers(dated: bool) -> dict[str, dict]:
         "ts_cv_split_folds_by('s', id, ds, ['2024-02-20'::TIMESTAMP, '2024-03-01'::TIMESTAMP], 7, '1d', MAP{})",
         "direct")
     add("ts_cv_split_index_by", CV,
-        "(SELECT group_col AS id, date_col AS ds, fold_id, split FROM "
+        "(SELECT #1 AS id, #2 AS ds, fold_id, split FROM "
         "ts_cv_split_index_by('s', id, ds, ['2024-02-20'::TIMESTAMP, '2024-03-01'::TIMESTAMP], 7, '1d', MAP{}))")
 
     # ── in-sample fit → obs (the plot.lm 2×2) ───────────────────────────────
@@ -262,10 +269,10 @@ def producers(dated: bool) -> dict[str, dict]:
         "'ds', 'y', 'yhat_lower', 'yhat_upper')"))
     add("ts_interval_width_by", SUMMARY, metric(
         "ts_interval_width_by('fc', id, ds, yhat_lower, yhat_upper)" if dated else
-        "ts_interval_width_by('fc', id, yhat_lower, yhat_upper)", key="group_col"))
+        "ts_interval_width_by('fc', id, yhat_lower, yhat_upper)", key="#1"))
     add("ts_conformal_calibrate", SUMMARY,
         numbers("ts_conformal_calibrate('btc', id, actual, forecast, params := {'alpha': 0.1})",
-                "conformity_score, coverage, nominal_level", key="group_col") if dated else
+                "conformity_score, coverage, nominal_level", key="#1") if dated else
         "(UNPIVOT (SELECT 'pooled' AS model_id, conformity_score, coverage FROM "
         "ts_conformal_calibrate('btc', actual, forecast, MAP{'alpha': '0.1'})) "
         "ON COLUMNS(* EXCLUDE (model_id)) INTO NAME metric VALUE value)")
@@ -275,7 +282,7 @@ def producers(dated: bool) -> dict[str, dict]:
     add("ts_stats_by", SUMMARY, numbers("ts_stats_by('s', id, ds, y, '1d')", stats))
     add("ts_stats_agg", SUMMARY, numbers(agg("ts_stats_agg(ds, y)"), stats))
     quality = "structural_score, temporal_score, magnitude_score, behavioral_score, overall_score"
-    add("ts_data_quality_by", SUMMARY, numbers("ts_data_quality_by('s', id, ds, y, 10, '1d')", quality, key="unique_id"))
+    add("ts_data_quality_by", SUMMARY, numbers("ts_data_quality_by('s', id, ds, y, 10, '1d')", quality, key="#1"))
     add("ts_data_quality_agg", SUMMARY, numbers(agg("ts_data_quality_agg(ds, y)"), quality))
     season = "seasonal_strength, timing_variability"
     add("ts_classify_seasonality_by", SUMMARY, numbers("ts_classify_seasonality_by('s', id, ds, y, 7.0)", season))
