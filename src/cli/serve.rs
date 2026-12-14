@@ -3517,7 +3517,18 @@ fn render_dashboard_page(
                 Vec::new()
             };
             let mut narrow = narrow.into_iter();
-            for (_, r) in sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts) {
+            // #1520: 'caption'::MARKDOWN_STYLE texts right after it go under
+            // its last plot
+            let mut captions = String::new();
+            while let Some(c) = queried.peek().and_then(|(_, (q, r, na, _, _))| {
+                (!na).then(|| crate::dashboard::contract_caption_html(r, &q.roles, &opts))?
+            }) {
+                queried.next();
+                captions.push_str(&c);
+            }
+            let plots = sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts);
+            let last = plots.len().saturating_sub(1);
+            for (k, (_, r)) in plots.into_iter().enumerate() {
                 let phone_svg = narrow.next().and_then(|(_, r)| r.ok());
                 let svg = r
                     .map(|wide| page::with_phone(wide, phone_svg))
@@ -3529,8 +3540,9 @@ fn render_dashboard_page(
                         );
                         PANEL_RENDER_ERROR_HTML.to_string()
                     });
+                let cap = if k == last { captions.as_str() } else { "" };
                 panels.push_str(&format!(
-                    "<figure class=\"panel{span}\" id=\"panel-{at}\">{svg}</figure>"
+                    "<figure class=\"panel{span}\" id=\"panel-{at}\">{svg}{cap}</figure>"
                 ));
             }
             continue;

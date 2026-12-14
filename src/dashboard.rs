@@ -492,12 +492,15 @@ pub fn render_dashboard_doc(
             } else {
                 (PDF_PX, 300)
             };
+            // #1520: its `-- @name` (a chunk's `label: fig-…`) on the first
+            // figure, the cross-references' target
+            let mut name = panel.name.clone();
             for (_, r) in contract_call::render_rows_opts(cp, &json_rows(rows), cw, ch, &ropts) {
                 if let Ok(svg) = r {
                     doc.blocks.push(Block::Figure {
                         svg,
                         caption: Vec::new(),
-                        name: None,
+                        name: name.take(),
                         kpi: false,
                     });
                 }
@@ -550,11 +553,13 @@ pub fn render_dashboard_doc(
         if let Some(md) = markdown_text(rows, roles) {
             let html = markdown_html(&md, rows, &ropts);
             // a caption goes under the chart right before it
-            let prev_chart = si >= 2
-                && steps[si - 2]
-                    .rows
-                    .as_ref()
-                    .is_ok_and(|r| is_chart(r, &steps[si - 2].panel.roles, &ropts));
+            // (#1520: also a contract plot call's)
+            let prev_chart = si >= 2 && {
+                let prev = &steps[si - 2];
+                prev.rows.as_ref().is_ok_and(|r| {
+                    prev.panel.contract.is_some() || is_chart(r, &prev.panel.roles, &ropts)
+                })
+            };
             if caption_text(rows, roles).is_some() && prev_chart {
                 if let Some(Block::Figure { caption, .. }) = doc.blocks.last_mut() {
                     caption.extend(html_nodes(&html));
@@ -1323,9 +1328,26 @@ fn render_inner(
             let maps = json_rows(rows);
             let title_h = 26.0;
             let body_h = (ch - title_h).max(30.0);
-            for (label, r) in
-                contract_call::render_rows_opts(cp, &maps, cw as u32, body_h as u32, &ropts)
-            {
+            // #1520: 'caption'::MARKDOWN_STYLE texts right after it go under
+            // its last plot, as under a chart (#692)
+            let mut captions: Vec<String> = Vec::new();
+            for (j, st) in steps.iter().enumerate().skip(si + 1) {
+                let Some((text, rows)) = st
+                    .rows
+                    .as_ref()
+                    .ok()
+                    .and_then(|rows| Some((caption_text(rows, &st.panel.roles)?, rows)))
+                else {
+                    break;
+                };
+                captions.push(markdown_fill(&text, rows, &ropts.locale));
+                consumed.insert(j);
+            }
+            let cap_h = captions_height(&captions, cw);
+            let plots =
+                contract_call::render_rows_opts(cp, &maps, cw as u32, body_h as u32, &ropts);
+            let last = plots.len().saturating_sub(1);
+            for (k, (label, r)) in plots.into_iter().enumerate() {
                 if row_units + span > 12 {
                     new_row(&mut row_y, &mut row_h, &mut x, &mut row_units);
                 }
@@ -1344,6 +1366,12 @@ fn render_inner(
                     ink = hex(t.colors.heading),
                     tt = esc(&tt),
                 );
+                let (inner, ch) = if k == last && !captions.is_empty() {
+                    let cap = captions_svg(&captions, Place::At(x, row_y + ch), cw, cap_h, t);
+                    (inner + &cap, ch + cap_h)
+                } else {
+                    (inner, ch)
+                };
                 placed.push((x, row_y, cw, ch, inner, PanelChrome::Card));
                 x += unit_w * span as f64;
                 row_units += span;
@@ -3617,6 +3645,18 @@ pub fn caption_html(
     if !is_chart(&crate::sql::result_columns(prev_rows), prev_roles, o) {
         return None;
     }
+    let cols = crate::sql::result_columns(rows);
+    let html = markdown_html(&caption_text(&cols, roles)?, &cols, o);
+    Some(format!("<div class=\"dp-caption md-body\">{html}</div>"))
+}
+
+/// [`caption_html`] under a contract plot call (#1520): no chart check —
+/// the call is always a plot.
+pub fn contract_caption_html(
+    rows: &[serde_json::Map<String, serde_json::Value>],
+    roles: &[(usize, Role)],
+    o: &RenderOptions,
+) -> Option<String> {
     let cols = crate::sql::result_columns(rows);
     let html = markdown_html(&caption_text(&cols, roles)?, &cols, o);
     Some(format!("<div class=\"dp-caption md-body\">{html}</div>"))

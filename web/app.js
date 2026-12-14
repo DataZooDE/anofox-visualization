@@ -11769,7 +11769,7 @@ async function lazyRunJob(job, inline = false) {
   tag(job.i);
   for (const t of job.tracks) {
     const ts = L.stmts[t.i];
-    if (out.lastChart) {
+    if (out.lastChart && (t.caption || !out.lastChart._contract)) {
       try {
         const rows = await panelSql(ts.sql, t.i, L.pv);
         if (t.caption) addCaption(out.lastChart, rows, ts.roles);
@@ -12568,6 +12568,10 @@ async function runOnce(fresh = true, pv = preview) {
           fig._dp = { rows: data, roles: [], rw, ph, isMap: false, contract: { macro: s.contract.macro, args } };
           container.appendChild(fig);
           panels++;
+          // #1520: a 'caption'::MARKDOWN_STYLE text right after it goes under
+          // the (last) plot, as under a chart — a ::TRACK doesn't (no x axis)
+          holder._contract = true;
+          lastChart = holder;
         }
         nextSpan = 0;
         nextHeight = 0;
@@ -13409,7 +13413,7 @@ async function runOnce(fresh = true, pv = preview) {
       continue;
     }
     // A ::TRACK (optionally after a ::HEIGHT) follows its chart directly.
-    const trackHost = role(s, "TRACK") ? lastChart : null;
+    const trackHost = role(s, "TRACK") && !lastChart?._contract ? lastChart : null;
     // #692: so does a 'caption'::MARKDOWN_STYLE text — the chart card's footer.
     const captionHost = lastChart && (await mdIsCaption(s, i, pv)) ? lastChart : null;
     if (d !== "HEIGHT" && !role(s, "TRACK") && !captionHost) lastChart = null;

@@ -3177,18 +3177,20 @@ fn follows_chart(before: &[sql::Panel]) -> bool {
             || (has(p, &|r| *r == Role::Markdown) && has(p, &|r| *r == Role::MarkdownStyle))
     };
     before.iter().rev().find(|p| !skip(p)).is_some_and(|p| {
-        has(p, &|r| matches!(r, Role::Value(_)))
-            && !has(p, &|r| {
-                matches!(
-                    r,
-                    Role::Table
-                        | Role::Record
-                        | Role::PagedTable
-                        | Role::Markdown
-                        | Role::Image
-                        | Role::ImageDark
-                )
-            })
+        // #1520: a contract plot call (`anofox_plot_terms(t)`) is a chart too
+        p.contract.is_some()
+            || has(p, &|r| matches!(r, Role::Value(_)))
+                && !has(p, &|r| {
+                    matches!(
+                        r,
+                        Role::Table
+                            | Role::Record
+                            | Role::PagedTable
+                            | Role::Markdown
+                            | Role::Image
+                            | Role::ImageDark
+                    )
+                })
     })
 }
 
@@ -13868,6 +13870,8 @@ mod design_tests {
         let chart = "SELECT x::XAXIS, y::BARCHART FROM t;";
         assert!(codes(&format!("{chart}\n{c}\n{c}")).is_empty());
         assert!(codes(&format!("{chart}\nSELECT 80::HEIGHT;\n{c}")).is_empty());
+        // #1520: a contract plot call is a chart too
+        assert!(codes(&format!("SELECT anofox_plot_terms(c) FROM coefs c;\n{c}")).is_empty());
         assert_eq!(codes(c), ["markdown_style/caption-no-chart"]);
         assert_eq!(
             codes(&format!("SELECT 'Intro'::MARKDOWN;\n{c}")),
