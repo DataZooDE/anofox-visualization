@@ -182,6 +182,17 @@ const SLIDES_CSS: &str = "body.dp-slides-on{margin:0;padding:0;overflow:hidden;b
 .dp-slide h2.dp-tab-title{font-size:40px;margin:0 0 22px}\
 .dp-slide h3.dp-subtab{font-size:32px;margin:0 0 20px}\
 .dp-slide .panel svg{max-width:100%;max-height:470px;width:auto;height:auto}\
+.dp-shapes{display:none}.dp-slide .dp-shapes{display:block}\
+.dp-shape{box-sizing:border-box;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px 14px;font-size:21px;line-height:1.3;overflow:hidden;color:var(--ax-ink)}\
+.dp-shape>div{max-width:100%}.dp-shape p{margin:0 0 .3em}.dp-shape p:last-child{margin:0}\
+.dp-shape-at{position:absolute;z-index:1}.dp-shape-round,.dp-shape-card{border-radius:10px}.dp-shape-ellipse{border-radius:50%}\
+.dp-shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:none!important}\
+.dp-shape-card{align-items:flex-start;justify-content:flex-start;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.12)}\
+.dp-shape-n{display:inline-grid;place-items:center;min-width:1.6em;height:1.6em;border-radius:50%;background:var(--ax-accent);color:#fff;font-size:.85em;margin:0 0 .4em}\
+.dp-shape-t{display:block;font-size:1.1em;margin:0 0 .35em;padding-bottom:.3em;border-bottom:2px solid var(--ax-accent)}\
+.dp-shape-pic{display:block;max-width:100%;margin-top:.5em}\
+.dp-shape-row{display:flex;gap:28px;align-items:stretch}.dp-shape-row>.dp-shape{flex:1 1 0}\
+.dp-arrows{position:absolute;inset:0;width:1280px;height:720px;pointer-events:none;z-index:2;overflow:visible}.dp-arrow{display:none}\
 .dp-slide.dp-slide-title .dp-slide-in{position:absolute;top:50%;left:72px;right:72px;transform:translateY(-50%)}\
 .dp-deck-bar{position:fixed;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.15)}\
 .dp-deck-bar i{display:block;height:100%;background:var(--ax-accent);transition:width .2s}\
@@ -205,21 +216,77 @@ slide(true);[].slice.call(g.children).forEach(function(c){\
 if(c.matches('section.dp-tab')){var kids=[].slice.call(c.children);slide(false);\
 kids.forEach(function(k){if(k.matches('h3.dp-subtab')&&cur.children.length>(cur.firstChild&&cur.firstChild.matches('h2')?1:0))slide(false);cur.appendChild(k)});}\
 else if(!c.matches('.dp-toc,.dp-src'))cur.appendChild(c)});\
-if(slides.length<2)return;document.body.appendChild(deck);document.body.classList.add('dp-slides-on');document.documentElement.style.fontSize='26px';\
+if(slides.length<2)return;\
+slides.forEach(function(s){[].slice.call(s.querySelectorAll('.dp-shape-at')).forEach(function(b){s.appendChild(b)})});\
+function arrows(s){var o=s.querySelector('svg.dp-arrows');if(o)o.remove();var as=s.querySelectorAll('.dp-arrow');if(!as.length)return;\
+var NS='http://www.w3.org/2000/svg',sv=document.createElementNS(NS,'svg');sv.setAttribute('class','dp-arrows');sv.setAttribute('viewBox','0 0 1280 720');\
+var sr=s.getBoundingClientRect(),k=sr.width/1280||1;function box(id){var b=null;[].forEach.call(s.querySelectorAll('.dp-shape'),function(e){if(e.getAttribute('data-id')===id)b=e});\
+if(!b)return null;var r=b.getBoundingClientRect();return{x:(r.left-sr.left)/k,y:(r.top-sr.top)/k,w:r.width/k,h:r.height/k,e:b.classList.contains('dp-shape-ellipse')}}\
+function cut(c,w,h,dx,dy,e){if(e){var t=1/Math.hypot(dx/(w/2),dy/(h/2));return[c[0]+dx*t,c[1]+dy*t]}var tx=Math.abs(dx)>1e-9?w/2/Math.abs(dx):1/0,ty=Math.abs(dy)>1e-9?h/2/Math.abs(dy):1/0,t=Math.min(tx,ty);return[c[0]+dx*t,c[1]+dy*t]}\
+function el(n,a){var e=document.createElementNS(NS,n);for(var q in a)e.setAttribute(q,a[q]);sv.appendChild(e);return e}\
+[].forEach.call(as,function(a){var p=box(a.getAttribute('data-from')),q=box(a.getAttribute('data-to'));if(!p||!q)return;\
+var cp=[p.x+p.w/2,p.y+p.h/2],cq=[q.x+q.w/2,q.y+q.h/2],dx=cq[0]-cp[0],dy=cq[1]-cp[1],u=cut(cp,p.w,p.h,dx,dy,p.e),v=cut(cq,q.w,q.h,-dx,-dy,q.e);\
+var c=a.getAttribute('data-color'),L=Math.hypot(v[0]-u[0],v[1]-u[1])||1,ux=(v[0]-u[0])/L,uy=(v[1]-u[1])/L,hx=v[0]-ux*14,hy=v[1]-uy*14;\
+var ln=el('line',{x1:u[0],y1:u[1],x2:hx,y2:hy,'stroke-width':3,'stroke-linecap':'round'});ln.style.stroke=c;if(a.hasAttribute('data-dashed'))ln.setAttribute('stroke-dasharray','9 7');\
+var hd=el('polygon',{points:v[0]+','+v[1]+' '+(hx-uy*7)+','+(hy+ux*7)+' '+(hx+uy*7)+','+(hy-ux*7)});hd.style.fill=c;\
+var t=a.getAttribute('data-label');if(t){var tx=el('text',{x:(u[0]+v[0])/2,y:(u[1]+v[1])/2-8,'text-anchor':'middle','font-size':18,'paint-order':'stroke','stroke-width':5,'stroke-linejoin':'round'});\
+tx.style.fill='var(--ax-ink)';tx.style.stroke='var(--ax-bg)';tx.textContent=t}});s.appendChild(sv)}\
+document.body.appendChild(deck);document.body.classList.add('dp-slides-on');document.documentElement.style.fontSize='26px';\
 var bar=document.createElement('div');bar.className='dp-deck-bar';bar.innerHTML='<i></i>';\
 var num=document.createElement('div');num.className='dp-deck-n';num.setAttribute('aria-live','polite');document.body.appendChild(bar);document.body.appendChild(num);\
 var at=0;function fit(){var k=Math.min(innerWidth/1280,innerHeight/720);slides.forEach(function(s){s.style.transform='scale('+k+')'});\
 var s=slides[at],i=s.firstChild;i.style.transform='';var room=720-108,h=i.scrollHeight;if(h>room){var f=room/h;i.style.transform='scale('+f+')';i.style.width=(100/f)+'%'}}\
 function go(n){at=Math.max(0,Math.min(slides.length-1,n));slides.forEach(function(s,j){s.classList.toggle('on',j===at)});\
-num.textContent=(at+1)+' / '+slides.length;bar.firstChild.style.width=(100*(at+1)/slides.length)+'%';fit();\
+num.textContent=(at+1)+' / '+slides.length;bar.firstChild.style.width=(100*(at+1)/slides.length)+'%';fit();arrows(slides[at]);\
 if(location.hash!=='#/'+(at+1))history.replaceState(null,'','#/'+(at+1))}\
 addEventListener('keydown',function(e){if(e.altKey||e.ctrlKey||e.metaKey||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;\
 var k=e.key;if(k==='ArrowRight'||k==='ArrowDown'||k==='PageDown'||k===' '||k==='Enter')go(at+1);\
 else if(k==='ArrowLeft'||k==='ArrowUp'||k==='PageUp'||k==='Backspace')go(at-1);else if(k==='Home')go(0);else if(k==='End')go(slides.length-1);\
 else if(k==='f'||k==='F'){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()}else return;e.preventDefault()});\
 deck.addEventListener('click',function(e){if(e.target.closest('a,button,input,select,summary'))return;go(e.clientX<innerWidth/3?at-1:at+1)});\
-addEventListener('resize',fit);addEventListener('hashchange',function(){var m=/^#\\/(\\d+)$/.exec(location.hash);if(m)go(+m[1]-1)});\
+addEventListener('resize',function(){fit();arrows(slides[at])});addEventListener('hashchange',function(){var m=/^#\\/(\\d+)$/.exec(location.hash);if(m)go(+m[1]-1)});\
 var m=/^#\\/(\\d+)$/.exec(location.hash);go(m?+m[1]-1:0)})();";
+
+/// A slide deck's ```` ```{=shapes} ```` blocks (#1516), which the Markdown
+/// renderer keeps as hidden raw blocks, drawn ([`crate::shapes::Shapes::html`]).
+fn deck_shapes(html: &str) -> String {
+    const OPEN: &str = "<pre class=\"md-raw\" data-raw=\"shapes\" hidden><code>";
+    const CLOSE: &str = "</code></pre>";
+    let unesc = |t: &str| {
+        t.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&")
+    };
+    let md = |t: &str| {
+        let mut img = |_: &str| None;
+        crate::markdown_html::render(
+            t,
+            &mut crate::markdown_html::Opts {
+                breaks: false,
+                tex_text: true,
+                image: &mut img,
+            },
+        )
+    };
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(a) = rest.find(OPEN) {
+        let Some(b) = rest[a..].find(CLOSE) else {
+            break;
+        };
+        out.push_str(&rest[..a]);
+        let json = unesc(&rest[a + OPEN.len()..a + b]);
+        match serde_json::from_str(&json) {
+            Ok(v) => out.push_str(&crate::shapes::Shapes::from_json(&v).html(&md)),
+            Err(_) => out.push_str(&rest[a..a + b + CLOSE.len()]),
+        }
+        rest = &rest[a + b + CLOSE.len()..];
+    }
+    out.push_str(rest);
+    out
+}
 
 /// A story's parts (#1468): each `section.dp-tab` gets an id (`part-N`, as
 /// in the app) and a contents list links them, when there are two or more.
@@ -587,6 +654,12 @@ pub fn render(p: &StaticPage) -> String {
     if !slides {
         sub.push_str(&toc);
     }
+    // #1516: a deck draws its boxes and arrows (a page keeps them hidden)
+    let panels_html = if slides {
+        deck_shapes(&panels_html)
+    } else {
+        panels_html
+    };
     format!(
         "<!doctype html><html lang=\"{lang}\" data-theme=\"{name}\" data-variant=\"{variant}\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{head_extra}{favicon}<title>{title}</title>\
