@@ -24,6 +24,8 @@
 //! without `left` / `top` goes in a row with the other unplaced boxes of
 //! its block, below what is already on the slide.
 
+pub mod diagram;
+
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -523,7 +525,13 @@ impl Shapes {
                 (None, false, false) => css_colour("accent"),
                 _ => None,
             };
-            if let Some(l) = line {
+            if s.kind == "diamond" {
+                // a clipped box loses its border: the outline is a layer
+                // under the fill (CSS `.dp-shape-diamond`)
+                let fill = css_colour(fill).unwrap_or_else(|| "transparent".into());
+                let line = line.clone().unwrap_or_else(|| fill.clone());
+                style.push(format!("--dp-fill:{fill};--dp-line:{line}"));
+            } else if let Some(l) = line {
                 style.push(format!("border:{}px solid {l}", if s.card { 1 } else { 2 }));
             }
             if let Some(c) = s.color.as_deref().and_then(css_colour) {

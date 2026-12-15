@@ -188,7 +188,9 @@ const SLIDES_CSS: &str = "body.dp-slides-on{margin:0;padding:0;overflow:hidden;b
 .dp-shape{box-sizing:border-box;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px 14px;font-size:21px;line-height:1.3;overflow:hidden;color:var(--ax-ink)}\
 .dp-shape>div{max-width:100%}.dp-shape p{margin:0 0 .3em}.dp-shape p:last-child{margin:0}\
 .dp-shape-at{position:absolute;z-index:1}.dp-shape-round,.dp-shape-card{border-radius:10px}.dp-shape-ellipse{border-radius:50%}\
-.dp-shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:none!important}\
+.dp-shape-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);background:var(--dp-line)!important}\
+.dp-shape-diamond:not(.dp-shape-at){position:relative}\
+.dp-shape-diamond::before{content:\"\";position:absolute;inset:3px;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);background:var(--dp-fill)}.dp-shape-diamond>div{position:relative}\
 .dp-shape-card{align-items:flex-start;justify-content:flex-start;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.12)}\
 .dp-shape-n{display:inline-grid;place-items:center;min-width:1.6em;height:1.6em;border-radius:50%;background:var(--ax-accent);color:#fff;font-size:.85em;margin:0 0 .4em}\
 .dp-shape-t{display:block;font-size:1.1em;margin:0 0 .35em;padding-bottom:.3em;border-bottom:2px solid var(--ax-accent)}\
@@ -223,8 +225,8 @@ slides.forEach(function(s){[].slice.call(s.querySelectorAll('.dp-shape-at')).for
 function arrows(s){var o=s.querySelector('svg.dp-arrows');if(o)o.remove();var as=s.querySelectorAll('.dp-arrow');if(!as.length)return;\
 var NS='http://www.w3.org/2000/svg',sv=document.createElementNS(NS,'svg');sv.setAttribute('class','dp-arrows');sv.setAttribute('viewBox','0 0 1280 720');\
 var sr=s.getBoundingClientRect(),k=sr.width/1280||1;function box(id){var b=null;[].forEach.call(s.querySelectorAll('.dp-shape'),function(e){if(e.getAttribute('data-id')===id)b=e});\
-if(!b)return null;var r=b.getBoundingClientRect();return{x:(r.left-sr.left)/k,y:(r.top-sr.top)/k,w:r.width/k,h:r.height/k,e:b.classList.contains('dp-shape-ellipse')}}\
-function cut(c,w,h,dx,dy,e){if(e){var t=1/Math.hypot(dx/(w/2),dy/(h/2));return[c[0]+dx*t,c[1]+dy*t]}var tx=Math.abs(dx)>1e-9?w/2/Math.abs(dx):1/0,ty=Math.abs(dy)>1e-9?h/2/Math.abs(dy):1/0,t=Math.min(tx,ty);return[c[0]+dx*t,c[1]+dy*t]}\
+if(!b)return null;var r=b.getBoundingClientRect();return{x:(r.left-sr.left)/k,y:(r.top-sr.top)/k,w:r.width/k,h:r.height/k,e:b.classList.contains('dp-shape-ellipse')?1:b.classList.contains('dp-shape-diamond')?2:0}}\
+function cut(c,w,h,dx,dy,e){if(e){var t=e===1?1/Math.hypot(dx/(w/2),dy/(h/2)):1/(Math.abs(dx)/(w/2)+Math.abs(dy)/(h/2));return[c[0]+dx*t,c[1]+dy*t]}var tx=Math.abs(dx)>1e-9?w/2/Math.abs(dx):1/0,ty=Math.abs(dy)>1e-9?h/2/Math.abs(dy):1/0,t=Math.min(tx,ty);return[c[0]+dx*t,c[1]+dy*t]}\
 function el(n,a){var e=document.createElementNS(NS,n);for(var q in a)e.setAttribute(q,a[q]);sv.appendChild(e);return e}\
 [].forEach.call(as,function(a){var p=box(a.getAttribute('data-from')),q=box(a.getAttribute('data-to'));if(!p||!q)return;\
 var cp=[p.x+p.w/2,p.y+p.h/2],cq=[q.x+q.w/2,q.y+q.h/2],dx=cq[0]-cp[0],dy=cq[1]-cp[1],u=cut(cp,p.w,p.h,dx,dy,p.e),v=cut(cq,q.w,q.h,-dx,-dy,q.e);\
