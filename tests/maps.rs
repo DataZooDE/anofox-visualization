@@ -3975,3 +3975,35 @@ fn facet_bivariate_one_legend_no_counts() {
         assert_eq!(bivar("x", i), bivar("y", i));
     }
 }
+
+/// #1515: a classed map's legend keeps its colour swatches — its labels
+/// carry counts ("0–10 (2)"), which ggplot-rs 0.75's "only levels a layer
+/// has" key filter must not compare with the data (`MapFill` opts out).
+#[test]
+fn classed_legend_keeps_its_swatches() {
+    let wkt: Vec<Value> = (0..4)
+        .map(|i| {
+            Value::Str(format!(
+                "POLYGON(({i} 0, {i}.9 0, {i}.9 0.9, {i} 0.9, {i} 0))"
+            ))
+        })
+        .collect();
+    for frame in [false, true] {
+        let mut cols = vec![
+            Column::new("g", Role::Geometry, wkt.clone()),
+            Column::new("v", Role::Value(Kind::Bar), nums(&[-5.0, 3.0, 20.0, 150.0])),
+            Column::new("c", Role::Classes, konst("0,10,50,100", 4)),
+        ];
+        if frame {
+            cols.push(Column::new("w", Role::Frame, nums(&[1.0, 1.0, 2.0, 2.0])));
+        }
+        let s = svg(cols);
+        let label = s.find(">0–10 (").expect("a class label");
+        let key = s[..label].rfind("<rect").expect("a swatch");
+        let text = s[..label].rfind("<text").unwrap();
+        assert!(
+            key > s[..text].rfind("<text").unwrap(),
+            "frame={frame}: no swatch before the label: {s}"
+        );
+    }
+}

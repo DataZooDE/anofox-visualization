@@ -7341,6 +7341,11 @@ struct StepFill {
 }
 
 impl ggplot_rs::scale::Scale for StepFill {
+    // #1515: its legend labels aren't the layer's data values (ggplot-rs
+    // 0.75 would drop every key as "no layer has this level")
+    fn legend_keys_match_data(&self) -> bool {
+        false
+    }
     fn aesthetic(&self) -> Aesthetic {
         Aesthetic::Fill
     }
