@@ -465,6 +465,148 @@ impl Shapes {
     }
 }
 
+/// A theme colour name or `RRGGBB` as CSS (the static page's `--ax-*`
+/// variables, with `report.typ`'s defaults); `None` for `none` or a bad one.
+fn css_colour(c: &str) -> Option<String> {
+    let named = |v: &str, d: &str| Some(format!("var(--ax-{v},#{d})"));
+    match c {
+        "none" => None,
+        "accent" => named("accent", "1D4ED8"),
+        "ink" => named("ink", "1F2937"),
+        "muted" => named("muted", "6B7280"),
+        "card" => named("card", "F3F4F6"),
+        "bg" => named("bg", "FFFFFF"),
+        "line" => named("line", "D1D5DB"),
+        "heading" => named("heading", "111827"),
+        "success" => named("success", "15803D"),
+        "warning" => named("warning", "B45309"),
+        _ => colour(c).map(|h| format!("#{h}")),
+    }
+}
+
+impl Shapes {
+    /// The block as HTML for a slide deck page (#1516: the static page's
+    /// `@format slides`): a box with a place sits on the slide
+    /// (`dp-shape-at`, fractions as %, moved onto its slide by the deck's
+    /// script), the others in a row under the text, as the PDF slides
+    /// draw them; each arrow an `<i class="dp-arrow">` the script draws
+    /// between its boxes. `md` renders a box's Markdown text.
+    pub fn html(&self, md: &dyn Fn(&str) -> String) -> String {
+        use crate::format::escape_xml as esc;
+        let pct = |v: f64| format!("{:.2}%", v * 100.0);
+        let mut out = String::from("<div class=\"dp-shapes\">");
+        let mut row = String::new();
+        for s in &self.shapes {
+            let mut style = Vec::new();
+            let at = s.x.is_some() && s.y.is_some();
+            if let (Some(x), Some(y)) = (s.x, s.y) {
+                style.push(format!("left:{};top:{}", pct(x), pct(y)));
+                style.push(format!("width:{}", pct(s.w.unwrap_or(3.0 / SLIDE_W))));
+                style.push(format!("height:{}", pct(s.h.unwrap_or(1.0 / SLIDE_H))));
+            } else {
+                if let Some(w) = s.w {
+                    style.push(format!("flex:0 1 {}", pct(w)));
+                }
+                if let Some(h) = s.h {
+                    style.push(format!("min-height:{:.0}px", h * 720.0));
+                }
+            }
+            // as the PDF slides: a box in the card colour with an accent
+            // outline (none once it has a fill), a card without one
+            let fill = s.fill.as_deref().unwrap_or("card");
+            style.push(format!(
+                "background:{}",
+                css_colour(fill).unwrap_or_else(|| "none".into())
+            ));
+            let line = match (&s.line, s.card, s.fill.is_some()) {
+                (Some(l), ..) => css_colour(l),
+                (None, false, false) => css_colour("accent"),
+                _ => None,
+            };
+            if let Some(l) = line {
+                style.push(format!("border:{}px solid {l}", if s.card { 1 } else { 2 }));
+            }
+            if let Some(c) = s.color.as_deref().and_then(css_colour) {
+                style.push(format!("color:{c}"));
+            }
+            if let Some(pt) = s.size {
+                style.push(format!("font-size:{:.0}px", pt * 96.0 / 72.0));
+            }
+            if let Some(a) = s
+                .align
+                .as_deref()
+                .filter(|a| ["left", "center", "right"].contains(a))
+            {
+                style.push(format!("text-align:{a}"));
+            }
+            let kind = match s.kind.as_str() {
+                "round" | "ellipse" | "diamond" => s.kind.as_str(),
+                _ if s.card => "round",
+                _ => "rect",
+            };
+            let mut inner = String::new();
+            if let Some(n) = &s.number {
+                inner.push_str(&format!("<b class=\"dp-shape-n\">{}</b>", esc(n)));
+            }
+            let (title, text) = if s.card {
+                card_parts(&s.text)
+            } else {
+                (None, s.text.clone())
+            };
+            if let Some(t) = title {
+                let c = s.title_color.as_deref().and_then(css_colour);
+                let st = c
+                    .map(|c| format!(" style=\"color:{c}\""))
+                    .unwrap_or_default();
+                inner.push_str(&format!("<b class=\"dp-shape-t\"{st}>{}</b>", esc(&t)));
+            }
+            inner.push_str(&md(&text));
+            if let Some(p) = s
+                .picture
+                .as_deref()
+                .filter(|p| p.starts_with("data:image/"))
+            {
+                inner.push_str(&format!(
+                    "<img class=\"dp-shape-pic\" src=\"{}\" alt=\"\">",
+                    esc(p)
+                ));
+            }
+            let el = format!(
+                "<div class=\"dp-shape dp-shape-{kind}{at}{card}\" data-id=\"{id}\" style=\"{style}\"><div>{inner}</div></div>",
+                at = if at { " dp-shape-at" } else { "" },
+                card = if s.card { " dp-shape-card" } else { "" },
+                id = esc(&s.id),
+                style = esc(&style.join(";")),
+            );
+            if at {
+                out.push_str(&el);
+            } else {
+                row.push_str(&el);
+            }
+        }
+        if !row.is_empty() {
+            out.push_str(&format!("<div class=\"dp-shape-row\">{row}</div>"));
+        }
+        for a in &self.arrows {
+            let colour = a
+                .color
+                .as_deref()
+                .and_then(css_colour)
+                .unwrap_or_else(|| "var(--ax-muted,#6B7280)".into());
+            out.push_str(&format!(
+                "<i class=\"dp-arrow\" data-from=\"{}\" data-to=\"{}\" data-label=\"{}\" data-color=\"{}\"{}></i>",
+                esc(&a.from),
+                esc(&a.to),
+                esc(a.label.as_deref().unwrap_or("")),
+                esc(&colour),
+                if a.dashed { " data-dashed" } else { "" },
+            ));
+        }
+        out.push_str("</div>");
+        out
+    }
+}
+
 /// Where an arrow between two rectangles starts and ends: the points on
 /// their borders facing each other (the line between their centres, cut
 /// at each border). Rectangles as (x, y, w, h).
@@ -580,6 +722,54 @@ mod tests {
         let p = block.placed(0.05, 0.3, 0.9);
         assert!((p[1].2 - 0.3).abs() < 1e-9 && p[1].1 >= 0.05);
         assert!(block.row_bottom(0.05, 0.3, 0.9) > 0.3);
+    }
+
+    /// #1516: the HTML deck's boxes — placed ones at their place, the
+    /// others in a row; a card's number and title; arrows for the script
+    #[test]
+    fn html_for_a_deck() {
+        let sh = Shapes {
+            shapes: vec![
+                Shape {
+                    id: "a".into(),
+                    x: Some(0.1),
+                    y: Some(0.25),
+                    w: Some(0.2),
+                    h: Some(0.1),
+                    text: "Call **us**".into(),
+                    kind: "ellipse".into(),
+                    fill: Some("accent".into()),
+                    ..Default::default()
+                },
+                Shape {
+                    id: "c".into(),
+                    text: "### Faster\nHalf the time".into(),
+                    kind: "round".into(),
+                    card: true,
+                    number: Some("1".into()),
+                    ..Default::default()
+                },
+            ],
+            arrows: vec![Arrow {
+                from: "a".into(),
+                to: "c".into(),
+                label: Some("2 h".into()),
+                dashed: true,
+                ..Default::default()
+            }],
+        };
+        let h = sh.html(&|t: &str| format!("<p>{t}</p>"));
+        assert!(h.contains("dp-shape-ellipse dp-shape-at\" data-id=\"a\" style=\"left:10.00%;top:25.00%;width:20.00%;height:10.00%;background:var(--ax-accent,#1D4ED8)"), "{h}");
+        assert!(
+            h.contains(
+                "<div class=\"dp-shape-row\"><div class=\"dp-shape dp-shape-round dp-shape-card\""
+            ),
+            "{h}"
+        );
+        assert!(h.contains("<b class=\"dp-shape-n\">1</b><b class=\"dp-shape-t\">Faster</b><p>Half the time</p>"), "{h}");
+        assert!(h.contains("<i class=\"dp-arrow\" data-from=\"a\" data-to=\"c\" data-label=\"2 h\" data-color=\"var(--ax-muted,#6B7280)\" data-dashed></i>"), "{h}");
+        // a filled box has no outline; an unfilled one the accent's
+        assert!(!h.contains("data-id=\"a\" style=\"left:10.00%;top:25.00%;width:20.00%;height:10.00%;background:var(--ax-accent,#1D4ED8);border"), "{h}");
     }
 
     #[test]
