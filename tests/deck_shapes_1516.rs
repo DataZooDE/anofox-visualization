@@ -33,16 +33,25 @@ fn a_deck_draws_its_boxes_and_arrows() {
         common::skip_without("duckdb", "a_deck_draws_its_boxes_and_arrows");
         return;
     }
-    let deck = render(&REPORT.replacen("---\n", "---\nformat: slides\n", 1), "deck");
+    let deck = render(
+        &REPORT.replacen("---\n", "---\nformat: slides\n", 1),
+        "deck",
+    );
     assert!(deck.contains("dp-slides-on"));
-    assert!(!deck.contains("data-raw=\"shapes\""), "the raw block is drawn");
+    assert!(
+        !deck.contains("data-raw=\"shapes\""),
+        "the raw block is drawn"
+    );
     assert!(
         deck.contains("class=\"dp-shape dp-shape-rect dp-shape-at\" data-id=\"call\"")
             && deck.contains("Customers <strong>call</strong>")
             && deck.contains("class=\"dp-shape dp-shape-round dp-shape-at\" data-id=\"fix\""),
         "{deck}"
     );
-    assert!(deck.contains("<b class=\"dp-shape-t\">Faster</b>"), "{deck}");
+    assert!(
+        deck.contains("<b class=\"dp-shape-t\">Faster</b>"),
+        "{deck}"
+    );
     assert!(
         deck.contains("data-from=\"call\" data-to=\"fix\" data-label=\"2 h\"")
             && deck.contains("data-dashed"),
