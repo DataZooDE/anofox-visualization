@@ -3703,7 +3703,56 @@ pub fn markdown_html(md: &str, rows: &[(String, Vec<Value>)], o: &RenderOptions)
         tex_text: true,
         image: &mut image,
     };
-    crate::markdown_html::render_with_values(md, rows, &o.locale, &mut mo)
+    let html = crate::markdown_html::render_with_values(md, rows, &o.locale, &mut mo);
+    static_columns(&html, &mut |t: &str| {
+        let mut mo = crate::markdown_html::Opts {
+            breaks: false,
+            tex_text: true,
+            image: &mut image,
+        };
+        crate::markdown_html::render_with_values(t, rows, &o.locale, &mut mo)
+    })
+}
+
+/// A report's ```` ```{=columns} ```` blocks (#1516 S4), which the Markdown
+/// renderer keeps hidden, as columns side by side: each at its width (the
+/// rest shared by those without one), its Markdown through `md`.
+fn static_columns(html: &str, md: &mut dyn FnMut(&str) -> String) -> String {
+    const OPEN: &str = "<pre class=\"md-raw\" data-raw=\"columns\" hidden><code>";
+    const CLOSE: &str = "</code></pre>";
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(a) = rest.find(OPEN) {
+        let Some(b) = rest[a..].find(CLOSE) else {
+            break;
+        };
+        out.push_str(&rest[..a]);
+        let json = crate::format::unescape_xml(&rest[a + OPEN.len()..a + b]);
+        let cols = serde_json::from_str::<serde_json::Value>(&json)
+            .ok()
+            .and_then(|v| v["columns"].as_array().cloned());
+        match cols {
+            Some(cols) => {
+                out.push_str("<div class=\"dp-columns\">");
+                for c in &cols {
+                    let style = c["width"]
+                        .as_f64()
+                        .filter(|w| *w > 0.0 && *w <= 1.0)
+                        .map(|w| format!(" style=\"flex:0 0 {:.2}%\"", w * 100.0))
+                        .unwrap_or_default();
+                    out.push_str(&format!(
+                        "<div class=\"dp-column\"{style}>{}</div>",
+                        md(c["md"].as_str().unwrap_or(""))
+                    ));
+                }
+                out.push_str("</div>");
+            }
+            None => out.push_str(&rest[a..a + b + CLOSE.len()]),
+        }
+        rest = &rest[a + b + CLOSE.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A ::MARKDOWN panel's content for a static page (#1345), if it is one:

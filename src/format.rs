@@ -622,6 +622,15 @@ fn is_xml_valid_char(c: char) -> bool {
     )
 }
 
+/// [`escape_xml`]'s five entities back to their characters.
+pub fn unescape_xml(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
 /// Escape text for HTML/XML **text and attribute** contexts: `& < > " '`,
 /// and replace any character XML 1.0 disallows (stray control characters
 /// below `0x20`, `U+FFFE`, `U+FFFF`) with `U+FFFD` so the result is always
