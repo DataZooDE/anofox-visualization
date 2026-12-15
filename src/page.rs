@@ -156,6 +156,8 @@ pub const STORY_PX: u32 = 700;
 /// The static story's column: parts one after another under their headings
 /// (no tab bar), a numbered contents list, panels the column's width.
 const STORY_CSS: &str = ".dp-story-static>.grid{display:block;max-width:742px;margin:0 auto}\
+.dp-columns{display:flex;gap:28px;align-items:flex-start}.dp-column{flex:1 1 0;min-width:0}.dp-column img{max-width:100%;height:auto}\
+@media (max-width:640px){.grid .dp-columns{flex-direction:column;gap:12px}}\
 .dp-story-static>.grid>*,.dp-story-static section.dp-tab>*{margin:0 0 1.15rem}\
 .dp-story-static section.dp-tab{display:block;scroll-margin-top:1rem}\
 .dp-story-static h2.dp-tab-title{margin-top:2.4rem}\
@@ -252,13 +254,6 @@ var m=/^#\\/(\\d+)$/.exec(location.hash);go(m?+m[1]-1:0)})();";
 fn deck_shapes(html: &str) -> String {
     const OPEN: &str = "<pre class=\"md-raw\" data-raw=\"shapes\" hidden><code>";
     const CLOSE: &str = "</code></pre>";
-    let unesc = |t: &str| {
-        t.replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&amp;", "&")
-    };
     let md = |t: &str| {
         let mut img = |_: &str| None;
         crate::markdown_html::render(
@@ -277,7 +272,7 @@ fn deck_shapes(html: &str) -> String {
             break;
         };
         out.push_str(&rest[..a]);
-        let json = unesc(&rest[a + OPEN.len()..a + b]);
+        let json = crate::format::unescape_xml(&rest[a + OPEN.len()..a + b]);
         match serde_json::from_str(&json) {
             Ok(v) => out.push_str(&crate::shapes::Shapes::from_json(&v).html(&md)),
             Err(_) => out.push_str(&rest[a..a + b + CLOSE.len()]),
