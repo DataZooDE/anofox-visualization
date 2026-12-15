@@ -150,3 +150,43 @@ fn a_script_typesets() {
     let pdf = anofox_visualization::report_pdf::pdf(&doc).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
 }
+
+/// #1520: a caption right after a contract plot call goes under its figure,
+/// which keeps the statement's `-- @name`.
+#[test]
+fn a_contract_plot_takes_its_caption() {
+    struct Terms;
+    impl DataProvider for Terms {
+        fn execute(&mut self, _sql: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn query(&mut self, sql: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
+            if sql.contains("caption") {
+                return Ok(vec![
+                    ("c0".into(), vec![Value::Str("**Figure 1.** Terms".into())]),
+                    ("c1".into(), vec![Value::Str("caption".into())]),
+                ]);
+            }
+            let rows = r#"[{"model_id":"ols","term":"price","estimate":-0.5,"conf_low":-0.7,"conf_high":-0.3},
+                {"model_id":"ols","term":"promo","estimate":0.3,"conf_low":0.1,"conf_high":0.5}]"#;
+            Ok(vec![
+                ("c0".into(), vec![Value::Str(rows.into())]),
+                ("c1".into(), vec![Value::Str("{}".into())]),
+            ])
+        }
+    }
+    let script = "-- @name fig-terms\nSELECT anofox_plot_terms(c) FROM coefs c;\n\
+                  SELECT '**Figure 1.** Terms'::MARKDOWN, 'caption'::MARKDOWN_STYLE;";
+    let doc = render_dashboard_doc(script, &mut Terms, &DashboardOptions::default()).unwrap();
+    let [Block::Figure {
+        caption, name, svg, ..
+    }] = &doc.blocks[..]
+    else {
+        panic!("{:#?}", doc.blocks)
+    };
+    assert_eq!(name.as_deref(), Some("fig-terms"));
+    assert!(svg.starts_with("<svg"));
+    assert!(serde_json::to_string(caption)
+        .unwrap()
+        .contains("Figure 1."));
+}

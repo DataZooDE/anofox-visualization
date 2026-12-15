@@ -1523,6 +1523,42 @@ fn headless_caption_goes_under_its_chart() {
         without.matches("<rect x=").count(),
         "{with}"
     );
+    // #1520: under a contract plot call too
+    let terms =
+        r#"[{"model_id":"ols","term":"price","estimate":-0.5,"conf_low":-0.7,"conf_high":-0.3}]"#;
+    struct Plot(&'static str);
+    impl DataProvider for Plot {
+        fn execute(&mut self, _sql: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn query(&mut self, sql: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
+            if sql.contains("'caption'") {
+                return Ok(vec![
+                    ("c0".into(), s(&["Source: ERP."])),
+                    ("c1".into(), s(&["caption"])),
+                ]);
+            }
+            Ok(vec![("c0".into(), s(&[self.0])), ("c1".into(), s(&["{}"]))])
+        }
+    }
+    let plot = "SELECT anofox_plot_terms(c) FROM coefs c;";
+    let with = render_dashboard_svg(
+        &format!("{plot}\n{cap}"),
+        &mut Plot(terms),
+        &DashboardOptions::default(),
+    )
+    .unwrap();
+    let without =
+        render_dashboard_svg(plot, &mut Plot(terms), &DashboardOptions::default()).unwrap();
+    assert!(
+        with.contains("class=\"dp-caption\"") && with.contains(">Source: ERP.</text>"),
+        "{with}"
+    );
+    assert_eq!(
+        with.matches("<rect x=").count(),
+        without.matches("<rect x=").count(),
+        "{with}"
+    );
     let lone = svg("SELECT 'Lone caption.'::MARKDOWN, 'caption'::MARKDOWN_STYLE;");
     assert!(
         !lone.contains("class=\"dp-caption\"") && lone.contains("Lone caption."),

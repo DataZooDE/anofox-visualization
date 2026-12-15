@@ -976,8 +976,14 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                         if let Some(l) = opts.get("label") {
                             out.push(format!("-- @name {l}"));
                         }
-                        // the numbered caption is the figure's title
-                        if fig_cap.is_some() {
+                        // the numbered caption is the figure's title (a
+                        // contract plot call never asks for one, #1520)
+                        let contract = || {
+                            crate::sql::plan(&s)
+                                .first()
+                                .is_some_and(|p| p.contract.is_some())
+                        };
+                        if fig_cap.is_some() && !contract() {
                             out.push("-- @lint_allow design/untitled-chart".into());
                         }
                     }
@@ -1825,5 +1831,22 @@ Unknown @fig-nope here.
         );
         assert_eq!(source_sql("a.sql", "SELECT 1;"), "SELECT 1;");
         assert!(source_sql("a.md", "# Hi").contains("'Hi'::TAB"));
+    }
+
+    /// #1520: a contract plot chunk's caption, with no `-- @lint_allow`
+    /// for a title it never asks for
+    #[test]
+    fn contract_plot_caption() {
+        let c = md_to_dashboard(
+            "```{sql}\n#| label: fig-terms\n#| fig-cap: The terms.\nSELECT anofox_plot_terms(c) FROM coefs c\n```\n",
+        );
+        assert!(
+            c.sql.contains(
+                "-- @name fig-terms\nSELECT anofox_plot_terms(c) FROM coefs c;\n\
+                 SELECT '**Figure 1.** The terms.'::MARKDOWN, 'caption'::MARKDOWN_STYLE;"
+            ),
+            "{}",
+            c.sql
+        );
     }
 }

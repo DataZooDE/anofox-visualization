@@ -1619,10 +1619,24 @@ fn render_dashboard_html(
                 Vec::new()
             };
             let mut narrow = narrow.into_iter();
-            for (_, r) in sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts) {
+            // #1520: 'caption'::MARKDOWN_STYLE texts right after it go under
+            // its last plot
+            let mut captions = String::new();
+            while let Some(c) = queried.peek().and_then(|(q, r, ..)| {
+                dashboard::contract_caption_html(r.as_ref().ok()?, &q.roles, &opts)
+            }) {
+                queried.next();
+                captions.push_str(&c);
+            }
+            let plots = sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts);
+            let last = plots.len().saturating_sub(1);
+            for (k, (_, r)) in plots.into_iter().enumerate() {
                 let wide = r.unwrap_or_else(|e| error_pre(&format!("error: {e}")));
                 let svg = page::with_phone(wide, narrow.next().and_then(|(_, r)| r.ok()));
-                panels.push_str(&format!("<figure class=\"panel{span}\">{svg}</figure>"));
+                let cap = if k == last { captions.as_str() } else { "" };
+                panels.push_str(&format!(
+                    "<figure class=\"panel{span}\">{svg}{cap}</figure>"
+                ));
                 n += 1;
             }
             continue;
