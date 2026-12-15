@@ -849,15 +849,14 @@ fn symbols_route_through_geom_sf_largest_first_with_area_and_line_rows() {
         .map(|t| attr(t, "data-row").unwrap())
         .collect();
     assert_eq!(circle_rows, ["2", "0", "1"]);
-    // area (not radius) is proportional to the value.
     let r: Vec<f64> = circles
         .iter()
         .map(|t| attr(t, "r").unwrap().parse::<f64>().unwrap())
         .collect();
-    assert!(
-        (r[0] / r[1] - (400.0_f64 / 100.0).sqrt()).abs() < 0.05,
-        "{r:?}"
-    );
+    // area (not radius) is proportional to the value — up to the stroke
+    // ggplot2 adds to every point's diameter (#1515): r = a·√v + c, so
+    // (r400 − r25) / (r100 − r25) = (20 − 5) / (10 − 5)
+    assert!(((r[0] - r[2]) / (r[1] - r[2]) - 3.0).abs() < 0.05, "{r:?}");
 
     // data-size (raw) / data-fsize (formatted) on every symbol, and the
     // tooltip (no fill measure here: "label: fsize", the old writer's own
@@ -895,7 +894,8 @@ fn symbols_constant_size_is_a_fixed_radius_with_no_legend() {
     let f = features(&s);
     assert_eq!(f.len(), 2);
     for t in &f {
-        assert_eq!(attr(t, "r"), Some("4.00"), "{t}");
+        // ggplot2 size units (#1515): size · .pt, plus the stroke
+        assert_eq!(attr(t, "r"), Some("4.98"), "{t}");
     }
     // no size legend: exactly the two data circles, no extra swatch circles.
     assert_eq!(s.matches("<circle").count(), 2, "{s}");
@@ -1791,11 +1791,10 @@ fn symbols_are_sized_by_area_and_drawn_largest_first() {
         .map(|t| attr(t, "r").unwrap().parse::<f64>().unwrap())
         .collect();
     assert!(r[0] > r[1] && r[1] > r[2], "{r:?}");
-    // area (not radius) is proportional to the value
-    assert!(
-        (r[0] / r[1] - (400.0_f64 / 100.0).sqrt()).abs() < 0.05,
-        "{r:?}"
-    );
+    // area (not radius) is proportional to the value — up to the stroke
+    // ggplot2 adds to every point's diameter (#1515): r = a·√v + c, so
+    // (r400 − r25) / (r100 − r25) = (20 − 5) / (10 − 5)
+    assert!(((r[0] - r[2]) / (r[1] - r[2]) - 3.0).abs() < 0.05, "{r:?}");
     assert!(f[0].starts_with("<circle"));
     assert!(f[0].contains(" data-size=\"400\""));
     assert!(f[0].contains(" data-fsize=\""));
@@ -1863,7 +1862,8 @@ fn constant_size_sets_the_radius() {
     // see e.g. `symbols_constant_size_is_a_fixed_radius_with_no_legend`
     // above), not the old writer's `"4.0"`.
     for t in &f {
-        assert_eq!(attr(t, "r"), Some("4.00"), "{t}");
+        // ggplot2 size units (#1515): size · .pt, plus the stroke
+        assert_eq!(attr(t, "r"), Some("4.98"), "{t}");
     }
     // a constant ::SIZE has no size legend, and no colour measure here
     // means no legend box at all

@@ -438,12 +438,12 @@ fn box_from_statistics_y_scale_covers_a_far_mean_and_outlier() {
     let mean_dot = s
         .split("<circle ")
         .skip(1)
-        .find(|t| t.contains("r=\"2.60\""))
-        .expect("the mean dot (r=2.6)");
+        .find(|t| t.contains("r=\"3.48\""))
+        .expect("the mean dot (r=3.48, ggplot2 size units)");
     let outlier = s
         .split("<circle ")
         .skip(1)
-        .find(|t| t.contains("r=\"2.00\""))
+        .find(|t| t.contains("r=\"2.31\""))
         .expect("the outlier circle (r=2)");
     for c in [mean_dot, outlier] {
         let k = c.find("cy=\"").unwrap() + 4;
@@ -515,12 +515,12 @@ fn box_from_statistics_looks_like_the_raw_box() {
             !s.contains("mean: "),
             "a mean dot has no tooltip of its own"
         );
-        // Two outlier circles (the engine's, r = 2), inside the panel: the
+        // Two outlier circles (the engine's, r = 2.31 in ggplot2 size units), inside the panel: the
         // y scale covers them.
         let open: Vec<&str> = s
             .split("<circle ")
             .skip(1)
-            .filter(|t| t[..t.find('>').unwrap()].contains("r=\"2.00\""))
+            .filter(|t| t[..t.find('>').unwrap()].contains("r=\"2.31\""))
             .collect();
         assert_eq!(open.len(), 2, "{s}");
         let plot: Vec<f64> = {
@@ -806,9 +806,9 @@ fn axis_scales() {
         Column::new("xs", Role::XScale, strs(&["log10"])),
         Column::new("ys", Role::YScale, strs(&["log10"])),
     ]);
-    // log10 ticks at powers of ten.
+    // log10 ticks at powers of ten (ggplot2 labels them 1e+03, #1515).
     assert!(
-        s.contains(">1000</text>") || s.contains(">1e3</text>"),
+        s.contains(">1000</text>") || s.contains(">1e+03</text>"),
         "{s}"
     );
     let e = render(
@@ -3991,5 +3991,42 @@ fn landmark_points_are_not_buried_under_many_small_ones() {
     assert!(
         halos.iter().all(|&i| i > last_small),
         "depots after every customer"
+    );
+}
+
+/// #1515: axes and a colour legend are titled by their columns' names,
+/// tidied; an engine name (`c0`) gives none, an explicit title wins.
+#[test]
+fn titles_are_tidied_column_names() {
+    let cols = |x: &str| {
+        vec![
+            Column::new(x, Role::X, strs(&["a", "b", "a", "b"])),
+            Column::new("sales_region", Role::Category, strs(&["N", "N", "S", "S"])),
+            Column::new(
+                "units_sold",
+                Role::Value(Kind::Bar),
+                nums(&[1.0, 2.0, 3.0, 4.0]),
+            ),
+        ]
+    };
+    let s = svg(cols("product_line"));
+    for want in [
+        ">Product line</text>",
+        ">Units sold</text>",
+        ">Sales region</text>",
+    ] {
+        assert!(s.contains(want), "{want}: {s}");
+    }
+    let s = svg(cols("c0"));
+    assert!(
+        !s.contains(">c0</text>") && !s.contains(">C0</text>"),
+        "{s}"
+    );
+    let mut c = cols("product_line");
+    c.push(Column::new("t", Role::XTitle, strs(&["Line"; 4])));
+    let s = svg(c);
+    assert!(
+        s.contains(">Line</text>") && !s.contains(">Product line</text>"),
+        "{s}"
     );
 }

@@ -168,7 +168,7 @@ terminal.
 | `::ALPHA` | `::OPACITY` | modifier | opacity 0..1: a map layer, or a scatter's / bubble's / jitter's points (dense scatters) |
 | `::SYNC_ZOOM` | `::ZOOM_GROUP` | modifier | maps with the same value (e.g. 'routes') zoom and pan together in the browser |
 | `::SYNC_FRAME` | `::FRAME_GROUP` | modifier | time maps (::FRAME) with the same value (e.g. 'weeks') step and play together in the browser, by frame label |
-| `::XTITLE` | `::X_TITLE`, `::XLAB` | modifier | x-axis title, e.g. 'Residual load (GW)' — names the ::XAXIS variable, drawn under the x ticks (on a ::FLIP chart it moves with the x axis); charts with axes only |
+| `::XTITLE` | `::X_TITLE`, `::XLAB` | modifier | x-axis title, e.g. 'Residual load (GW)' — names the ::XAXIS variable, drawn under the x ticks (on a ::FLIP chart it moves with the x axis); charts with axes only. Without it the axis is titled by its column's name, tidied (`net_revenue` → "Net revenue"), as are the y axis (one measure) and a ::CATEGORY legend |
 | `::YTITLE` | `::Y_TITLE`, `::YLAB` | modifier | y-axis title, e.g. 'Day-ahead price (EUR/MWh)' — names the measure, drawn rotated beside the y ticks; charts with axes only |
 | `::MAPTILES` | `::MAP_TILES` | modifier | the installation's tile basemap under this map: 'on' — needs 'mercator'::PROJECTION and a server with options.basemap (off otherwise) |
 | `::PROJECTION` | `::PROJ` | modifier | map projection: 'auto' (default, by the data's extent), 'equal-earth', 'mercator', 'albers-europe', 'conic', 'utm', 'none' (planar x/y) |
@@ -846,7 +846,7 @@ Roles for model output — coefficient forests, residual diagnostics, CV curves:
 | small multiples | `g::FACET` / `g::FACET_FREE`, `3::FACET_NCOL` | one panel per value; `_FREE` gives every panel its own axes (y only on a discrete x); `::FACET_NCOL` sets the panels per row |
 | axis transform | `'log10'::XSCALE`, `'sqrt'::YSCALE`, `'reverse'::YSCALE` | combine freely with `::XFORMAT`/`::YFORMAT` |
 | date tick labels | `'%H:%M'::XFORMAT`, `'%-d %b'::XFORMAT`, `'%b %Y'::XFORMAT` | on a DATE/TIMESTAMP x, a value with `%` is a strftime pattern (`%Y %y %m %-m %b %B %d %-d %e %a %A %H %M %S`; names follow `::LOCALE`): a time-of-day profile reads `06:00`, not `1 Jan 2000 06:00`; monthly ticks read `Jan 2025`, not `2025-01`; any other `::XFORMAT` stays a number format |
-| axis titles | `'Residual load (GW)'::XTITLE`, `'Price (EUR/MWh)'::YTITLE` | what the axes are; the x title names the `::XAXIS` variable, so on a `::FLIP` chart it's drawn beside the (now vertical) category axis; none on pies, gauges, maps |
+| axis titles | `'Residual load (GW)'::XTITLE`, `'Price (EUR/MWh)'::YTITLE` | what the axes are; the x title names the `::XAXIS` variable, so on a `::FLIP` chart it's drawn beside the (now vertical) category axis; none on pies, gauges, maps. Default: the column's name, tidied (`units_sold` → "Units sold") |
 | label outliers | `name::LABEL, 5::LABEL_TOP [, cooks_d::RANK]` | labels the 5 points with the largest `::RANK` (else \|y\|), placed clear of every point, of each other and of `::ABLINE` / `::IDENTITY` lines, with a thin leader line when a label moves away from its point; a label that can't be placed is skipped. `::LABEL` is then per-point text, not the chart title. On a scatter every point's `::LABEL` also heads its hover tooltip (#752) |
 | trend method | `y::SMOOTH, 'lm'::SMOOTH_METHOD` | `'loess'` (default), `'lm'`, `'gam'` (penalised spline, λ by GCV), `'glm'` (= Gaussian lm) |
 
