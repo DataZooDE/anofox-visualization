@@ -274,7 +274,7 @@ pub static REGISTRY: &[RoleSpec] = &[
     e("SYNC_FRAME", &["FRAME_GROUP"], R::SyncFrame, "modifier", true,
       "time maps (::FRAME) with the same value (e.g. 'weeks') step and play together in the browser, by frame label"),
     e("XTITLE", &["X_TITLE", "XLAB"], R::XTitle, "modifier", true,
-      "x-axis title, e.g. 'Residual load (GW)' — names the ::XAXIS variable, drawn under the x ticks (on a ::FLIP chart it moves with the x axis); charts with axes only"),
+      "x-axis title, e.g. 'Residual load (GW)' — names the ::XAXIS variable, drawn under the x ticks (on a ::FLIP chart it moves with the x axis); charts with axes only. Without it the axis is titled by its column's name, tidied (`net_revenue` → \"Net revenue\"), as are the y axis (one measure) and a ::CATEGORY legend"),
     e("YTITLE", &["Y_TITLE", "YLAB"], R::YTitle, "modifier", true,
       "y-axis title, e.g. 'Day-ahead price (EUR/MWh)' — names the measure, drawn rotated beside the y ticks; charts with axes only"),
     e("MAPTILES", &["MAP_TILES"], R::MapTiles, "modifier", true,

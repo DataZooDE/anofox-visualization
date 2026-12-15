@@ -3701,7 +3701,8 @@ fn grouped_boxes_from_statistics_dodge_in_legend_order() {
         Column::new("lo", Role::WhiskerLow, nums(&vec![0.0; n])),
         Column::new("hi", Role::WhiskerHigh, nums(&vec![8.0; n])),
     ]);
-    let boxes: Vec<Vec<(f64, f64)>> = ["4", "f", "r"].iter().map(|grp| bars(&s, grp)).collect();
+    // the legend's order is the rows' first appearance (#1515: r, 4, f)
+    let boxes: Vec<Vec<(f64, f64)>> = ["r", "4", "f"].iter().map(|grp| bars(&s, grp)).collect();
     assert!(
         boxes.iter().all(|b| b.len() == 2),
         "one box per group and slot: {boxes:?}"
@@ -4027,6 +4028,24 @@ fn titles_are_tidied_column_names() {
     let s = svg(c);
     assert!(
         s.contains(">Line</text>") && !s.contains(">Product line</text>"),
+        "{s}"
+    );
+}
+
+/// #1515: a discrete axis keeps the SQL's row order (ggplot-rs sorts
+/// levels as R's factors since 0.72; `ORDER BY` is ours).
+#[test]
+fn a_discrete_axis_keeps_the_row_order() {
+    let s = svg(vec![
+        Column::new("quarter", Role::X, strs(&["Q3 2025", "Q4 2025", "Q1 2026"])),
+        Column::new("churn", Role::Value(Kind::Line), nums(&[6.9, 7.2, 7.6])),
+    ]);
+    let at = |t: &str| {
+        s.find(&format!(">{t}</text>"))
+            .unwrap_or_else(|| panic!("{t}: {s}"))
+    };
+    assert!(
+        at("Q3 2025") < at("Q4 2025") && at("Q4 2025") < at("Q1 2026"),
         "{s}"
     );
 }

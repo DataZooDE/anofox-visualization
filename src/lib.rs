@@ -2443,10 +2443,7 @@ impl Panel {
                 // `svg_attrs` — set before rendering — rather than
                 // `with_root_attr`, which stays for the extension's own
                 // hand-drawn SVGs (`Panel::Own`) below.
-                // #1515: ggplot-rs titles an unnamed scale by its column —
-                // here the rewrite's aliases (`x`, `cat`, `c0`); the titles
-                // we want are set explicitly (`with_axis_titles`)
-                let plot = Box::new(plot.default_titles(false));
+                let plot = Box::new(ours(*plot));
                 let plot = if attrs.is_empty() {
                     plot
                 } else {
@@ -3220,10 +3217,20 @@ pub(crate) fn panel_plot(
     let indexed = with_row_index(cols);
     let cols = boxstats::prepare(downsample::prepare(&indexed, o))?;
     Ok(match render_inner(&cols, w, h, o)?.localized(o, &cols) {
-        // #1515: as `Panel::finish` — only the titles we set
-        Panel::Plot { plot, .. } => Some(plot.default_titles(false)),
+        Panel::Plot { plot, .. } => Some(ours(*plot)),
         Panel::Own { .. } => None,
     })
+}
+
+/// The ggplot-rs settings every plot we render takes (#1515):
+/// - only the titles we set: since 0.72 ggplot-rs titles an unnamed scale
+///   by its column — here the rewrite's aliases (`x`, `cat`, `c0`); ours
+///   come from `with_axis_titles`;
+/// - categories, legends, colours, stacks and facet panels in the order
+///   the rows bring them: the SQL's `ORDER BY` is our factor levels, not
+///   ggplot2's sorted ones (which put 'Q1 2026' before 'Q3 2025').
+pub(crate) fn ours(plot: GGPlot) -> GGPlot {
+    plot.default_titles(false).levels_in_data_order()
 }
 
 /// Write a [`PlotGrid`] at `place` (with its sub-plots' warnings for a

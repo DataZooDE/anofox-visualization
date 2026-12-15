@@ -637,7 +637,11 @@ pub(super) fn decomposition(
             .layer_data(point)
             .layer_aes(aes);
     }
-    plot = plot.facet_wrap_free("facet", Some(1), FacetScales::FreeY);
+    // the components' own order, not ggplot2's sorted levels (#1515)
+    let levels: Vec<String> = comps.iter().map(|c| display_name(&c.name)).collect();
+    plot = plot
+        .facet_wrap_free("facet", Some(1), FacetScales::FreeY)
+        .facet_levels(&levels);
     let plot = labels.apply(plot, &xdefault, "");
     stats::finish(look::styled(plot, o, false), w, h, place)
 }

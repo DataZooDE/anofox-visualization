@@ -118,7 +118,7 @@ pub(super) fn grid(
 ) -> Out {
     let mut g = PlotGrid::new().ncol(ncol.max(1)).collect_legends(true);
     for p in plots {
-        g = g.add(p);
+        g = g.add(crate::ours(p));
     }
     if let Some(t) = title {
         g = g.title(t);
