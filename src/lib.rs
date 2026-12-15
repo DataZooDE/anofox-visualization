@@ -2346,15 +2346,52 @@ impl Panel {
     /// `::XAXIS` variable wherever its axis is drawn) and sit once beside a
     /// faceted grid. Charts with axes only: a pie, gauge, radar, sparkline,
     /// calendar, funnel, bullet or map keeps none.
+    ///
+    /// #1515 (ggplot-rs 0.72+, ggplot2's default): without one, an axis
+    /// and a colour legend are titled by their column's name, tidied
+    /// (`net_revenue` → "Net revenue") — never ggplot-rs's own default,
+    /// which would be the engine's internal column (`x`, `y`, `cat`). A
+    /// chart with several measures has no y title.
     pub(crate) fn with_axis_titles(mut self, cols: &[Column]) -> Panel {
-        let (x, y) = (role_str(cols, Role::XTitle), role_str(cols, Role::YTitle));
-        if x.is_none() && y.is_none() || map::is_map(cols) {
+        if map::is_map(cols) {
             return self;
         }
         let kind = cols.iter().find_map(|c| match c.role {
             Role::Value(k) => Some(k),
             _ => None,
         });
+        let measures: Vec<&Column> = cols
+            .iter()
+            .filter(|c| matches!(c.role, Role::Value(_)))
+            .collect();
+        // a histogram / density bins its measure along x; y is the count
+        let binned = matches!(kind, Some(Kind::Histogram | Kind::Density));
+        let x_name = if binned {
+            measures.first().map(|c| c.name.as_str())
+        } else {
+            find_role(cols, Role::X).map(|c| c.name.as_str())
+        };
+        // "" (no title) where the name is the engine's own
+        let x = role_str(cols, Role::XTitle)
+            .or_else(|| Some(x_name.and_then(tidy_title).unwrap_or_default()));
+        let y = role_str(cols, Role::YTitle).or_else(|| match (binned, measures.as_slice()) {
+            (false, [m]) => Some(tidy_title(&m.name).unwrap_or_default()),
+            (false, _) => Some(String::new()),
+            // the builder titles its computed variable (Count, Share, Density)
+            (true, _) => None,
+        });
+        let legend =
+            find_role(cols, Role::Category).map(|c| tidy_title(&c.name).unwrap_or_default());
+        if let (Some(t), Panel::Plot { plot, .. }) = (legend, &mut self) {
+            use ggplot_rs::aes::Aesthetic;
+            let p = std::mem::replace(
+                plot.as_mut(),
+                GGPlot::new(Vec::<(String, Vec<Value>)>::new()),
+            );
+            **plot = p
+                .guide_title(Aesthetic::Color, &t)
+                .guide_title(Aesthetic::Fill, &t);
+        }
         let axes = kind.is_some_and(|k| {
             !matches!(
                 k,
@@ -2379,10 +2416,10 @@ impl Panel {
                 plot.as_mut(),
                 GGPlot::new(Vec::<(String, Vec<Value>)>::new()),
             );
-            if let Some(t) = x.filter(|t| !t.trim().is_empty()) {
+            if let Some(t) = x {
                 p = p.xlab(t.trim());
             }
-            if let Some(t) = y.filter(|t| !t.trim().is_empty()) {
+            if let Some(t) = y {
                 p = p.ylab(t.trim());
             }
             **plot = p;
@@ -2406,6 +2443,7 @@ impl Panel {
                 // `svg_attrs` — set before rendering — rather than
                 // `with_root_attr`, which stays for the extension's own
                 // hand-drawn SVGs (`Panel::Own`) below.
+                let plot = Box::new(ours(*plot));
                 let plot = if attrs.is_empty() {
                     plot
                 } else {
@@ -3179,9 +3217,20 @@ pub(crate) fn panel_plot(
     let indexed = with_row_index(cols);
     let cols = boxstats::prepare(downsample::prepare(&indexed, o))?;
     Ok(match render_inner(&cols, w, h, o)?.localized(o, &cols) {
-        Panel::Plot { plot, .. } => Some(*plot),
+        Panel::Plot { plot, .. } => Some(ours(*plot)),
         Panel::Own { .. } => None,
     })
+}
+
+/// The ggplot-rs settings every plot we render takes (#1515):
+/// - only the titles we set: since 0.72 ggplot-rs titles an unnamed scale
+///   by its column — here the rewrite's aliases (`x`, `cat`, `c0`); ours
+///   come from `with_axis_titles`;
+/// - categories, legends, colours, stacks and facet panels in the order
+///   the rows bring them: the SQL's `ORDER BY` is our factor levels, not
+///   ggplot2's sorted ones (which put 'Q1 2026' before 'Q3 2025').
+pub(crate) fn ours(plot: GGPlot) -> GGPlot {
+    plot.default_titles(false).levels_in_data_order()
 }
 
 /// Write a [`PlotGrid`] at `place` (with its sub-plots' warnings for a
@@ -3473,6 +3522,21 @@ fn y2_plan(cols: &[Column], kind: Kind, value: &Column, extras: &[&Column]) -> O
         scale: 1.0 / f,
         offset: slo - plo / f,
     })
+}
+
+/// A column name as an axis or legend title (#1515): `net_revenue` →
+/// "Net revenue"; `None` for an engine name (`c0`, `x`) or an empty one.
+pub(crate) fn tidy_title(name: &str) -> Option<String> {
+    let t = name.trim().replace('_', " ");
+    let t = t.trim();
+    let internal =
+        t.len() <= 1 || (t.starts_with('c') && t[1..].chars().all(|c| c.is_ascii_digit()));
+    if t.is_empty() || internal {
+        return None;
+    }
+    let mut ch = t.chars();
+    let first = ch.next()?;
+    Some(first.to_uppercase().chain(ch).collect())
 }
 
 fn role_str(cols: &[Column], role: Role) -> Option<String> {
@@ -6148,9 +6212,9 @@ fn render_histogram(
             plot.facet_wrap("facet", ncol)
         };
     }
-    if share {
-        plot = plot.ylab("Share");
-    }
+    // the computed variable, as ggplot2 titles it (#1515: our plots don't
+    // take ggplot-rs's default titles)
+    plot = plot.ylab(if share { "Share" } else { "Count" });
     let top = y
         .iter()
         .filter_map(Value::as_f64)
@@ -6453,6 +6517,8 @@ fn render_density(
     if let Some(t) = title {
         plot = plot.title(t);
     }
+    // the computed variable, as ggplot2 titles it (#1515)
+    plot = plot.ylab("Density");
     Ok(Panel::plot(shared_x_zoom(plot, o), width, height))
 }
 
@@ -7275,6 +7341,11 @@ struct StepFill {
 }
 
 impl ggplot_rs::scale::Scale for StepFill {
+    // #1515: its legend labels aren't the layer's data values (ggplot-rs
+    // 0.75 would drop every key as "no layer has this level")
+    fn legend_keys_match_data(&self) -> bool {
+        false
+    }
     fn aesthetic(&self) -> Aesthetic {
         Aesthetic::Fill
     }

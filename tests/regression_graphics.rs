@@ -438,12 +438,12 @@ fn box_from_statistics_y_scale_covers_a_far_mean_and_outlier() {
     let mean_dot = s
         .split("<circle ")
         .skip(1)
-        .find(|t| t.contains("r=\"2.60\""))
-        .expect("the mean dot (r=2.6)");
+        .find(|t| t.contains("r=\"3.48\""))
+        .expect("the mean dot (r=3.48, ggplot2 size units)");
     let outlier = s
         .split("<circle ")
         .skip(1)
-        .find(|t| t.contains("r=\"2.00\""))
+        .find(|t| t.contains("r=\"2.31\""))
         .expect("the outlier circle (r=2)");
     for c in [mean_dot, outlier] {
         let k = c.find("cy=\"").unwrap() + 4;
@@ -515,12 +515,12 @@ fn box_from_statistics_looks_like_the_raw_box() {
             !s.contains("mean: "),
             "a mean dot has no tooltip of its own"
         );
-        // Two outlier circles (the engine's, r = 2), inside the panel: the
+        // Two outlier circles (the engine's, r = 2.31 in ggplot2 size units), inside the panel: the
         // y scale covers them.
         let open: Vec<&str> = s
             .split("<circle ")
             .skip(1)
-            .filter(|t| t[..t.find('>').unwrap()].contains("r=\"2.00\""))
+            .filter(|t| t[..t.find('>').unwrap()].contains("r=\"2.31\""))
             .collect();
         assert_eq!(open.len(), 2, "{s}");
         let plot: Vec<f64> = {
@@ -806,9 +806,9 @@ fn axis_scales() {
         Column::new("xs", Role::XScale, strs(&["log10"])),
         Column::new("ys", Role::YScale, strs(&["log10"])),
     ]);
-    // log10 ticks at powers of ten.
+    // log10 ticks at powers of ten (ggplot2 labels them 1e+03, #1515).
     assert!(
-        s.contains(">1000</text>") || s.contains(">1e3</text>"),
+        s.contains(">1000</text>") || s.contains(">1e+03</text>"),
         "{s}"
     );
     let e = render(
@@ -3701,7 +3701,8 @@ fn grouped_boxes_from_statistics_dodge_in_legend_order() {
         Column::new("lo", Role::WhiskerLow, nums(&vec![0.0; n])),
         Column::new("hi", Role::WhiskerHigh, nums(&vec![8.0; n])),
     ]);
-    let boxes: Vec<Vec<(f64, f64)>> = ["4", "f", "r"].iter().map(|grp| bars(&s, grp)).collect();
+    // the legend's order is the rows' first appearance (#1515: r, 4, f)
+    let boxes: Vec<Vec<(f64, f64)>> = ["r", "4", "f"].iter().map(|grp| bars(&s, grp)).collect();
     assert!(
         boxes.iter().all(|b| b.len() == 2),
         "one box per group and slot: {boxes:?}"
@@ -3991,5 +3992,60 @@ fn landmark_points_are_not_buried_under_many_small_ones() {
     assert!(
         halos.iter().all(|&i| i > last_small),
         "depots after every customer"
+    );
+}
+
+/// #1515: axes and a colour legend are titled by their columns' names,
+/// tidied; an engine name (`c0`) gives none, an explicit title wins.
+#[test]
+fn titles_are_tidied_column_names() {
+    let cols = |x: &str| {
+        vec![
+            Column::new(x, Role::X, strs(&["a", "b", "a", "b"])),
+            Column::new("sales_region", Role::Category, strs(&["N", "N", "S", "S"])),
+            Column::new(
+                "units_sold",
+                Role::Value(Kind::Bar),
+                nums(&[1.0, 2.0, 3.0, 4.0]),
+            ),
+        ]
+    };
+    let s = svg(cols("product_line"));
+    for want in [
+        ">Product line</text>",
+        ">Units sold</text>",
+        ">Sales region</text>",
+    ] {
+        assert!(s.contains(want), "{want}: {s}");
+    }
+    let s = svg(cols("c0"));
+    assert!(
+        !s.contains(">c0</text>") && !s.contains(">C0</text>"),
+        "{s}"
+    );
+    let mut c = cols("product_line");
+    c.push(Column::new("t", Role::XTitle, strs(&["Line"; 4])));
+    let s = svg(c);
+    assert!(
+        s.contains(">Line</text>") && !s.contains(">Product line</text>"),
+        "{s}"
+    );
+}
+
+/// #1515: a discrete axis keeps the SQL's row order (ggplot-rs sorts
+/// levels as R's factors since 0.72; `ORDER BY` is ours).
+#[test]
+fn a_discrete_axis_keeps_the_row_order() {
+    let s = svg(vec![
+        Column::new("quarter", Role::X, strs(&["Q3 2025", "Q4 2025", "Q1 2026"])),
+        Column::new("churn", Role::Value(Kind::Line), nums(&[6.9, 7.2, 7.6])),
+    ]);
+    let at = |t: &str| {
+        s.find(&format!(">{t}</text>"))
+            .unwrap_or_else(|| panic!("{t}: {s}"))
+    };
+    assert!(
+        at("Q3 2025") < at("Q4 2025") && at("Q4 2025") < at("Q1 2026"),
+        "{s}"
     );
 }

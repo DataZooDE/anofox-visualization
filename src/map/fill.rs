@@ -109,6 +109,11 @@ pub(super) struct BivariateScale {
 }
 
 impl Scale for BivariateScale {
+    // #1515: its legend labels aren't the layer's data values (ggplot-rs
+    // 0.75 would drop every key as "no layer has this level")
+    fn legend_keys_match_data(&self) -> bool {
+        false
+    }
     fn aesthetic(&self) -> Aesthetic {
         Aesthetic::Fill
     }
@@ -155,6 +160,9 @@ impl Clone for Reaimed {
 }
 
 impl Scale for Reaimed {
+    fn legend_keys_match_data(&self) -> bool {
+        self.1.legend_keys_match_data()
+    }
     fn aesthetic(&self) -> Aesthetic {
         self.0.clone()
     }
@@ -272,6 +280,11 @@ impl MapFill {
 }
 
 impl Scale for MapFill {
+    // #1515: its legend labels aren't the layer's data values (ggplot-rs
+    // 0.75 would drop every key as "no layer has this level")
+    fn legend_keys_match_data(&self) -> bool {
+        false
+    }
     fn aesthetic(&self) -> Aesthetic {
         Aesthetic::Fill
     }

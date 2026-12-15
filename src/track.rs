@@ -548,12 +548,12 @@ pub(crate) fn stack(
         let n = tracks.len();
         let mut track_cols: Vec<Vec<Column>> = Vec::with_capacity(n);
         let mut grid = PlotGrid::new().ncol(1).axis_collect(AxisCollect::Align);
-        grid = grid.add(chart_plot);
+        grid = grid.add(crate::ours(chart_plot));
         let mut weights = vec![height as f64];
         for ((cols, _), h) in tracks.iter().zip(&hs) {
             let (plot, prepared) = build(o, cols, width, *h, step).map_err(RenderError::Render)?;
             let plot = with_shared_x(plot, date, lo, hi);
-            grid = grid.add(plot);
+            grid = grid.add(crate::ours(plot));
             track_cols.push(prepared);
             weights.push(*h as f64);
         }
