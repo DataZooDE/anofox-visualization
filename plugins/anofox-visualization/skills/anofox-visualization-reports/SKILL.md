@@ -44,6 +44,19 @@ We fix it
 
 Boxes without `left=` / `top=` sit side by side in a row (the easy default for a flow); add `left= top= width= height=` (`in`, `cm`, `%`) only for a deliberate layout — a placed box takes no room in the text, so keep the text out from under it. `shape=round|ellipse|diamond`, `fill=`/`line=`/`color=` take theme names (`accent`, `muted`, `card`, `success`, `warning`, `none`) or `#RRGGBB`. Check with `dashboard report.md --layout`: it warns about `box/overlap`, `box/off-slide` and `box/covers-text`.
 
+For a flow with more than three or four steps, or branches, write a diagram instead and let it be laid out:
+
+````markdown
+```{diagram}
+flowchart LR
+call[Customer calls] --> triage{Known issue?}
+triage -->|yes| fix(Fix it)
+triage -.->|no| expert((Expert team))
+```
+````
+
+`flowchart LR` or `TD`; `[box]`, `(round)`, `((ellipse))`, `{diamond}`; `-->`, `-.->` (dashed), `-->|label|`. Its boxes fill the slide's content area (or `{diagram left= top= width= height=}`) and become ordinary boxes and arrows (ids `d1-call`, … for the first diagram), so `fill=` etc. on the fence style them all. Keep it to about eight boxes a slide; `--layout`/the warnings say when it had to shrink.
+
 ## Working with the author live
 
 When the author has `dashboard edit report.md` open (or asks for it: they run it, it prints a URL and opens the browser), they see the report as you edit the file: every change you write to `report.md` shows in their page within a second, typeset. Edit the file in small steps, run `dashboard --check report.md` after each, and tell them what changed; they may type in the page too (it saves to the same file), so re-read the file before each edit rather than writing from memory.

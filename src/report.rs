@@ -248,6 +248,9 @@ enum Block {
     Columns(Vec<(Option<f64>, String)>),
     /// `[]{.arrow from=a to=b}` on a line of its own (#1516)
     ArrowLine(crate::shapes::Arrow),
+    /// ```` ```{diagram} ```` (#1516 S5): a Mermaid-style flowchart, its
+    /// fence's attributes and its lines
+    Diagram(crate::shapes::Attrs, String),
 }
 
 /// The lines of a `:::` div opened at line `i`, up to its closing `:::`
@@ -367,6 +370,20 @@ fn blocks(body: &str) -> Vec<Block> {
             }
             let (opts, sql) = chunk_options(&inner.join("\n"));
             out.push(Block::Chunk(opts, sql));
+            i = j + 1;
+            continue;
+        }
+        // ```{diagram}: a flowchart laid out into boxes and arrows (#1516 S5)
+        if let Some(head) = t.strip_prefix("```{diagram") {
+            flush(&mut prose, &mut out);
+            let mut j = i + 1;
+            let mut inner = Vec::new();
+            while j < lines.len() && !lines[j].trim_start().starts_with("```") {
+                inner.push(lines[j]);
+                j += 1;
+            }
+            let a = crate::shapes::attrs(head.trim_end().trim_end_matches('}'));
+            out.push(Block::Diagram(a, inner.join("\n")));
             i = j + 1;
             continue;
         }
@@ -790,13 +807,14 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
         }
     };
     let mut appendices = 0u8;
+    let mut diagrams = 0usize;
     // #1468 R7: appendices go after the References and Notes, as in Quarto:
     // what an appendix part compiled to is cut out here and put back last
     let mut app_from: Option<usize> = None;
     let mut app: Vec<String> = Vec::new();
     for b in blocks {
         match &b {
-            Block::BoxDiv(..) | Block::ArrowLine(_) => {}
+            Block::BoxDiv(..) | Block::ArrowLine(_) | Block::Diagram(..) => {}
             // #1516 S4: columns as one ```{=columns} block
             Block::Columns(cols) => {
                 flush_shapes(&mut shapes, &mut out);
@@ -823,6 +841,19 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             Block::ArrowLine(ar) => {
                 arrows_all.push(ar.clone());
                 shapes.arrows.push(ar);
+            }
+            Block::Diagram(a, src) => {
+                diagrams += 1;
+                let prefix = format!("d{diagrams}-");
+                let d = crate::shapes::diagram::diagram(&a, &src, &prefix, &mut warnings);
+                for sh in d.shapes {
+                    box_ids.push(sh.id.clone());
+                    shapes.shapes.push(sh);
+                }
+                for ar in d.arrows {
+                    arrows_all.push(ar.clone());
+                    shapes.arrows.push(ar);
+                }
             }
             Block::Heading(1, t) => {
                 // #1468 R5: `# Data {.appendix}` → "Appendix A: Data", a part
@@ -1745,6 +1776,42 @@ Unknown @fig-nope here.
 
     /// #1516: boxes and arrows become one ```{=shapes} block per run;
     /// an arrow to no box and a doubled id are reported.
+    /// #1516 S5: a ```{diagram} becomes the slide's boxes and arrows
+    /// (ids prefixed per diagram), laid out, and an arrow may join a box
+    #[test]
+    fn diagram_compiles_to_shapes() {
+        let md = "---\ntitle: T\nformat: slides\n---\n# A\n\n```{diagram fill=accent}\nflowchart LR\na[Start] -->|go| b{Check}\n```\n\n::: {#note .box .absolute left=1in top=6in}\nNote\n:::\n[]{.arrow from=note to=d1-b}\n";
+        let c = md_to_dashboard(md);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        let blocks: Vec<&str> = c.sql.matches("```{=shapes}").collect();
+        assert_eq!(blocks.len(), 1, "{}", c.sql);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let json_text = &c.sql[at + 13..at + c.sql[at..].find("\n```'").unwrap()];
+        let v: serde_json::Value = serde_json::from_str(&json_text.replace("''", "'")).unwrap();
+        let sh = crate::shapes::Shapes::from_json(&v);
+        let ids: Vec<(&str, &str)> = sh
+            .shapes
+            .iter()
+            .map(|s| (s.id.as_str(), s.kind.as_str()))
+            .collect();
+        assert_eq!(
+            ids,
+            [("d1-a", "rect"), ("d1-b", "diamond"), ("note", "rect")]
+        );
+        assert!(sh.shapes[..2]
+            .iter()
+            .all(|s| s.x.is_some() && s.fill.as_deref() == Some("accent")));
+        let arrows: Vec<(&str, &str, Option<&str>)> = sh
+            .arrows
+            .iter()
+            .map(|a| (a.from.as_str(), a.to.as_str(), a.label.as_deref()))
+            .collect();
+        assert_eq!(
+            arrows,
+            [("d1-a", "d1-b", Some("go")), ("note", "d1-b", None)]
+        );
+    }
+
     #[test]
     fn boxes_and_arrows() {
         let md = "---\ntitle: T\nformat: slides\n---\n# A\nLead.\n\n::: {#call .box fill=accent}\nCustomer **calls**\n:::\n\n::: {#fix .box .absolute left=6in top=50%}\nFix\n:::\n[2 h]{.arrow from=call to=fix}\n[]{.arrow from=call to=gone}\n\nAfter.\n\n::: {#fix .box}\nAgain\n:::\n";
