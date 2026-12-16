@@ -42,7 +42,7 @@ We fix it
 [2 h]{.arrow from=call to=fix}
 ````
 
-Boxes without `left=` / `top=` sit side by side in a row (the easy default for a flow); add `left= top= width= height=` (`in`, `cm`, `%`) only for a deliberate layout — a placed box takes no room in the text, so keep the text out from under it. `shape=round|ellipse|diamond`, `fill=`/`line=`/`color=` take theme names (`accent`, `muted`, `card`, `success`, `warning`, `none`) or `#RRGGBB`. Check with `dashboard report.md --layout`: it warns about `box/overlap`, `box/off-slide` and `box/covers-text`.
+Boxes without `left=` / `top=` sit side by side in a row (the easy default for a flow); add `left= top= width= height=` (`in`, `cm`, `%`) only for a deliberate layout — a placed box takes no room in the text, so keep the text out from under it. `icon=` adds a Material Symbols icon (`icon=show_chart`, `icon=savings`, `icon=local_shipping`; names from fonts.google.com/icons) above a box's text or in a card's badge row, `icon-color=` its colour; `shape=round|ellipse|diamond`, `fill=`/`line=`/`color=` take theme names (`accent`, `muted`, `card`, `success`, `warning`, `none`) or `#RRGGBB`. Check with `dashboard report.md --layout`: it warns about `box/overlap`, `box/off-slide` and `box/covers-text`.
 
 For a flow with more than three or four steps, or branches, write a diagram instead and let it be laid out:
 

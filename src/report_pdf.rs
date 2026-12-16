@@ -309,12 +309,35 @@ fn shape_nodes(nodes: &[Value]) -> Vec<Value> {
             if let Some(a) = j["shapes"].as_array_mut() {
                 for (x, s) in a.iter_mut().zip(&sh.shapes) {
                     x["c"] = Value::Array(nodes_of(&s.text));
+                    // #1523: the icon as path steps for Typst's `curve` (none
+                    // in the browser build: the template draws a placeholder)
+                    if let Some(segs) = s
+                        .icon
+                        .as_deref()
+                        .and_then(crate::icons::path)
+                        .and_then(crate::icons::segments)
+                    {
+                        x["icon_segs"] = Value::Array(segs.iter().map(seg_json).collect());
+                    }
                 }
             }
             j["t"] = json!("shapes");
             j
         })
         .collect()
+}
+
+/// One icon step as Typst reads it: `["M", x, y]`, `["L", x, y]`,
+/// `["Q", cx, cy, x, y]`, `["Z"]` (whole units of the 960 grid).
+fn seg_json(s: &crate::icons::Seg) -> Value {
+    use crate::icons::Seg;
+    let r = |v: f64| v.round() as i64;
+    match *s {
+        Seg::Move(x, y) => json!(["M", r(x), r(y)]),
+        Seg::Line(x, y) => json!(["L", r(x), r(y)]),
+        Seg::Quad(a, b, x, y) => json!(["Q", r(a), r(b), r(x), r(y)]),
+        Seg::Close => json!(["Z"]),
+    }
 }
 
 /// A panel's drawing as one SVG document: a title bar and its chart (two
@@ -1841,6 +1864,60 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("slide 1        —  title"), "{text}");
+    }
+
+    /// #1523: a box's icon goes to the template as path steps (Typst's
+    /// `curve`), and the typeset slide draws it
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn icons_in_the_slides() {
+        let md = "::: {.card number=1 icon=show_chart}\n### T\nx\n:::\n";
+        let c = crate::report::md_to_dashboard(md);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let fence = c.sql[at..c.sql[at..].find("'::MARKDOWN").unwrap() + at].replace("''", "'");
+        let mut image = |_: &str| None;
+        let mut o = crate::markdown_html::Opts {
+            breaks: false,
+            tex_text: true,
+            image: &mut image,
+        };
+        let nodes = html_nodes(&crate::markdown_html::render(&fence, &mut o));
+        let prepared = shape_nodes(&nodes);
+        let segs = &prepared[0]["shapes"][0]["icon_segs"];
+        assert_eq!(segs[0], json!(["M", 126, 740]), "{segs}");
+        assert_eq!(segs.as_array().unwrap().last(), Some(&json!(["Z"])));
+        let doc = Doc {
+            title: "T".into(),
+            lang: "en".into(),
+            slides: true,
+            blocks: vec![Block::Part("Icons".into()), Block::Prose(None, nodes)],
+            ..Default::default()
+        };
+        // the icon's curve is one more path on the slide
+        let with = svg_pages(&doc).expect("slides").svgs[1]
+            .matches("<path")
+            .count();
+        let md = md.replace(" icon=show_chart", "");
+        let c = crate::report::md_to_dashboard(&md);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let fence = c.sql[at..c.sql[at..].find("'::MARKDOWN").unwrap() + at].replace("''", "'");
+        let doc = Doc {
+            title: "T".into(),
+            lang: "en".into(),
+            slides: true,
+            blocks: vec![
+                Block::Part("Icons".into()),
+                Block::Prose(
+                    None,
+                    html_nodes(&crate::markdown_html::render(&fence, &mut o)),
+                ),
+            ],
+            ..Default::default()
+        };
+        let without = svg_pages(&doc).expect("slides").svgs[1]
+            .matches("<path")
+            .count();
+        assert!(with > without, "{with} vs {without}");
     }
 
     /// #1516: boxes in the typeset slides — where they landed (for
