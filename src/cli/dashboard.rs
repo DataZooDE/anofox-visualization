@@ -63,6 +63,9 @@ const USAGE: &str = "usage:\n  \
      dashboard template check <brand.potx> [--pdf layouts.pdf]\n  \
                                              a PowerPoint template's layouts, and what\n  \
                                              will go wrong; --pdf: a slide per layout\n  \
+     dashboard template from <deck.pptx> -o <brand.potx>\n  \
+                                             a template from a deck whose look is drawn\n  \
+                                             per slide: a layout per look, placeholders\n  \
      dashboard import <deck.pptx> [-o dir] [--template t.potx] [--map m.txt]\n  \
                                              a PowerPoint deck as deck.md + assets/\n  \
      dashboard <file.sql|report.md> [out.pdf|deck.pptx] --layout [--json]\n  \
@@ -871,7 +874,10 @@ fn cmd_render(args: &[String]) {
 /// template's layouts and what will go wrong; `--pdf` writes a slide per
 /// layout in its look.
 fn cmd_template(args: &[String]) {
-    let usage = "usage: dashboard template check <brand.potx|deck.pptx> [--pdf layouts.pdf]";
+    let usage = "usage: dashboard template check <brand.potx|deck.pptx> [--pdf layouts.pdf]\n       dashboard template from <deck.pptx> -o <brand.potx>";
+    if args.first().map(String::as_str) == Some("from") {
+        return template_from(&args[1..], usage);
+    }
     let (Some("check"), Some(file)) = (args.first().map(String::as_str), args.get(1)) else {
         eprintln!("{usage}");
         std::process::exit(2);
@@ -918,11 +924,55 @@ fn cmd_template(args: &[String]) {
     }
 }
 
+/// `dashboard template from deck.pptx -o brand.potx` (#1530): a layout per
+/// look of the deck's slides (`report_template_from`), what went where.
+fn template_from(args: &[String], usage: &str) {
+    let file = args.first().filter(|a| !a.starts_with('-'));
+    let out = args
+        .iter()
+        .position(|a| a == "-o")
+        .and_then(|i| args.get(i + 1));
+    let (Some(file), Some(out)) = (file, out) else {
+        eprintln!("{usage}");
+        std::process::exit(2);
+    };
+    let bytes = std::fs::read(file).unwrap_or_else(|e| {
+        eprintln!("error: {file}: {e}");
+        std::process::exit(1)
+    });
+    #[cfg(feature = "pdf")]
+    {
+        let t = crate::report_template_from::template_from(&bytes).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            std::process::exit(1)
+        });
+        std::fs::write(out, &t.potx).unwrap_or_else(|e| {
+            eprintln!("error: write {out}: {e}");
+            std::process::exit(1)
+        });
+        println!("wrote {out} ({} layouts)", t.layouts.len());
+        for (name, slides) in &t.layouts {
+            let s: Vec<String> = slides.iter().map(usize::to_string).collect();
+            println!("  {name:<22} slides {}", s.join(", "));
+        }
+        for n in &t.notes {
+            println!("  - {n}");
+        }
+        println!("check it: dashboard template check {out} --pdf layouts.pdf");
+    }
+    #[cfg(not(feature = "pdf"))]
+    {
+        let _ = (bytes, out);
+        eprintln!("error: dashboard template needs a build with --features pdf");
+        std::process::exit(2)
+    }
+}
+
 /// `dashboard import deck.pptx [-o dir] [--force]` (#1530): the deck as
 /// `dir/deck.md`, its pictures in `dir/assets/`, the deck itself as
 /// `dir/template.pptx`; what was left out is printed.
 fn cmd_import(args: &[String]) {
-    let usage = "usage: dashboard import <deck.pptx> [-o dir] [--template brand.potx] [--map layouts.txt] [--force]";
+    let usage = "usage: dashboard import <deck.pptx> [-o dir] [--template brand.potx | --lift] [--map layouts.txt] [--force]";
     let Some(file) = args
         .iter()
         .find(|a| !a.starts_with('-') && a.to_ascii_lowercase().ends_with(".pptx"))
@@ -965,12 +1015,31 @@ fn cmd_import(args: &[String]) {
             );
             std::process::exit(1);
         }
-        let tpl_name = template
-            .and_then(|t| Path::new(t).file_name())
-            .map_or("template.pptx".to_string(), |n| {
-                n.to_string_lossy().into_owned()
-            });
-        let map = crate::report_import::parse_map(&map);
+        // --lift: a template made from the deck's own looks, each slide on
+        // the layout of its look
+        let lifted = args.iter().any(|a| a == "--lift").then(|| {
+            crate::report_template_from::template_from(&bytes).unwrap_or_else(|e| {
+                eprintln!("error: --lift: {e}");
+                std::process::exit(1)
+            })
+        });
+        let tpl_name = if lifted.is_some() {
+            "brand.potx".to_string()
+        } else {
+            template
+                .and_then(|t| Path::new(t).file_name())
+                .map_or("template.pptx".to_string(), |n| {
+                    n.to_string_lossy().into_owned()
+                })
+        };
+        let mut map = crate::report_import::parse_map(&map);
+        if let Some(l) = &lifted {
+            map.extend(
+                l.slide_layout
+                    .iter()
+                    .map(|(n, name)| (format!("#{n}"), name.clone())),
+            );
+        }
         let imp = crate::report_import::import(&bytes, &map, &tpl_name).unwrap_or_else(|e| {
             eprintln!("error: {e}");
             std::process::exit(1)
@@ -985,15 +1054,22 @@ fn cmd_import(args: &[String]) {
             });
         };
         write(&md_path, imp.md.as_bytes());
-        match template {
-            Some(t) => {
+        match (template, &lifted) {
+            (_, Some(l)) => {
+                write(&dir.join(&tpl_name), &l.potx);
+                for (name, slides) in &l.layouts {
+                    let s: Vec<String> = slides.iter().map(usize::to_string).collect();
+                    println!("  layout {name:<22} slides {}", s.join(", "));
+                }
+            }
+            (Some(t), None) => {
                 let b = std::fs::read(t).unwrap_or_else(|e| {
                     eprintln!("error: --template {t}: {e}");
                     std::process::exit(1)
                 });
                 write(&dir.join(&tpl_name), &b);
             }
-            None => write(&dir.join(&tpl_name), &bytes),
+            (None, None) => write(&dir.join(&tpl_name), &bytes),
         }
         for (name, b) in &imp.assets {
             write(&dir.join(name), b);
