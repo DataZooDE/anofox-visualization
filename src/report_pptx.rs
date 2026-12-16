@@ -654,6 +654,9 @@ fn image_paragraph(n: &Value) -> Option<Vec<(String, String)>> {
 
 /// An ordered list whose items each start in bold (#1523): per item its
 /// bold text and the rest; `None` for any other node.
+/// A built-in card's text size, points (#1568: the slides' 14 pt floor).
+const CARD_BODY_PT: f64 = 14.0;
+
 /// Whether a box's icon draws here (#1523: a name the icons have).
 fn has_icon(s: &crate::shapes::Shape) -> bool {
     s.icon.as_deref().and_then(crate::icons::path).is_some()
@@ -1516,6 +1519,29 @@ impl Deck {
 
     /// How tall a template card is with its text at full size (#1548);
     /// `text_y` a common text start for its row.
+    /// How tall a built-in card is with its text at full size (#1568):
+    /// badge row, title and rule, text, picture, as [`Self::card`] lays them.
+    fn card_need(&self, s: &crate::shapes::Shape, w: f64) -> f64 {
+        let pad = 0.17;
+        let iw = w - 2.0 * pad;
+        let mut yy = pad;
+        if s.number.is_some() || has_icon(s) {
+            yy += 0.52;
+        }
+        let (title, text) = crate::shapes::card_parts(&s.text);
+        if title.is_some() {
+            yy += 0.52;
+        }
+        if !text.is_empty() {
+            let size = s.size.unwrap_or(CARD_BODY_PT);
+            yy += self.text_h(&box_paras(&text), size, iw) * 1.12 + 0.1;
+        }
+        if s.picture.is_some() {
+            yy += 1.6;
+        }
+        yy + pad
+    }
+
     fn card_tpl_need(&self, s: &crate::shapes::Shape, w: f64, text_y: Option<f64>) -> f64 {
         let iw = w - 0.4;
         let yy = self.card_tpl_text_y(s, w).max(text_y.unwrap_or(0.0));
@@ -1565,7 +1591,8 @@ impl Deck {
         let fill = match s
             .fill
             .as_deref()
-            .map_or(Some(self.look.bg.clone()), |c| self.box_colour(c))
+            // white, as the PDF (#1568: the slide's colour hid it)
+            .map_or(Some("FFFFFF".to_string()), |c| self.box_colour(c))
         {
             Some(c) => format!("<a:solidFill>{}</a:solidFill>", clr(&c)),
             None => "<a:noFill/>".into(),
@@ -1690,7 +1717,8 @@ impl Deck {
                 .map(|(r, _)| r.iter().map(|x| x.0.as_str()).collect::<String>())
                 .collect::<Vec<_>>()
                 .join("\n\n");
-            let size = s.size.unwrap_or(10.0);
+            // on a slide at the 14 pt floor (#1549, #1568)
+            let size = s.size.unwrap_or(CARD_BODY_PT);
             let (f, cut) = fit_share(&plain, size, false, iw, th);
             if f < 0.8 || cut {
                 self.fitted
@@ -1749,7 +1777,8 @@ impl Deck {
             .shapes
             .iter()
             .all(|s| s.card && s.h.is_none() && (s.x.is_none() || s.y.is_none()));
-        let bottom = if self.tpl.is_some() && all_cards && !sh.shapes.is_empty() {
+        // #1568: so are built-in cards
+        let bottom = if all_cards && !sh.shapes.is_empty() {
             let first = sh.placed(mx, top, bottom);
             let ty = (first.len() > 1).then(|| {
                 first
@@ -1761,7 +1790,13 @@ impl Deck {
             let need = first
                 .iter()
                 .zip(&sh.shapes)
-                .map(|((_, _, _, w, _), s)| self.card_tpl_need(s, w * f.w, ty))
+                .map(|((_, _, _, w, _), s)| {
+                    if self.tpl.is_some() {
+                        self.card_tpl_need(s, w * f.w, ty)
+                    } else {
+                        self.card_need(s, w * f.w)
+                    }
+                })
                 .fold(0.0, f64::max);
             let per_row = sh.shapes.len().clamp(1, 4);
             let rows = sh.shapes.len().div_ceil(per_row) as f64;
@@ -5290,6 +5325,45 @@ mod tests {
         let end = g + s2[g..].find("</p:grpSp>").unwrap();
         assert!(s2[g..end].contains("name=\"a\"") && s2[g..end].contains("Icon show_chart"));
         assert!(s2.contains("straightConnector1"));
+    }
+
+    /// #1568: built-in cards in a row are as tall as their text needs (not
+    /// the whole slide), white on the slide's colour
+    #[test]
+    fn built_in_cards_fit_their_text() {
+        let md = "::: {.card number=1}\n### One\nShort.\n:::\n::: {.card number=2}\n### Two\nShort too.\n:::\n";
+        let c = crate::report::md_to_dashboard(md);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let fence = c.sql[at..c.sql[at..].find("'::MARKDOWN").unwrap() + at].replace("''", "'");
+        let mut image = |_: &str| None;
+        let mut o = crate::markdown_html::Opts {
+            breaks: false,
+            tex_text: true,
+            image: &mut image,
+        };
+        let doc = Doc {
+            title: "T".into(),
+            slides: true,
+            blocks: vec![
+                Block::Part("Cards".into()),
+                Block::Prose(
+                    None,
+                    html_nodes(&crate::markdown_html::render(&fence, &mut o)),
+                ),
+            ],
+            ..Default::default()
+        };
+        let files = unzip(&pptx(&doc).unwrap()).unwrap();
+        let s2 = files
+            .iter()
+            .find(|(n, _)| n == "ppt/slides/slide2.xml")
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+            .unwrap();
+        let g = s2.find("name=\"Card ").expect("a card group");
+        let ext = start_tag(&s2[g..], "a:ext").unwrap();
+        let cy: f64 = attr(ext, "cy").unwrap().parse().unwrap();
+        assert!(cy / EMU < 2.5, "a card {:.2} in tall", cy / EMU);
+        assert!(s2[g..].contains("<a:srgbClr val=\"FFFFFF\"/>"), "white");
     }
 
     #[test]
