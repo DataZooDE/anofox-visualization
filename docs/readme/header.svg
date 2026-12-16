@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="256" viewBox="0 0 1200 256" role="img" aria-labelledby="title description"><title id="title">anofox-visualization · dashboards, reports and slides from annotated SQL</title><desc id="description">The anofox-visualization wordmark on a dark background with the line 'Dashboards, reports and slides from annotated SQL.' Beside it, a SQL query with role casts (::XAXIS, ::LINECHART, ::METRIC) and an arrow to the dashboard it becomes: three KPI tiles, a line chart with a forecast band, a bar chart and a donut.</desc><rect width="1200" height="256" fill="#0B1010"/><rect x="560.0" y="40.0" width="219.6" height="176.0" rx="6" fill="#121918" stroke="#222C2B"/><svg width="34.7" height="9.6" x="572.0" y="54.0" class="typst-doc" viewBox="0 0 34.678125 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="256" viewBox="0 0 1200 256" role="img" aria-labelledby="title description"><title id="title">anofox-visualization · dashboards, reports and slides from annotated SQL</title><desc id="description">The anofox-visualization wordmark on a light background with the line 'Dashboards, reports and slides from annotated SQL.' Beside it, a SQL query with role casts (::XAXIS, ::LINECHART, ::METRIC) and an arrow to the dashboard it becomes: three KPI tiles, a line chart with a forecast band, a bar chart and a donut.</desc><rect width="1200" height="256" fill="#F4F5F3"/><rect x="560.0" y="40.0" width="219.6" height="176.0" rx="6" fill="#FFFFFF" stroke="#E1E4DF"/><svg width="34.7" height="9.6" x="572.0" y="54.0" class="typst-doc" viewBox="0 0 34.678125 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gD38F8D012DA05FC246145B77C188A37E" x="0" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="5.7796875000000005" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g98916B8088720785414075E8DE6B1649" x="11.559375000000001" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="17.3390625" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="23.118750000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="28.898437500000004" y="0" fill="#73817e" fill-rule="nonzero"/>
+            <use xlink:href="#gD38F8D012DA05FC246145B77C188A37E" x="0" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="5.7796875000000005" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g98916B8088720785414075E8DE6B1649" x="11.559375000000001" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="17.3390625" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="23.118750000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="28.898437500000004" y="0" fill="#7c8784" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -29,11 +29,11 @@
 </svg><svg width="40.5" height="9.6" x="572.0" y="71.0" class="typst-doc" viewBox="0 0 40.457812499999996 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#g63B78D3E7922C44CA473AB9023085144" x="11.559375000000001" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gF43D5A5535791863150FAF5FB7619DC" x="17.3390625" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gE17F139728A18B7CEFE386D1A7183128" x="23.118750000000002" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gBF747A0604EC6A5F47773ED59C6BB273" x="28.898437500000004" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g1E06A6FFAB208CC3111CBE8D412BD6DA" x="34.678125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#g63B78D3E7922C44CA473AB9023085144" x="11.559375000000001" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gF43D5A5535791863150FAF5FB7619DC" x="17.3390625" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gE17F139728A18B7CEFE386D1A7183128" x="23.118750000000002" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gBF747A0604EC6A5F47773ED59C6BB273" x="28.898437500000004" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g1E06A6FFAB208CC3111CBE8D412BD6DA" x="34.678125" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -56,13 +56,13 @@
 </svg><svg width="40.5" height="9.6" x="612.5" y="71.0" class="typst-doc" viewBox="0 0 40.457812499999996 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#f2799c" fill-rule="nonzero"/>
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#f2799c" fill-rule="nonzero"/>
-            <use xlink:href="#g679031FDEB315740128EDBD662879299" x="11.559375000000001" y="0" fill="#f2799c" fill-rule="nonzero"/>
-            <use xlink:href="#g43CCF24728673E56EA4627E1C2478DBB" x="17.3390625" y="0" fill="#f2799c" fill-rule="nonzero"/>
-            <use xlink:href="#g679031FDEB315740128EDBD662879299" x="23.118750000000002" y="0" fill="#f2799c" fill-rule="nonzero"/>
-            <use xlink:href="#gD4A104A3245DE9509088741AEEB3D12" x="28.898437500000004" y="0" fill="#f2799c" fill-rule="nonzero"/>
-            <use xlink:href="#gD38F8D012DA05FC246145B77C188A37E" x="34.678125" y="0" fill="#f2799c" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#c03a62" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#c03a62" fill-rule="nonzero"/>
+            <use xlink:href="#g679031FDEB315740128EDBD662879299" x="11.559375000000001" y="0" fill="#c03a62" fill-rule="nonzero"/>
+            <use xlink:href="#g43CCF24728673E56EA4627E1C2478DBB" x="17.3390625" y="0" fill="#c03a62" fill-rule="nonzero"/>
+            <use xlink:href="#g679031FDEB315740128EDBD662879299" x="23.118750000000002" y="0" fill="#c03a62" fill-rule="nonzero"/>
+            <use xlink:href="#gD4A104A3245DE9509088741AEEB3D12" x="28.898437500000004" y="0" fill="#c03a62" fill-rule="nonzero"/>
+            <use xlink:href="#gD38F8D012DA05FC246145B77C188A37E" x="34.678125" y="0" fill="#c03a62" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -85,7 +85,7 @@
 </svg><svg width="5.8" height="9.6" x="652.9" y="71.0" class="typst-doc" viewBox="0 0 5.7796875000000005 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#g8459456986641F6BE201B1715C3EBF8F" x="0" y="0" fill="#73817e" fill-rule="nonzero"/>
+            <use xlink:href="#g8459456986641F6BE201B1715C3EBF8F" x="0" y="0" fill="#7c8784" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -96,13 +96,13 @@
 </svg><svg width="52.0" height="9.6" x="572.0" y="88.0" class="typst-doc" viewBox="0 0 52.01718749999999 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#g1F274A5217475E2E867CDB54ABE37EDE" x="11.559375000000001" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="17.3390625" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gCB1EAA181EE06F99D7A8DD912AFAAF4B" x="23.118750000000002" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="28.898437500000004" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gE17F139728A18B7CEFE386D1A7183128" x="34.678125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g95900D33AE903496C511A515263A7620" x="40.4578125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="46.237500000000004" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#g1F274A5217475E2E867CDB54ABE37EDE" x="11.559375000000001" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="17.3390625" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gCB1EAA181EE06F99D7A8DD912AFAAF4B" x="23.118750000000002" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="28.898437500000004" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gE17F139728A18B7CEFE386D1A7183128" x="34.678125" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g95900D33AE903496C511A515263A7620" x="40.4578125" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="46.237500000000004" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -125,17 +125,17 @@
 </svg><svg width="63.6" height="9.6" x="624.0" y="88.0" class="typst-doc" viewBox="0 0 63.576562499999994 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g98916B8088720785414075E8DE6B1649" x="11.559375000000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gD4A104A3245DE9509088741AEEB3D12" x="17.3390625" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gEE7CBBB2B3B3815CCFAAD487327DA62D" x="23.118750000000002" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="28.898437500000004" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="34.678125" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g81A7A70F985E54F2C6698DF73A8E8B24" x="40.4578125" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g43CCF24728673E56EA4627E1C2478DBB" x="46.237500000000004" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="52.017187500000006" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="57.79687500000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g98916B8088720785414075E8DE6B1649" x="11.559375000000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gD4A104A3245DE9509088741AEEB3D12" x="17.3390625" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gEE7CBBB2B3B3815CCFAAD487327DA62D" x="23.118750000000002" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="28.898437500000004" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="34.678125" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g81A7A70F985E54F2C6698DF73A8E8B24" x="40.4578125" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g43CCF24728673E56EA4627E1C2478DBB" x="46.237500000000004" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="52.017187500000006" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="57.79687500000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -173,7 +173,7 @@
 </svg><svg width="5.8" height="9.6" x="687.6" y="88.0" class="typst-doc" viewBox="0 0 5.7796875000000005 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#g8459456986641F6BE201B1715C3EBF8F" x="0" y="0" fill="#73817e" fill-rule="nonzero"/>
+            <use xlink:href="#g8459456986641F6BE201B1715C3EBF8F" x="0" y="0" fill="#7c8784" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -184,12 +184,12 @@
 </svg><svg width="46.2" height="9.6" x="572.0" y="105.0" class="typst-doc" viewBox="0 0 46.2375 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#g1F274A5217475E2E867CDB54ABE37EDE" x="11.559375000000001" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="17.3390625" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g3ACA18CD9F7518A1BAB8A8113A518F62" x="23.118750000000002" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g5F9B6231BA6DEB4E2EC5B8371EBFFF84" x="28.898437500000004" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gF43D5A5535791863150FAF5FB7619DC" x="34.678125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gE17F139728A18B7CEFE386D1A7183128" x="40.4578125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#g1F274A5217475E2E867CDB54ABE37EDE" x="11.559375000000001" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="17.3390625" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g3ACA18CD9F7518A1BAB8A8113A518F62" x="23.118750000000002" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g5F9B6231BA6DEB4E2EC5B8371EBFFF84" x="28.898437500000004" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gF43D5A5535791863150FAF5FB7619DC" x="34.678125" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gE17F139728A18B7CEFE386D1A7183128" x="40.4578125" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -215,16 +215,16 @@
 </svg><svg width="57.8" height="9.6" x="618.2" y="105.0" class="typst-doc" viewBox="0 0 57.79687499999999 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="11.559375000000001" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#g43CCF24728673E56EA4627E1C2478DBB" x="17.3390625" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="23.118750000000002" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="28.898437500000004" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#g722182C21834A16EAB38C54CE46D162A" x="34.678125" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#g8AD3B71713E2AACCFF0BD3A4C7B77A44" x="40.4578125" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="46.237500000000004" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
-            <use xlink:href="#gE622EF48E7BF078776DA374D84A890E3" x="52.017187500000006" y="0" fill="#8fa4ec" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="11.559375000000001" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#g43CCF24728673E56EA4627E1C2478DBB" x="17.3390625" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="23.118750000000002" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="28.898437500000004" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#g722182C21834A16EAB38C54CE46D162A" x="34.678125" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#g8AD3B71713E2AACCFF0BD3A4C7B77A44" x="40.4578125" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="46.237500000000004" y="0" fill="#3d56a6" fill-rule="nonzero"/>
+            <use xlink:href="#gE622EF48E7BF078776DA374D84A890E3" x="52.017187500000006" y="0" fill="#3d56a6" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -259,10 +259,10 @@
 </svg><svg width="23.1" height="9.6" x="572.0" y="122.0" class="typst-doc" viewBox="0 0 23.118750000000002 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#g8F36E434BC789BEBBAA41FF2F0B4C37B" x="0" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="5.7796875000000005" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8AD3B71713E2AACCFF0BD3A4C7B77A44" x="11.559375000000001" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gD6340C92357AF85BCAC079C6ED838330" x="17.3390625" y="0" fill="#73817e" fill-rule="nonzero"/>
+            <use xlink:href="#g8F36E434BC789BEBBAA41FF2F0B4C37B" x="0" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="5.7796875000000005" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8AD3B71713E2AACCFF0BD3A4C7B77A44" x="11.559375000000001" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gD6340C92357AF85BCAC079C6ED838330" x="17.3390625" y="0" fill="#7c8784" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -282,12 +282,12 @@
 </svg><svg width="40.5" height="9.6" x="595.1" y="122.0" class="typst-doc" viewBox="0 0 40.457812499999996 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gE03B2F4C4084D71F26B88F62B7677CE6" x="5.7796875000000005" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gE171D56CD5D0D1F3CBE751E4CA9865FB" x="11.559375000000001" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gEC7978962BE68B33E3292225975FB432" x="17.3390625" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="23.118750000000002" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gE03B2F4C4084D71F26B88F62B7677CE6" x="28.898437500000004" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g874C919BC59A848FEA671F471E6072CB" x="34.678125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#gE03B2F4C4084D71F26B88F62B7677CE6" x="5.7796875000000005" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gE171D56CD5D0D1F3CBE751E4CA9865FB" x="11.559375000000001" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gEC7978962BE68B33E3292225975FB432" x="17.3390625" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="23.118750000000002" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gE03B2F4C4084D71F26B88F62B7677CE6" x="28.898437500000004" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g874C919BC59A848FEA671F471E6072CB" x="34.678125" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -310,12 +310,12 @@
 </svg><svg width="34.7" height="9.6" x="572.0" y="156.0" class="typst-doc" viewBox="0 0 34.678125 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gD38F8D012DA05FC246145B77C188A37E" x="0" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="5.7796875000000005" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g98916B8088720785414075E8DE6B1649" x="11.559375000000001" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="17.3390625" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="23.118750000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="28.898437500000004" y="0" fill="#73817e" fill-rule="nonzero"/>
+            <use xlink:href="#gD38F8D012DA05FC246145B77C188A37E" x="0" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="5.7796875000000005" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g98916B8088720785414075E8DE6B1649" x="11.559375000000001" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="17.3390625" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="23.118750000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="28.898437500000004" y="0" fill="#7c8784" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -338,14 +338,14 @@
 </svg><svg width="52.0" height="9.6" x="606.7" y="156.0" class="typst-doc" viewBox="0 0 52.01718749999999 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gE03B2F4C4084D71F26B88F62B7677CE6" x="5.7796875000000005" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g95900D33AE903496C511A515263A7620" x="11.559375000000001" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g63B78D3E7922C44CA473AB9023085144" x="17.3390625" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g3C6552176FA09A94A03E754A9B7D031" x="23.118750000000002" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g1F274A5217475E2E867CDB54ABE37EDE" x="28.898437500000004" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="34.678125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gCB1EAA181EE06F99D7A8DD912AFAAF4B" x="40.4578125" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g2D510F03013E844548217DB06E321FA7" x="46.237500000000004" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#gE03B2F4C4084D71F26B88F62B7677CE6" x="5.7796875000000005" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g95900D33AE903496C511A515263A7620" x="11.559375000000001" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g63B78D3E7922C44CA473AB9023085144" x="17.3390625" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g3C6552176FA09A94A03E754A9B7D031" x="23.118750000000002" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g1F274A5217475E2E867CDB54ABE37EDE" x="28.898437500000004" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gC694C4132A225CE5B7272908FB2645C0" x="34.678125" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gCB1EAA181EE06F99D7A8DD912AFAAF4B" x="40.4578125" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g2D510F03013E844548217DB06E321FA7" x="46.237500000000004" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -377,14 +377,14 @@
 </svg><svg width="46.2" height="9.6" x="658.7" y="156.0" class="typst-doc" viewBox="0 0 46.2375 9.6" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 7.293750000000001)">
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#f0b35c" fill-rule="nonzero"/>
-            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#f0b35c" fill-rule="nonzero"/>
-            <use xlink:href="#gD6340C92357AF85BCAC079C6ED838330" x="11.559375000000001" y="0" fill="#f0b35c" fill-rule="nonzero"/>
-            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="17.3390625" y="0" fill="#f0b35c" fill-rule="nonzero"/>
-            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="23.118750000000002" y="0" fill="#f0b35c" fill-rule="nonzero"/>
-            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="28.898437500000004" y="0" fill="#f0b35c" fill-rule="nonzero"/>
-            <use xlink:href="#gD4A104A3245DE9509088741AEEB3D12" x="34.678125" y="0" fill="#f0b35c" fill-rule="nonzero"/>
-            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="40.4578125" y="0" fill="#f0b35c" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="0" y="0" fill="#c27c0e" fill-rule="nonzero"/>
+            <use xlink:href="#gA14E86B8C9089C335B6E7294139A1F2B" x="5.7796875000000005" y="0" fill="#c27c0e" fill-rule="nonzero"/>
+            <use xlink:href="#gD6340C92357AF85BCAC079C6ED838330" x="11.559375000000001" y="0" fill="#c27c0e" fill-rule="nonzero"/>
+            <use xlink:href="#gA11E0C754B74C05EC47606D95B295FC6" x="17.3390625" y="0" fill="#c27c0e" fill-rule="nonzero"/>
+            <use xlink:href="#g8C205261EC1AFAC8D5AC0C2126937283" x="23.118750000000002" y="0" fill="#c27c0e" fill-rule="nonzero"/>
+            <use xlink:href="#g59368B64E036715B57EE47B0407C3379" x="28.898437500000004" y="0" fill="#c27c0e" fill-rule="nonzero"/>
+            <use xlink:href="#gD4A104A3245DE9509088741AEEB3D12" x="34.678125" y="0" fill="#c27c0e" fill-rule="nonzero"/>
+            <use xlink:href="#gABCCBB4D397D755FCBF70727FA3DD9D1" x="40.4578125" y="0" fill="#c27c0e" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -410,14 +410,14 @@
             <path d="M 0 0m 5.029688 0.24843751 q -0.3609376 -0.1921875 -0.7406254 -0.28828126 q -0.3796873 -0.09609376 -0.80624986 -0.09609376 q -1.3453126 0 -2.0882814 0.9515625 q -0.74296874 0.9515626 -0.74296874 2.6765628 q 0 1.715625 0.7476563 2.674219 q 0.74765635 0.95859385 2.0835938 0.95859385 q 0.42656255 0 0.80624986 -0.09609413 q 0.3796878 -0.096093655 0.7406254 -0.28828096 v -0.9703126 q -0.3468752 0.2859373 -0.7453127 0.4359374 q -0.3984375 0.1500001 -0.80156255 0.1500001 q -0.9234376 0 -1.3828125 -0.7125001 q -0.45937502 -0.7125001 -0.45937502 -2.1515625 q 0 -1.434375 0.45937502 -2.1468751 q 0.4593749 -0.7125001 1.3828125 -0.7125001 q 0.4124999 0 0.808594 0.15000004 q 0.39609337 0.14999998 0.73828125 0.43593746 v -0.9703125 Z "/>
         </symbol>
     </defs>
-</svg><line x1="787.6" y1="128.0" x2="812.6" y2="128.0" stroke="#6ED1C5" stroke-width="2.2" stroke-linecap="round"/><path d="M819.6,128.0 L810.6,122.5 L810.6,133.5 Z" fill="#6ED1C5"/><rect x="827.6" y="30.0" width="108.8" height="44.0" rx="5" fill="#121918" stroke="#222C2B"/><svg width="43.8" height="14.0" x="837.6" y="40.0" class="typst-doc" viewBox="0 0 43.83749999999999 14.04" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
+</svg><line x1="787.6" y1="128.0" x2="812.6" y2="128.0" stroke="#0B5D5E" stroke-width="2.2" stroke-linecap="round"/><path d="M819.6,128.0 L810.6,122.5 L810.6,133.5 Z" fill="#0B5D5E"/><rect x="827.6" y="30.0" width="108.8" height="44.0" rx="5" fill="#FFFFFF" stroke="#E1E4DF"/><svg width="43.8" height="14.0" x="837.6" y="40.0" class="typst-doc" viewBox="0 0 43.83749999999999 14.04" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 10.845)">
-            <use xlink:href="#gA05C2E58AC6E1C3BA32E91C13235D634" x="0" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g6C12BB4781DEB0BF621A2D9FBF6B1235" x="8.7" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gB7D5D9BE14D7DE0102611638C58E3B14" x="17.4" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g8E20C3DF9032FA3547AF9733C11A5BD8" x="20.9625" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gB9E4DD88FC8EEF23D3C39658D9C19D42" x="29.662499999999998" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#gA05C2E58AC6E1C3BA32E91C13235D634" x="0" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g6C12BB4781DEB0BF621A2D9FBF6B1235" x="8.7" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gB7D5D9BE14D7DE0102611638C58E3B14" x="17.4" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g8E20C3DF9032FA3547AF9733C11A5BD8" x="20.9625" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gB9E4DD88FC8EEF23D3C39658D9C19D42" x="29.662499999999998" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -437,14 +437,14 @@
             <path d="M 0 0m 12.9675 10.844999 v -10.844999 h -1.7775002 v 7.0049996 q 0 0.42000008 0.045000076 0.90750027 l -3.2774997 -6.1575 q -0.23250008 -0.4425 -0.7125001 -0.4425 h -0.28499985 q -0.48000002 0 -0.7125001 0.4425 l -3.315 6.18 q 0.022500038 -0.24749994 0.037500143 -0.4875002 q 0.0149998665 -0.23999977 0.0149998665 -0.4425001 v -7.0049996 h -1.7774999 v 10.844999 h 1.5225 q 0.13499999 0 0.23249984 -0.007499695 q 0.097500086 -0.007499695 0.17624998 -0.037499428 q 0.07875013 -0.030000687 0.14250016 -0.0975008 q 0.06375003 -0.06749916 0.12374997 -0.17999935 l 3.2474997 -6.0225 q 0.12750006 -0.24000025 0.2362504 -0.4949999 q 0.10874987 -0.2550001 0.21374989 -0.5250001 q 0.10500002 0.2774999 0.21749973 0.5362501 q 0.11250019 0.25874996 0.24000025 0.49874973 l 3.2024999 6.0075 q 0.06000042 0.11250019 0.12749958 0.17999935 q 0.067500114 0.067500114 0.14625072 0.0975008 q 0.07874966 0.029999733 0.1762495 0.037499428 q 0.09749985 0.007499695 0.23250008 0.007499695 h 1.5225 Z "/>
         </symbol>
     </defs>
-</svg><rect x="837.6" y="61.0" width="41.3" height="4" rx="2" fill="#73817E" fill-opacity="0.45"/><path d="M918.4,52.0 L923.4,44.0 L928.4,52.0 Z" fill="#3BB3A6"/><path d="M884.2,58.0 L889.0,58.0 L893.8,56.0 L898.7,57.3 L903.5,56.2 L908.4,57.4 L913.2,54.9 L918.0,53.4 L922.9,50.8 L927.7,50.8" fill="none" stroke="#3BB3A6" stroke-width="1.5" stroke-linejoin="round"/><rect x="944.4" y="30.0" width="108.8" height="44.0" rx="5" fill="#121918" stroke="#222C2B"/><svg width="42.0" height="14.0" x="954.4" y="40.0" class="typst-doc" viewBox="0 0 41.955 14.04" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
+</svg><rect x="837.6" y="61.0" width="41.3" height="4" rx="2" fill="#7C8784" fill-opacity="0.45"/><path d="M918.4,52.0 L923.4,44.0 L928.4,52.0 Z" fill="#0B5D5E"/><path d="M884.2,58.0 L889.0,58.0 L893.8,56.0 L898.7,57.3 L903.5,56.2 L908.4,57.4 L913.2,54.9 L918.0,53.4 L922.9,50.8 L927.7,50.8" fill="none" stroke="#0B5D5E" stroke-width="1.5" stroke-linejoin="round"/><rect x="944.4" y="30.0" width="108.8" height="44.0" rx="5" fill="#FFFFFF" stroke="#E1E4DF"/><svg width="42.0" height="14.0" x="954.4" y="40.0" class="typst-doc" viewBox="0 0 41.955 14.04" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 10.845)">
-            <use xlink:href="#g724345E11752E2854B70CD4CAA808120" x="0" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gF8DE48B25FE03F330B374F37A45BF31" x="8.7" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gB7D5D9BE14D7DE0102611638C58E3B14" x="17.4" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gF8DE48B25FE03F330B374F37A45BF31" x="20.9625" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g20E36D91C0B58DB28F9215E91178585B" x="29.662499999999998" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#g724345E11752E2854B70CD4CAA808120" x="0" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gF8DE48B25FE03F330B374F37A45BF31" x="8.7" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gB7D5D9BE14D7DE0102611638C58E3B14" x="17.4" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gF8DE48B25FE03F330B374F37A45BF31" x="20.9625" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g20E36D91C0B58DB28F9215E91178585B" x="29.662499999999998" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -461,14 +461,14 @@
             <path d="M 0 0m 5.5875 8.22 q 0 -0.61500025 -0.20625019 -1.1100006 q -0.20625019 -0.4949999 -0.55125 -0.84375 q -0.3449998 -0.34874964 -0.80250025 -0.53624964 q -0.45749974 -0.1875 -0.9524996 -0.1875 q -0.5400002 0 -0.9975002 0.1875 q -0.45749986 0.1875 -0.7912499 0.53624964 q -0.33375 0.3487501 -0.52125 0.84375 q -0.1875 0.49500036 -0.1875 1.1100006 q 0 0.62999916 0.1875 1.1399994 q 0.1875 0.5100002 0.52125 0.8625002 q 0.33375 0.35249996 0.7912499 0.5437498 q 0.45749998 0.19124985 0.9975002 0.19124985 q 0.53999996 0 1.00125 -0.19124985 q 0.46124983 -0.19124985 0.7987499 -0.5437498 q 0.3375001 -0.35249996 0.5250001 -0.8625002 q 0.1875 -0.5100002 0.1875 -1.1399994 Z m -1.4250002 0 q 0 0.43499947 -0.08624983 0.72749996 q -0.08625007 0.29249954 -0.23250008 0.47249985 q -0.14625001 0.17999935 -0.34500003 0.25874996 q -0.19875002 0.07874966 -0.42374992 0.07874966 q -0.22500014 0 -0.42000008 -0.07874966 q -0.19499993 -0.07875061 -0.33375 -0.25874996 q -0.13875008 -0.1800003 -0.22125006 -0.47249985 q -0.08249998 -0.2925005 -0.08249998 -0.72749996 q 0 -0.42000055 0.08249998 -0.70125055 q 0.08249998 -0.28125 0.22125006 -0.45374966 q 0.13875008 -0.17250013 0.33375 -0.24750042 q 0.19499993 -0.07499981 0.42000008 -0.07499981 q 0.2249999 0 0.42374992 0.07499981 q 0.19875002 0.075000286 0.34500003 0.24750042 q 0.14625001 0.17249966 0.23250008 0.45374966 q 0.08624983 0.28125 0.08624983 0.70125055 Z m 5.0325 2.3324995 q 0.09749985 0.11250019 0.22875023 0.20250034 q 0.13124943 0.0899992 0.37125015 0.0899992 h 1.3499994 l -8.054999 -10.567499 q -0.097500086 -0.120000005 -0.23250008 -0.19875 q -0.13499999 -0.07875 -0.32999992 -0.07875 h -1.38 l 8.0475 10.5525 Z m 2.5200005 -8.0025 q 0 -0.615 -0.20625019 -1.11 q -0.20625019 -0.49499995 -0.55125046 -0.84374994 q -0.3449993 -0.34875 -0.8024998 -0.54 q -0.4574995 -0.19125 -0.95250034 -0.19125 q -0.53999996 0 -0.99749947 0.19125 q -0.45749998 0.19125 -0.7912502 0.54 q -0.33374977 0.34875 -0.5212498 0.84374994 q -0.1875 0.495 -0.1875 1.11 q 0 0.6299999 0.1875 1.1399999 q 0.1875 0.51 0.5212498 0.86249995 q 0.33375025 0.35249996 0.7912502 0.5437503 q 0.4574995 0.19124985 0.99749947 0.19124985 q 0.53999996 0 1.0012503 -0.19124985 q 0.4612503 -0.19125032 0.7950001 -0.5437503 q 0.33374977 -0.35249996 0.5249996 -0.86249995 q 0.1912508 -0.51 0.1912508 -1.1399999 Z m -1.4325008 0 q 0 0.43499994 -0.082499504 0.72749996 q -0.08250046 0.29250002 -0.22875023 0.4725001 q -0.14624977 0.17999983 -0.34500027 0.25874996 q -0.19874954 0.07875013 -0.42374992 0.07875013 q -0.22499943 0 -0.41999912 -0.07875013 q -0.19500065 -0.07875013 -0.33750057 -0.25874996 q -0.14249992 -0.18000007 -0.22124958 -0.4725001 q -0.07875061 -0.29250002 -0.07875061 -0.72749996 q 0 -0.42000008 0.07875061 -0.70500004 q 0.07874966 -0.28499997 0.22124958 -0.45749998 q 0.14249992 -0.17250001 0.33750057 -0.24749994 q 0.1949997 -0.07500005 0.41999912 -0.07500005 q 0.22500038 0 0.42374992 0.07500005 q 0.1987505 0.07499993 0.34500027 0.24749994 q 0.14624977 0.17250001 0.22875023 0.45749998 q 0.082499504 0.28499997 0.082499504 0.70500004 Z "/>
         </symbol>
     </defs>
-</svg><rect x="954.4" y="61.0" width="41.3" height="4" rx="2" fill="#73817E" fill-opacity="0.45"/><path d="M1035.2,52.0 L1040.2,44.0 L1045.2,52.0 Z" fill="#6ED1C5"/><path d="M1001.0,58.0 L1005.8,58.0 L1010.6,56.0 L1015.5,57.3 L1020.3,56.2 L1025.2,57.4 L1030.0,54.9 L1034.8,53.4 L1039.7,50.8 L1044.5,50.8" fill="none" stroke="#6ED1C5" stroke-width="1.5" stroke-linejoin="round"/><rect x="1061.2" y="30.0" width="108.8" height="44.0" rx="5" fill="#121918" stroke="#222C2B"/><svg width="38.3" height="14.0" x="1071.2" y="40.0" class="typst-doc" viewBox="0 0 38.309999999999995 14.04" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
+</svg><rect x="954.4" y="61.0" width="41.3" height="4" rx="2" fill="#7C8784" fill-opacity="0.45"/><path d="M1035.2,52.0 L1040.2,44.0 L1045.2,52.0 Z" fill="#3BB3A6"/><path d="M1001.0,58.0 L1005.8,58.0 L1010.6,56.0 L1015.5,57.3 L1020.3,56.2 L1025.2,57.4 L1030.0,54.9 L1034.8,53.4 L1039.7,50.8 L1044.5,50.8" fill="none" stroke="#3BB3A6" stroke-width="1.5" stroke-linejoin="round"/><rect x="1061.2" y="30.0" width="108.8" height="44.0" rx="5" fill="#FFFFFF" stroke="#E1E4DF"/><svg width="38.3" height="14.0" x="1071.2" y="40.0" class="typst-doc" viewBox="0 0 38.309999999999995 14.04" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 10.845)">
-            <use xlink:href="#g661E13839ED8CB4D585E0ABE5AA4D614" x="0" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gACF85644EDB36255CD83C43016485214" x="8.7" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g8E20C3DF9032FA3547AF9733C11A5BD8" x="12.209999999999999" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g483378E2EB162D76F43138435EFB7AD2" x="20.909999999999997" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g6C12BB4781DEB0BF621A2D9FBF6B1235" x="29.609999999999996" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#g661E13839ED8CB4D585E0ABE5AA4D614" x="0" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gACF85644EDB36255CD83C43016485214" x="8.7" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g8E20C3DF9032FA3547AF9733C11A5BD8" x="12.209999999999999" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g483378E2EB162D76F43138435EFB7AD2" x="20.909999999999997" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g6C12BB4781DEB0BF621A2D9FBF6B1235" x="29.609999999999996" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -488,31 +488,31 @@
             <path d="M 0 0m 5.3399997 4.0875 v 3.5474997 q 0 0.50250006 0.067500114 1.1100001 l -3.3674998 -4.6575 h 3.2999997 Z m 2.9775004 0 v -1.0725002 q 0 -0.14999986 -0.09749985 -0.25874996 q -0.0975008 -0.10874987 -0.27750063 -0.10874987 h -0.9899998 v -2.6475 h -1.6125002 v 2.6475 h -4.575 q -0.1875 0 -0.32999998 0.1162498 q -0.14250001 0.11625004 -0.18 0.28875017 l -0.195 0.9375 l 5.1375 6.8625 h 1.7550001 v -6.765 h 1.3650002 Z "/>
         </symbol>
     </defs>
-</svg><rect x="1071.2" y="61.0" width="41.3" height="4" rx="2" fill="#73817E" fill-opacity="0.45"/><path d="M1152.0,45.0 L1157.0,53.0 L1162.0,45.0 Z" fill="#F2799C"/><path d="M1117.8,60.3 L1122.6,62.5 L1127.4,62.7 L1132.3,65.2 L1137.1,65.2 L1142.0,65.2 L1146.8,64.9 L1151.6,65.2 L1156.5,64.6 L1161.3,65.2" fill="none" stroke="#F2799C" stroke-width="1.5" stroke-linejoin="round"/><rect x="827.6" y="82.0" width="191.7" height="144.0" rx="5" fill="#121918" stroke="#222C2B"/><line x1="837.6" y1="123.0" x2="1009.3" y2="123.0" stroke="#E7EEEC" stroke-opacity="0.06"/><line x1="837.6" y1="154.0" x2="1009.3" y2="154.0" stroke="#E7EEEC" stroke-opacity="0.06"/><line x1="837.6" y1="185.0" x2="1009.3" y2="185.0" stroke="#E7EEEC" stroke-opacity="0.06"/><path d="M957.8,138.1 C959.3,137.6 963.5,135.5 966.4,134.8 C969.3,134.2 972.1,134.1 975.0,134.2 C977.9,134.2 980.7,134.8 983.6,135.2 C986.4,135.6 989.3,136.2 992.2,136.4 C995.0,136.6 997.9,136.7 1000.8,136.3 C1003.6,135.9 1007.9,134.2 1009.3,133.8 L1009.3,161.4 C1007.9,161.3 1003.6,161.5 1000.8,160.9 C997.9,160.3 995.0,159.2 992.2,158.0 C989.3,156.8 986.4,155.2 983.6,153.8 C980.7,152.4 977.9,150.8 975.0,149.8 C972.1,148.7 969.3,147.8 966.4,147.4 C963.5,147.1 959.3,147.7 957.8,147.7 Z" fill="#F2799C" fill-opacity="0.2"/><path d="M957.8,142.9 C959.3,142.6 963.5,141.3 966.4,141.1 C969.3,141.0 972.1,141.4 975.0,142.0 C977.9,142.5 980.7,143.6 983.6,144.5 C986.4,145.4 989.3,146.5 992.2,147.2 C995.0,147.9 997.9,148.5 1000.8,148.6 C1003.6,148.7 1007.9,147.8 1009.3,147.6" fill="none" stroke="#F2799C" stroke-width="1.8" stroke-dasharray="4 3"/><path d="M837.6,185.7 C839.0,183.9 843.3,176.5 846.2,174.8 C849.0,173.1 851.9,176.9 854.8,175.4 C857.6,174.0 860.5,167.3 863.4,166.3 C866.2,165.2 869.1,168.6 871.9,169.4 C874.8,170.2 877.7,171.5 880.5,171.1 C883.4,170.8 886.3,166.8 889.1,167.4 C892.0,168.1 894.8,173.5 897.7,175.0 C900.6,176.4 903.4,176.6 906.3,176.1 C909.2,175.5 912.0,173.3 914.9,171.5 C917.7,169.8 920.6,167.0 923.5,165.4 C926.3,163.8 929.2,164.1 932.1,161.9 C934.9,159.8 937.8,154.4 940.6,152.4 C943.5,150.5 946.4,151.8 949.2,150.4 C952.1,149.0 956.4,145.1 957.8,144.0" fill="none" stroke="#3BB3A6" stroke-width="2"/><path d="M837.6,188.4 C839.0,188.3 843.3,187.7 846.2,187.7 C849.0,187.6 851.9,187.8 854.8,188.0 C857.6,188.3 860.5,188.7 863.4,189.1 C866.2,189.5 869.1,190.1 871.9,190.5 C874.8,190.9 877.7,191.3 880.5,191.6 C883.4,191.8 886.3,192.0 889.1,191.9 C892.0,191.8 894.8,191.6 897.7,191.2 C900.6,190.7 903.4,190.0 906.3,189.2 C909.2,188.4 912.0,187.3 914.9,186.2 C917.7,185.1 920.6,183.8 923.5,182.5 C926.3,181.2 929.2,179.8 932.1,178.5 C934.9,177.2 937.8,175.9 940.6,174.8 C943.5,173.6 946.4,172.6 949.2,171.8 C952.1,171.0 956.4,170.2 957.8,169.9" fill="none" stroke="#8FA4EC" stroke-width="1.6"/><rect x="1027.3" y="82.0" width="60.6" height="144.0" rx="5" fill="#121918" stroke="#222C2B"/><rect x="1037.3" y="92.0" width="36.5" height="20.8" rx="1.5" fill="#3BB3A6"/><rect x="1037.3" y="117.8" width="29.2" height="20.8" rx="1.5" fill="#3BB3A6"/><rect x="1037.3" y="143.6" width="22.3" height="20.8" rx="1.5" fill="#8FA4EC"/><rect x="1037.3" y="169.4" width="16.6" height="20.8" rx="1.5" fill="#8FA4EC"/><rect x="1037.3" y="195.2" width="12.2" height="20.8" rx="1.5" fill="#F0B35C"/><rect x="1095.9" y="82.0" width="74.1" height="144.0" rx="5" fill="#121918" stroke="#222C2B"/><path d="M1133.0,129.0 A25.0,25.0 0 0 1 1146.1,175.3 L1140.6,166.4 A14.5,14.5 0 0 0 1133.0,139.5 Z" fill="#3BB3A6"/><path d="M1145.0,175.9 A25.0,25.0 0 0 1 1110.9,165.8 L1120.2,160.8 A14.5,14.5 0 0 0 1140.0,166.7 Z" fill="#8FA4EC"/><path d="M1110.3,164.7 A25.0,25.0 0 0 1 1113.9,137.8 L1121.9,144.6 A14.5,14.5 0 0 0 1119.8,160.2 Z" fill="#F2799C"/><path d="M1114.7,136.9 A25.0,25.0 0 0 1 1131.7,129.0 L1132.2,139.5 A14.5,14.5 0 0 0 1122.4,144.1 Z" fill="#F0B35C"/><svg width="404.1" height="41.2" x="54.0" y="70.0" class="typst-doc" viewBox="0 0 404.11799999999994 41.184" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
+</svg><rect x="1071.2" y="61.0" width="41.3" height="4" rx="2" fill="#7C8784" fill-opacity="0.45"/><path d="M1152.0,45.0 L1157.0,53.0 L1162.0,45.0 Z" fill="#C03A62"/><path d="M1117.8,60.3 L1122.6,62.5 L1127.4,62.7 L1132.3,65.2 L1137.1,65.2 L1142.0,65.2 L1146.8,64.9 L1151.6,65.2 L1156.5,64.6 L1161.3,65.2" fill="none" stroke="#C03A62" stroke-width="1.5" stroke-linejoin="round"/><rect x="827.6" y="82.0" width="191.7" height="144.0" rx="5" fill="#FFFFFF" stroke="#E1E4DF"/><line x1="837.6" y1="123.0" x2="1009.3" y2="123.0" stroke="#121A19" stroke-opacity="0.06"/><line x1="837.6" y1="154.0" x2="1009.3" y2="154.0" stroke="#121A19" stroke-opacity="0.06"/><line x1="837.6" y1="185.0" x2="1009.3" y2="185.0" stroke="#121A19" stroke-opacity="0.06"/><path d="M957.8,138.1 C959.3,137.6 963.5,135.5 966.4,134.8 C969.3,134.2 972.1,134.1 975.0,134.2 C977.9,134.2 980.7,134.8 983.6,135.2 C986.4,135.6 989.3,136.2 992.2,136.4 C995.0,136.6 997.9,136.7 1000.8,136.3 C1003.6,135.9 1007.9,134.2 1009.3,133.8 L1009.3,161.4 C1007.9,161.3 1003.6,161.5 1000.8,160.9 C997.9,160.3 995.0,159.2 992.2,158.0 C989.3,156.8 986.4,155.2 983.6,153.8 C980.7,152.4 977.9,150.8 975.0,149.8 C972.1,148.7 969.3,147.8 966.4,147.4 C963.5,147.1 959.3,147.7 957.8,147.7 Z" fill="#C03A62" fill-opacity="0.2"/><path d="M957.8,142.9 C959.3,142.6 963.5,141.3 966.4,141.1 C969.3,141.0 972.1,141.4 975.0,142.0 C977.9,142.5 980.7,143.6 983.6,144.5 C986.4,145.4 989.3,146.5 992.2,147.2 C995.0,147.9 997.9,148.5 1000.8,148.6 C1003.6,148.7 1007.9,147.8 1009.3,147.6" fill="none" stroke="#C03A62" stroke-width="1.8" stroke-dasharray="4 3"/><path d="M837.6,185.7 C839.0,183.9 843.3,176.5 846.2,174.8 C849.0,173.1 851.9,176.9 854.8,175.4 C857.6,174.0 860.5,167.3 863.4,166.3 C866.2,165.2 869.1,168.6 871.9,169.4 C874.8,170.2 877.7,171.5 880.5,171.1 C883.4,170.8 886.3,166.8 889.1,167.4 C892.0,168.1 894.8,173.5 897.7,175.0 C900.6,176.4 903.4,176.6 906.3,176.1 C909.2,175.5 912.0,173.3 914.9,171.5 C917.7,169.8 920.6,167.0 923.5,165.4 C926.3,163.8 929.2,164.1 932.1,161.9 C934.9,159.8 937.8,154.4 940.6,152.4 C943.5,150.5 946.4,151.8 949.2,150.4 C952.1,149.0 956.4,145.1 957.8,144.0" fill="none" stroke="#0B5D5E" stroke-width="2"/><path d="M837.6,188.4 C839.0,188.3 843.3,187.7 846.2,187.7 C849.0,187.6 851.9,187.8 854.8,188.0 C857.6,188.3 860.5,188.7 863.4,189.1 C866.2,189.5 869.1,190.1 871.9,190.5 C874.8,190.9 877.7,191.3 880.5,191.6 C883.4,191.8 886.3,192.0 889.1,191.9 C892.0,191.8 894.8,191.6 897.7,191.2 C900.6,190.7 903.4,190.0 906.3,189.2 C909.2,188.4 912.0,187.3 914.9,186.2 C917.7,185.1 920.6,183.8 923.5,182.5 C926.3,181.2 929.2,179.8 932.1,178.5 C934.9,177.2 937.8,175.9 940.6,174.8 C943.5,173.6 946.4,172.6 949.2,171.8 C952.1,171.0 956.4,170.2 957.8,169.9" fill="none" stroke="#3D56A6" stroke-width="1.6"/><rect x="1027.3" y="82.0" width="60.6" height="144.0" rx="5" fill="#FFFFFF" stroke="#E1E4DF"/><rect x="1037.3" y="92.0" width="36.5" height="20.8" rx="1.5" fill="#0B5D5E"/><rect x="1037.3" y="117.8" width="29.2" height="20.8" rx="1.5" fill="#0B5D5E"/><rect x="1037.3" y="143.6" width="22.3" height="20.8" rx="1.5" fill="#3D56A6"/><rect x="1037.3" y="169.4" width="16.6" height="20.8" rx="1.5" fill="#3D56A6"/><rect x="1037.3" y="195.2" width="12.2" height="20.8" rx="1.5" fill="#C27C0E"/><rect x="1095.9" y="82.0" width="74.1" height="144.0" rx="5" fill="#FFFFFF" stroke="#E1E4DF"/><path d="M1133.0,129.0 A25.0,25.0 0 0 1 1146.1,175.3 L1140.6,166.4 A14.5,14.5 0 0 0 1133.0,139.5 Z" fill="#0B5D5E"/><path d="M1145.0,175.9 A25.0,25.0 0 0 1 1110.9,165.8 L1120.2,160.8 A14.5,14.5 0 0 0 1140.0,166.7 Z" fill="#3D56A6"/><path d="M1110.3,164.7 A25.0,25.0 0 0 1 1113.9,137.8 L1121.9,144.6 A14.5,14.5 0 0 0 1119.8,160.2 Z" fill="#C03A62"/><path d="M1114.7,136.9 A25.0,25.0 0 0 1 1131.7,129.0 L1132.2,139.5 A14.5,14.5 0 0 0 1122.4,144.1 Z" fill="#C27C0E"/><svg width="404.1" height="41.2" x="54.0" y="70.0" class="typst-doc" viewBox="0 0 404.11799999999994 41.184" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 31.811999999999998)">
-            <use xlink:href="#g8B1F02A07EE7528DE51E3809494D39E0" x="0" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gF064182D50DACB6020ED8AD4DBEA0D4D" x="22.33" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g9A603B3891A2D07F8B2F66A2B5CD2F0E" x="47.145999999999994" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gF9E0AF497A43183845D3D90F35325110" x="71.874" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g9A603B3891A2D07F8B2F66A2B5CD2F0E" x="87.054" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gA95DBA44E36C0CE45A63EAED714F2F59" x="111.32000000000001" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gB3BFE3A37F5FC87F9BC91B7B8C64593A" x="133.606" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g2421E897CD5C509E0CE33E1ACB70F135" x="150.018" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g480DE1A1FE904F07EB5AE3D5ADC8CF96" x="173.25" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g45EB786F583FF1BF272E80E8EBC91903" x="184.426" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g131A8165552AF2F9EDFA099389D96138" x="203.76399999999998" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g8B1F02A07EE7528DE51E3809494D39E0" x="228.57999999999998" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g39ADC74EE4F524FF025FD257CD0A4435" x="250.90999999999997" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g480DE1A1FE904F07EB5AE3D5ADC8CF96" x="261.844" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g9E9321E960CAE79D4D8019AFBB31D2D7" x="273.02" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g8B1F02A07EE7528DE51E3809494D39E0" x="293.238" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gA5FDC75A84DB0E97824E29D395EC72FC" x="315.26" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#g9A603B3891A2D07F8B2F66A2B5CD2F0E" x="343.574" y="0" fill="#e7eeec" fill-rule="nonzero"/>
-            <use xlink:href="#gF064182D50DACB6020ED8AD4DBEA0D4D" x="368.85200000000003" y="0" fill="#e7eeec" fill-rule="nonzero"/>
+            <use xlink:href="#g8B1F02A07EE7528DE51E3809494D39E0" x="0" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gF064182D50DACB6020ED8AD4DBEA0D4D" x="22.33" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g9A603B3891A2D07F8B2F66A2B5CD2F0E" x="47.145999999999994" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gF9E0AF497A43183845D3D90F35325110" x="71.874" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g9A603B3891A2D07F8B2F66A2B5CD2F0E" x="87.054" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gA95DBA44E36C0CE45A63EAED714F2F59" x="111.32000000000001" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gB3BFE3A37F5FC87F9BC91B7B8C64593A" x="133.606" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g2421E897CD5C509E0CE33E1ACB70F135" x="150.018" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g480DE1A1FE904F07EB5AE3D5ADC8CF96" x="173.25" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g45EB786F583FF1BF272E80E8EBC91903" x="184.426" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g131A8165552AF2F9EDFA099389D96138" x="203.76399999999998" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g8B1F02A07EE7528DE51E3809494D39E0" x="228.57999999999998" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g39ADC74EE4F524FF025FD257CD0A4435" x="250.90999999999997" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g480DE1A1FE904F07EB5AE3D5ADC8CF96" x="261.844" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g9E9321E960CAE79D4D8019AFBB31D2D7" x="273.02" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g8B1F02A07EE7528DE51E3809494D39E0" x="293.238" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gA5FDC75A84DB0E97824E29D395EC72FC" x="315.26" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#g9A603B3891A2D07F8B2F66A2B5CD2F0E" x="343.574" y="0" fill="#121a19" fill-rule="nonzero"/>
+            <use xlink:href="#gF064182D50DACB6020ED8AD4DBEA0D4D" x="368.85200000000003" y="0" fill="#121a19" fill-rule="nonzero"/>
         </g>
         <g class="typst-text" transform="matrix(1 0 0 -1 393.6679999999999 31.811999999999998)">
-            <use xlink:href="#gE4DEA9A06029077924F715DEDBA3CCBD" x="0" y="0" fill="#f2799c" fill-rule="nonzero"/>
+            <use xlink:href="#gE4DEA9A06029077924F715DEDBA3CCBD" x="0" y="0" fill="#c03a62" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -562,50 +562,50 @@
 </svg><svg width="433.2" height="17.7" x="54.0" y="123.2" class="typst-doc" viewBox="0 0 433.1905 17.6605" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 13.6135)">
-            <use xlink:href="#gA45A5D3E7F91DD21554FBB3C27369D04" x="0" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="14.202500000000002" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="23.645500000000002" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gADCBBD572E12D1F0269392D3D8874DB0" x="31.872500000000002" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gE9FFE6A58E7435AEFAE77CF38C100010" x="42.474500000000006" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="53.11450000000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="63.8875" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="73.3305" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="79.876" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="90.516" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g3A7EFC0A993E8F92C2B964C996BBD697" x="98.74300000000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="107.92000000000002" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g967B9894BD7F0B372E03E44FC1E66AFC" x="114.44650000000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g49E957A23921DCD58E53FA541E4C552B" x="124.47850000000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="135.12800000000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="145.901" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g51BEC006A443210B47320F4A6C19A71D" x="152.817" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="159.6285" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="172.7195" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gDE9EAC878569BEB8CE47AF24D63D8F9D" x="182.16250000000002" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="192.76450000000003" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="208.26850000000005" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g1B289AEC57CFFB9D2262A0C8C22690E6" x="216.49550000000005" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g3117DFC9657117BE43F5D7DBF856B4B0" x="220.97950000000006" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="225.53950000000006" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g967B9894BD7F0B372E03E44FC1E66AFC" x="236.17950000000008" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="246.2115000000001" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gB51D8A381A60772C40FE155402DE4E6A" x="259.30250000000007" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="265.96200000000005" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="272.48850000000004" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gF3B46FAA49966F4E45DEA246437068A8" x="283.26150000000007" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="303.75300000000004" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gDE9EAC878569BEB8CE47AF24D63D8F9D" x="313.196" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gDE9EAC878569BEB8CE47AF24D63D8F9D" x="323.798" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="334.4" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g51BEC006A443210B47320F4A6C19A71D" x="345.00199999999995" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="351.8135" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g51BEC006A443210B47320F4A6C19A71D" x="361.133" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g967B9894BD7F0B372E03E44FC1E66AFC" x="367.897" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="377.929" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g7DBE8EC2C9CE7B9F374C2151721A9612" x="393.43299999999994" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g8B5CBA399ED604FA7A9123BE1C64E6D7" x="403.74049999999994" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g420BD5B33C122C4B0B6499A702A5D206" x="418.94999999999993" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
-            <use xlink:href="#g66FC51C759DA3B597A86013168C07394" x="428.70649999999995" y="0" fill="#3bb3a6" fill-rule="nonzero"/>
+            <use xlink:href="#gA45A5D3E7F91DD21554FBB3C27369D04" x="0" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="14.202500000000002" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="23.645500000000002" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gADCBBD572E12D1F0269392D3D8874DB0" x="31.872500000000002" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gE9FFE6A58E7435AEFAE77CF38C100010" x="42.474500000000006" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="53.11450000000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="63.8875" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="73.3305" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="79.876" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="90.516" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g3A7EFC0A993E8F92C2B964C996BBD697" x="98.74300000000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="107.92000000000002" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g967B9894BD7F0B372E03E44FC1E66AFC" x="114.44650000000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g49E957A23921DCD58E53FA541E4C552B" x="124.47850000000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="135.12800000000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="145.901" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g51BEC006A443210B47320F4A6C19A71D" x="152.817" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="159.6285" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="172.7195" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gDE9EAC878569BEB8CE47AF24D63D8F9D" x="182.16250000000002" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="192.76450000000003" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="208.26850000000005" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g1B289AEC57CFFB9D2262A0C8C22690E6" x="216.49550000000005" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g3117DFC9657117BE43F5D7DBF856B4B0" x="220.97950000000006" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="225.53950000000006" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g967B9894BD7F0B372E03E44FC1E66AFC" x="236.17950000000008" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g948DDCCCD38BF0DC7F5EA59DB3487FA" x="246.2115000000001" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gB51D8A381A60772C40FE155402DE4E6A" x="259.30250000000007" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8B8BE0EF954F353478180663DB0FEF21" x="265.96200000000005" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="272.48850000000004" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gF3B46FAA49966F4E45DEA246437068A8" x="283.26150000000007" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="303.75300000000004" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gDE9EAC878569BEB8CE47AF24D63D8F9D" x="313.196" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gDE9EAC878569BEB8CE47AF24D63D8F9D" x="323.798" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8E7A4218FF5B1F4C172E3D3B935A9666" x="334.4" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g51BEC006A443210B47320F4A6C19A71D" x="345.00199999999995" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g85E51CA3A2309335E24A34F1A92A209" x="351.8135" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g51BEC006A443210B47320F4A6C19A71D" x="361.133" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g967B9894BD7F0B372E03E44FC1E66AFC" x="367.897" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#gFE39603C0909427B322C7C2F750B3C28" x="377.929" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g7DBE8EC2C9CE7B9F374C2151721A9612" x="393.43299999999994" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g8B5CBA399ED604FA7A9123BE1C64E6D7" x="403.74049999999994" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g420BD5B33C122C4B0B6499A702A5D206" x="418.94999999999993" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
+            <use xlink:href="#g66FC51C759DA3B597A86013168C07394" x="428.70649999999995" y="0" fill="#0b5d5e" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
@@ -676,53 +676,53 @@
 </svg><svg width="395.1" height="13.5" x="54.0" y="152.8" class="typst-doc" viewBox="0 0 395.11775 13.47775" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml">
     <g>
         <g class="typst-text" transform="matrix(1 0 0 -1 0 10.38925)">
-            <use xlink:href="#g6306E7E994A2AA1713468BBCB31268B0" x="0" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g91847E87FDFF3A5DE87481F56565E002" x="10.91125" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gDEA5D0D8FADD340E2F107D5E0579B729" x="18.995" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gEF11CFFC6633706F62CEC440976DC1BC" x="25.918750000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g6306E7E994A2AA1713468BBCB31268B0" x="33.28475" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g4B7EC4E016EF45043E1C265CDBB1BAF6" x="44.312000000000005" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="57.398250000000004" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g212CA19865CBDE1217DA24816FF353B9" x="64.96000000000001" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g35F2E71CA9AB30B0CBF9DA6DBB429621" x="72.18100000000001" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="77.34300000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g51DE3A1E1D83E41153B18610EF62E45B" x="84.99900000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g328047AF4AA70D52EBA1B108A74E02E5" x="93.09000000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gA85A6317D10B54D7B1357A28E5F28D48" x="99.36850000000001" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="102.84850000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g51DE3A1E1D83E41153B18610EF62E45B" x="111.07000000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="122.87300000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8C32BC65C34A96519FAF128EFE8AA6B2" x="130.35500000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="138.47500000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="143.45575000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g11C6A00DC378CF03A0EC2801A8C34FF5" x="151.56850000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g328047AF4AA70D52EBA1B108A74E02E5" x="162.90025000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="169.17875000000004" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="176.83475000000004" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="185.52025000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="193.00225000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g6306E7E994A2AA1713468BBCB31268B0" x="201.70950000000002" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g4D87841246930F4BEF17165809AA09C7" x="212.73675000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="224.31500000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="231.79700000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="240.12000000000003" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g11C6A00DC378CF03A0EC2801A8C34FF5" x="248.23275000000004" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="259.521" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="267.177" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="272.3245" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="280.6475" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gA85A6317D10B54D7B1357A28E5F28D48" x="288.86899999999997" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g51DE3A1E1D83E41153B18610EF62E45B" x="292.349" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g35F2E71CA9AB30B0CBF9DA6DBB429621" x="300.3385" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="309.24875" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g20DC1F9AAE24622CB5630906C5906037" x="316.53499999999997" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="330.73049999999995" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="338.95199999999994" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gCDE7EFC2D1FEE2E607FB363A09614AF5" x="343.94724999999994" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="355.77924999999993" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gB44D59096BB759B3AAAFA70F0FC28DEE" x="363.2612499999999" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#g1C9A37D822795259C633EEB5F7FC3718" x="376.7244999999999" y="0" fill="#73817e" fill-rule="nonzero"/>
-            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="386.4104999999999" y="0" fill="#73817e" fill-rule="nonzero"/>
+            <use xlink:href="#g6306E7E994A2AA1713468BBCB31268B0" x="0" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g91847E87FDFF3A5DE87481F56565E002" x="10.91125" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gDEA5D0D8FADD340E2F107D5E0579B729" x="18.995" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gEF11CFFC6633706F62CEC440976DC1BC" x="25.918750000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g6306E7E994A2AA1713468BBCB31268B0" x="33.28475" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g4B7EC4E016EF45043E1C265CDBB1BAF6" x="44.312000000000005" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="57.398250000000004" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g212CA19865CBDE1217DA24816FF353B9" x="64.96000000000001" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g35F2E71CA9AB30B0CBF9DA6DBB429621" x="72.18100000000001" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="77.34300000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g51DE3A1E1D83E41153B18610EF62E45B" x="84.99900000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g328047AF4AA70D52EBA1B108A74E02E5" x="93.09000000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gA85A6317D10B54D7B1357A28E5F28D48" x="99.36850000000001" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="102.84850000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g51DE3A1E1D83E41153B18610EF62E45B" x="111.07000000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="122.87300000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8C32BC65C34A96519FAF128EFE8AA6B2" x="130.35500000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="138.47500000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="143.45575000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g11C6A00DC378CF03A0EC2801A8C34FF5" x="151.56850000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g328047AF4AA70D52EBA1B108A74E02E5" x="162.90025000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="169.17875000000004" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="176.83475000000004" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="185.52025000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="193.00225000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g6306E7E994A2AA1713468BBCB31268B0" x="201.70950000000002" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g4D87841246930F4BEF17165809AA09C7" x="212.73675000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="224.31500000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="231.79700000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="240.12000000000003" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g11C6A00DC378CF03A0EC2801A8C34FF5" x="248.23275000000004" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gE82C7746D8A53807105A6C28E68DD404" x="259.521" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="267.177" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="272.3245" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="280.6475" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gA85A6317D10B54D7B1357A28E5F28D48" x="288.86899999999997" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g51DE3A1E1D83E41153B18610EF62E45B" x="292.349" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g35F2E71CA9AB30B0CBF9DA6DBB429621" x="300.3385" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="309.24875" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g20DC1F9AAE24622CB5630906C5906037" x="316.53499999999997" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g3FD520DCEE5987AAA775A0F670259052" x="330.73049999999995" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g29520F652F1FFBFC9465DCA9FEB98CC2" x="338.95199999999994" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gCDE7EFC2D1FEE2E607FB363A09614AF5" x="343.94724999999994" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g8F8EEC77C583627535F9CF6EAE5FE10A" x="355.77924999999993" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gB44D59096BB759B3AAAFA70F0FC28DEE" x="363.2612499999999" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#g1C9A37D822795259C633EEB5F7FC3718" x="376.7244999999999" y="0" fill="#7c8784" fill-rule="nonzero"/>
+            <use xlink:href="#gECBACBE431F5FABCB1A8B9511612537C" x="386.4104999999999" y="0" fill="#7c8784" fill-rule="nonzero"/>
         </g>
     </g>
     <defs id="glyph">
