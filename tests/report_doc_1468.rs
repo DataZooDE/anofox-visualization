@@ -190,3 +190,30 @@ fn a_contract_plot_takes_its_caption() {
         .unwrap()
         .contains("Figure 1."));
 }
+
+/// #1516 S4: a columns block reaches the document raw (its own columns), not
+/// as the static page's HTML columns (a #1564 regression stacked them).
+#[test]
+fn columns_reach_the_document_raw() {
+    struct Md;
+    impl DataProvider for Md {
+        fn execute(&mut self, _sql: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn query(&mut self, _sql: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
+            Ok(vec![(
+                "c0".into(),
+                vec![Value::Str(
+                    "```{=columns}\n{\"columns\":[{\"width\":0.4,\"md\":\"Left\"},{\"width\":null,\"md\":\"Right\"}]}\n```".into(),
+                )],
+            )])
+        }
+    }
+    let script = "SELECT 'Cols'::TAB;\nSELECT 'x'::MARKDOWN;";
+    let doc = render_dashboard_doc(script, &mut Md, &DashboardOptions::default()).unwrap();
+    let prose = format!("{:?}", doc.blocks);
+    assert!(
+        prose.contains("columns") && !prose.contains("dp-columns"),
+        "{prose}"
+    );
+}

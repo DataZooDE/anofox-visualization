@@ -334,6 +334,8 @@ impl P<'_> {
             '#' | '$' => Err(format!("{c} in math")),
             '&' => Err("alignment (&) is not supported".into()),
             '~' => Ok(" ".into()),
+            // LaTeX's `a / b` is a slash; Typst's `/` would make a fraction
+            '/' => Ok("\\/".into()),
             '\'' => Ok("'".into()),
             c => Ok(c.to_string()),
         }
@@ -411,6 +413,8 @@ mod tests {
     #[test]
     fn latex_math_as_typst() {
         assert_eq!(to_typst(r"\frac{a}{b}").unwrap(), "frac(a, b)");
+        // a slash stays a slash (Typst's `/` would be a fraction)
+        assert_eq!(to_typst(r"a / b").unwrap(), "a \\/ b");
         assert_eq!(to_typst(r"x_i^2").unwrap(), "x_i^2");
         assert_eq!(to_typst(r"\sum_{j=1}^{20} g").unwrap(), "sum_(j =1)^20 g");
         assert_eq!(to_typst(r"\mathcal{N}").unwrap(), "cal(N)");

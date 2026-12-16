@@ -551,7 +551,8 @@ pub fn render_dashboard_doc(
             continue;
         }
         if let Some(md) = markdown_text(rows, roles) {
-            let html = markdown_html(&md, rows, &ropts);
+            // #1516: the document draws its own columns (raw block kept)
+            let html = markdown_html_doc(&md, rows, &ropts);
             // a caption goes under the chart right before it
             // (#1520: also a contract plot call's)
             let prev_chart = si >= 2 && {
@@ -3695,6 +3696,21 @@ pub fn markdown_body_html(
 /// `assets/` (or a `data:` URI) — never fetched from elsewhere, so an
 /// `https:` image shows its alt text.
 pub fn markdown_html(md: &str, rows: &[(String, Vec<Value>)], o: &RenderOptions) -> String {
+    markdown_html_with(md, rows, o, true)
+}
+
+/// [`markdown_html`] for a typeset document (PDF, Word, PowerPoint): its
+/// ```` ```{=columns} ```` blocks stay raw, for the document's own columns.
+fn markdown_html_doc(md: &str, rows: &[(String, Vec<Value>)], o: &RenderOptions) -> String {
+    markdown_html_with(md, rows, o, false)
+}
+
+fn markdown_html_with(
+    md: &str,
+    rows: &[(String, Vec<Value>)],
+    o: &RenderOptions,
+    columns: bool,
+) -> String {
     let mut budget = MD_IMAGE_BUDGET_BYTES;
     let root = o.asset_root.as_deref();
     let mut image = |src: &str| md_image(src, root, &mut budget).map(|(href, _)| href);
@@ -3704,6 +3720,9 @@ pub fn markdown_html(md: &str, rows: &[(String, Vec<Value>)], o: &RenderOptions)
         image: &mut image,
     };
     let html = crate::markdown_html::render_with_values(md, rows, &o.locale, &mut mo);
+    if !columns {
+        return html;
+    }
     static_columns(&html, &mut |t: &str| {
         let mut mo = crate::markdown_html::Opts {
             breaks: false,

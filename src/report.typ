@@ -262,7 +262,14 @@
     // #1522: a picture from the report's assets/ (as a file), else its alt
     // text; a block, so its 100 % is the column's width
     let src = n.at("src", default: none)
-    if src != none and src.starts-with("/img-") { block(width: 100%, align(center, image(src, width: 100%, height: if slides { fig-h } else { auto }, fit: "contain"))) } else { emph(n.at("alt", default: "")) }
+    // (on a slide: as wide as its container — a column's in `.columns` —
+    // at most the figure height, never a box taller than the picture)
+    if src != none and src.starts-with("/img-") {
+      if slides { layout(size => {
+        let a = measure(image(src, width: size.width))
+        align(center, image(src, height: calc.min(a.height, fig-h)))
+      }) } else { block(width: 100%, align(center, image(src, width: 100%))) }
+    } else { emph(n.at("alt", default: "")) }
   }
   else if t == "a" {
     let href = n.at("href", default: "")
@@ -297,13 +304,14 @@
     // #1522: a paragraph of pictures: side by side, one height, centred
     // (on a page: each as wide as the column)
     let srcs = n.c.filter(x => type(x) == dictionary).map(x => x.src)
-    if not slides { for s in srcs { block(width: 100%, image(s, width: 100%)) } } else { context {
+    // (the width is the container's: a column's in `.columns`, else the slide's)
+    if not slides { for s in srcs { block(width: 100%, image(s, width: 100%)) } } else { layout(size => {
       let gap = 0.2in
-      let avail = page.width - 2 * frame.x * 1in
+      let avail = size.width
       let aspects = srcs.map(s => measure(image(s, height: 1in)).width / 1in)
       let hh = calc.min(fig-h, (avail - gap * (srcs.len() - 1)) / aspects.sum())
       align(center, stack(dir: ltr, spacing: gap, ..srcs.map(s => image(s, height: hh))))
-    } }
+    }) }
   }
   // on a template's slide, a paragraph all in italics is a tagline: grey
   else if t == "p" and tpl and n.c.filter(x => not (type(x) == str and x.trim() == "")).len() > 0 and n.c.all(x => (type(x) == str and x.trim() == "") or (type(x) == dictionary and x.t == "i")) { par(text(fill: muted-tpl, n.c.map(inl).join())) }
