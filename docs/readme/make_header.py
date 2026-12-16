@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate the README header banners (header.svg, header-mobile.svg) in
-DataZoo's colours (the website's dark palette, website/showcase/site-theme.json).
+DataZoo's colours, as the website (its light theme).
 
 Text is set with Typst (Lato) and embedded as outlined glyphs, so the SVGs
 render identically on GitHub without web fonts. Requires `typst` on PATH and
@@ -19,21 +19,21 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_DIR = os.environ.get("LATO_DIR", os.path.expanduser("~/.local/share/fonts"))
 
-# DataZoo, dark
-BG = "#0B1010"
-PANEL = "#121918"
-LINE = "#222C2B"
-INK = "#E7EEEC"
-MUTED = "#73817E"
-TEAL = "#3BB3A6"
-MINT = "#6ED1C5"
-PINK = "#F2799C"
-INDIGO = "#8FA4EC"
-AMBER = "#F0B35C"
+# DataZoo, as the website (its light Starlight theme, website/src/styles)
+BG = "#F4F5F3"
+PANEL = "#FFFFFF"
+LINE = "#E1E4DF"
+INK = "#121A19"
+MUTED = "#7C8784"
+TEAL = "#0B5D5E"
+MINT = "#3BB3A6"
+PINK = "#C03A62"
+INDIGO = "#3D56A6"
+AMBER = "#C27C0E"
 
 TITLE = "anofox-visualization · dashboards, reports and slides from annotated SQL"
 DESC = (
-    "The anofox-visualization wordmark on a dark background with the line "
+    "The anofox-visualization wordmark on a light background with the line "
     "'Dashboards, reports and slides from annotated SQL.' Beside it, a SQL "
     "query with role casts (::XAXIS, ::LINECHART, ::METRIC) and an arrow to "
     "the dashboard it becomes: three KPI tiles, a line chart with a forecast "
@@ -143,8 +143,8 @@ def code_panel(x0, y0, w, h):
 
 def arrow(x0, x1, y):
     return (
-        f'<line x1="{x0:.1f}" y1="{y:.1f}" x2="{x1 - 7:.1f}" y2="{y:.1f}" stroke="{MINT}" stroke-width="2.2" stroke-linecap="round"/>'
-        f'<path d="M{x1:.1f},{y:.1f} L{x1 - 9:.1f},{y - 5.5:.1f} L{x1 - 9:.1f},{y + 5.5:.1f} Z" fill="{MINT}"/>'
+        f'<line x1="{x0:.1f}" y1="{y:.1f}" x2="{x1 - 7:.1f}" y2="{y:.1f}" stroke="{TEAL}" stroke-width="2.2" stroke-linecap="round"/>'
+        f'<path d="M{x1:.1f},{y:.1f} L{x1 - 9:.1f},{y - 5.5:.1f} L{x1 - 9:.1f},{y + 5.5:.1f} Z" fill="{TEAL}"/>'
     )
 
 
