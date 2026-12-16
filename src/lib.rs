@@ -71,6 +71,8 @@ pub mod report_import;
 pub mod report_pdf;
 #[cfg(feature = "pdf")]
 pub mod report_pptx;
+#[cfg(feature = "pdf")]
+pub mod report_template_from;
 pub mod roles;
 pub mod shapes;
 pub mod sql;

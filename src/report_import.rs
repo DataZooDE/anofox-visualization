@@ -21,14 +21,14 @@ pub struct Import {
 /// A paragraph: its text as Markdown (bold kept), whether it is a bullet,
 /// and its largest type size (points).
 #[derive(Clone, Debug)]
-struct Para {
+pub(crate) struct Para {
     md: String,
-    plain: String,
+    pub(crate) plain: String,
     bullet: bool,
-    size: f64,
-    bold: bool,
+    pub(crate) size: f64,
+    pub(crate) bold: bool,
     /// its first run's colour (RRGGBB), if set
-    color: Option<String>,
+    pub(crate) color: Option<String>,
 }
 
 /// What a slide holds, in reading order.
@@ -136,7 +136,15 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
             .map_or(layout, |(_, to)| to.trim().to_string());
         let items = d.items(&xml, part, n);
         // #1537: a large title alone (and a lead line) is a section slide
-        let layout = if n_shown > 1 && is_section(&items) {
+        // a slide named in the map (`#3 = Section Header`, as `--lift`
+        // writes it) goes on that layout, whatever it looks like
+        let own = map
+            .iter()
+            .find(|(from, _)| from.trim() == format!("#{n}"))
+            .map(|(_, to)| to.trim().to_string());
+        let layout = if let Some(l) = own {
+            l
+        } else if n_shown > 1 && is_section(&items) {
             map.iter()
                 .find(|(from, _)| from.trim().eq_ignore_ascii_case("Section Header"))
                 .map_or("Section Header".to_string(), |(_, to)| {
@@ -932,7 +940,7 @@ pub fn parse_map(text: &str) -> Vec<(String, String)> {
 
 /// The next `tag` element at or after `from`, its end past nested ones of
 /// the same name (groups in groups).
-fn nested_at(xml: &str, tag: &str, from: usize) -> Option<(usize, usize)> {
+pub(crate) fn nested_at(xml: &str, tag: &str, from: usize) -> Option<(usize, usize)> {
     let (at, first_end) = element_at(xml, tag, from)?;
     let start = &xml[at..];
     if start.find('>').is_some_and(|i| start[..i].ends_with('/')) {
@@ -1106,7 +1114,7 @@ fn group_map(el: &str) -> Option<GroupMap> {
 }
 
 /// An element's own place (its first `a:xfrm`), inches.
-fn xfrm(el: &str) -> Option<(f64, f64, f64, f64)> {
+pub(crate) fn xfrm(el: &str) -> Option<(f64, f64, f64, f64)> {
     let (a, b) = element_at(el, "a:xfrm", 0).or_else(|| element_at(el, "p:xfrm", 0))?;
     let x = &el[a..b];
     let n = |t: Option<&str>, k: &str| Some(attr(t?, k)?.parse::<f64>().ok()? / EMU);
@@ -1115,7 +1123,7 @@ fn xfrm(el: &str) -> Option<(f64, f64, f64, f64)> {
 }
 
 /// A shape's paragraphs.
-fn paras_of(sp: &str) -> Vec<Para> {
+pub(crate) fn paras_of(sp: &str) -> Vec<Para> {
     let Some((a, b)) = element_at(sp, "p:txBody", 0) else {
         return Vec::new();
     };
