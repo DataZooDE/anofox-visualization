@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/readme/header-mobile.svg">
+    <img src="docs/readme/header.svg" alt="anofox-visualization · dashboards, reports and slides from annotated SQL" width="1200">
+  </picture>
+</p>
+
 # Anofox Visualization — charts & dashboards for DuckDB, from SQL
 
 <a href="https://datazoode.github.io/anofox-visualization/">
