@@ -497,6 +497,31 @@
     fit-mark("card #" + s.id + "'s text", f, cut)
   }
 })
+// a built-in card's text: on a slide at the 14 pt floor (#1549, #1568)
+#let card-body-pt = if slides { 14pt } else { 10pt }
+// how tall a built-in card is with its text at full size (in context,
+// #1568): badge row, title and rule, text, picture, as draw-card lays them
+#let card-need(s, w) = {
+  let pad = 0.17in
+  let iw = w - 2 * pad
+  let yy = pad
+  if s.at("number", default: none) != none or has-icon(s) { yy += 0.52in }
+  let nodes = s.c
+  if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
+    yy += 0.52in
+    nodes = nodes.slice(1)
+  }
+  if nodes.len() > 0 {
+    yy += measure(block(width: iw, {
+      set text(size: if s.size == none { card-body-pt } else { s.size * 1pt }, hyphenate: false)
+      set par(justify: false, leading: 0.5em, spacing: 0.7em)
+      nodes.map(blk).join()
+    })).height + 0.1in
+  }
+  let pic = s.at("picture", default: none)
+  if pic != none and pic.starts-with("/img-") { yy += calc.min(measure(image(pic, width: iw)).height, 2.2in) + 0.08in }
+  yy + pad
+}
 #let draw-card(s, w, h, fill, stroke, ink) = box(width: w, height: h, {
   place(rect(width: w, height: h, fill: fill, stroke: stroke, radius: if s.kind == "rect" { 0pt } else { 0.06 * calc.min(w, h) }))
   let pad = 0.17in
@@ -538,7 +563,7 @@
     // #1529: the text shrinks to the room above the picture
     let room = calc.max(0.2in, foot - ph - 0.08in - yy)
     let render(f) = {
-      set text(size: (if s.size == none { 10pt } else { s.size * 1pt }) * f, fill: ink, hyphenate: false)
+      set text(size: (if s.size == none { card-body-pt } else { s.size * 1pt }) * f, fill: ink, hyphenate: false)
       set par(justify: false, leading: 0.5em, spacing: 0.7em)
       set align(left)
       nodes.map(blk).join()
@@ -555,7 +580,7 @@
   let (mx, my) = if tpl { (frame.x * 1in, frame.top * 1in) } else if slides { (1.7cm, 1.3cm) } else { (2.5cm, 2.6cm) }
   let free = n.shapes.filter(s => s.x == none or s.y == none)
   // on a template's slide, a row of boxes keeps a gap to the text above it
-  let y0 = here().position().y + if tpl and free.len() > 0 { 0.12in } else { 0pt }
+  let y0 = here().position().y + if (tpl or slides) and free.len() > 0 { 0.12in } else { 0pt }
   // cards sit closer together, as in a slide deck, four to a row (#1523)
   let cards = free.len() > 0 and free.all(s => s.at("card", default: false))
   let k-n = calc.max(if cards { calc.min(free.len(), 4) } else { free.len() }, 1)
@@ -573,6 +598,9 @@
   // room left (#1548); elsewhere they fill the rest of the slide (#1523)
   if tpl and cards and free.all(s => s.h == none) {
     row-h = calc.min(room-h, calc.max(..free.map(s => card-tpl-need(s, cw(s), text-y: card-text-y))))
+  } else if slides and cards and free.all(s => s.h == none) {
+    // #1568: as tall as the tallest card needs, at most the room left
+    row-h = calc.min(room-h, calc.max(..free.map(s => card-need(s, cw(s)))))
   } else if free.any(s => s.at("card", default: false) and s.h == none) { row-h = calc.max(row-h, room-h) }
   // template cards in rows: one text size for all of them
   let card-share = if tpl and cards {
