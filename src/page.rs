@@ -192,6 +192,8 @@ const SLIDES_CSS: &str = "body.dp-slides-on{margin:0;padding:0;overflow:hidden;b
 .dp-shape-diamond:not(.dp-shape-at){position:relative}\
 .dp-shape-diamond::before{content:\"\";position:absolute;inset:3px;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);background:var(--dp-fill)}.dp-shape-diamond>div{position:relative}\
 .dp-shape-card{align-items:flex-start;justify-content:flex-start;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.12)}\
+.dp-shape-top{display:flex;gap:10px;align-items:center;margin:0 0 .4em}.dp-shape:not(.dp-shape-card) .dp-shape-top{justify-content:center}\
+.dp-shape .dp-shape-top svg.dp-shape-icon{width:1.9em;height:1.9em;max-height:none;flex:none}.dp-shape-top .dp-shape-n{margin:0}\
 .dp-shape-n{display:inline-grid;place-items:center;min-width:1.6em;height:1.6em;border-radius:50%;background:var(--ax-accent);color:#fff;font-size:.85em;margin:0 0 .4em}\
 .dp-shape-t{display:block;font-size:1.1em;margin:0 0 .35em;padding-bottom:.3em;border-bottom:2px solid var(--ax-accent)}\
 .dp-shape-pic{display:block;max-width:100%;margin-top:.5em}\

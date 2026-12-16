@@ -654,6 +654,11 @@ fn image_paragraph(n: &Value) -> Option<Vec<(String, String)>> {
 
 /// An ordered list whose items each start in bold (#1523): per item its
 /// bold text and the rest; `None` for any other node.
+/// Whether a box's icon draws here (#1523: a name the icons have).
+fn has_icon(s: &crate::shapes::Shape) -> bool {
+    s.icon.as_deref().and_then(crate::icons::path).is_some()
+}
+
 fn numbered_items(n: &Value) -> Option<Vec<(String, String)>> {
     if n.get("t").and_then(Value::as_str) != Some("ol") {
         return None;
@@ -1303,6 +1308,27 @@ impl Deck {
         )
     }
 
+    /// A box's icon (#1523) as a native shape at `r` (inches): its Material
+    /// Symbols outline as custom geometry, filled in its colour (default
+    /// the accent), so it stays sharp and recolourable; `None` without one
+    /// (or for a name the icons don't have).
+    fn icon_sp(&mut self, s: &crate::shapes::Shape, r: Rect) -> Option<String> {
+        let geom = crate::icons::custom_geometry(s.icon.as_deref()?)?;
+        let colour = s
+            .icon_color
+            .as_deref()
+            .and_then(|c| self.box_colour(c))
+            .unwrap_or_else(|| self.look.accent.clone());
+        let id = self.id();
+        Some(format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Icon {} {id}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm>{geom}<a:solidFill>{}</a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
+            esc(s.icon.as_deref().unwrap_or("")),
+            e(r.0), e(r.1), e(r.2), e(r.3),
+            clr(&colour)
+        ))
+    }
+
     /// A card (#1523) at `r` (inches) as one group: the round box, its
     /// number in a badge, its title over a rule, its text, its picture at
     /// the foot. Returns the group and the box's shape id (for arrows).
@@ -1342,6 +1368,14 @@ impl Deck {
         let iw = w - 2.0 * pad;
         let mut yy = y + pad + 0.05;
         let head = self.head_font();
+        // #1523: an icon in the number's row, after the number
+        let at = if s.number.is_some() { 0.75 } else { 0.0 };
+        if let Some(icon) = self.icon_sp(s, (x + pad + at, yy, 0.45, 0.45)) {
+            out.push_str(&icon);
+            if s.number.is_none() {
+                yy += 0.55;
+            }
+        }
         if let Some(n) = &s.number {
             let body = format!(
                 "<a:p><a:pPr marL=\"0\" indent=\"0\"><a:buNone/></a:pPr>{}</a:p>",
@@ -1463,7 +1497,7 @@ impl Deck {
     fn card_tpl_text_y(&self, s: &crate::shapes::Shape, w: f64) -> f64 {
         let iw = w - 0.4;
         let mut yy = 0.25;
-        if s.number.is_some() {
+        if s.number.is_some() || has_icon(s) {
             yy += 0.55;
         }
         if let (Some(t), _) = crate::shapes::card_parts(&s.text) {
@@ -1557,6 +1591,14 @@ impl Deck {
         );
         let mut yy = y + pad;
         let iw = w - 2.0 * pad;
+        // #1523: an icon in the badge's row, after the badge
+        let at = if s.number.is_some() { 0.52 } else { 0.0 };
+        if let Some(icon) = self.icon_sp(s, (x + pad + at, yy, 0.42, 0.42)) {
+            out.push_str(&icon);
+            if s.number.is_none() {
+                yy += 0.52;
+            }
+        }
         if let Some(n) = &s.number {
             let body = self
                 .paras_xml(
@@ -1810,13 +1852,34 @@ impl Deck {
             } else {
                 body
             };
+            // #1523: an icon above the text, the text below it
+            let ih = (r.3 * 0.32).clamp(0.25, 0.5);
+            let icon = self.icon_sp(s, (r.0 + (r.2 - ih) / 2.0, r.1 + 0.1, ih, ih));
+            let t_ins = if icon.is_some() {
+                e(0.15 + ih).to_string()
+            } else {
+                "45720".to_string()
+            };
             let sid = self.id();
-            xml.push_str(&format!(
+            let sp = format!(
                 "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"{}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
 <p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}{line}</p:spPr>\
-<p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>",
+<p:txBody><a:bodyPr wrap=\"square\" lIns=\"91440\" tIns=\"{t_ins}\" rIns=\"91440\" bIns=\"45720\" anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>",
                 esc(&id), e(r.0), e(r.1), e(r.2), e(r.3)
-            ));
+            );
+            match icon {
+                // the box and its icon move as one (arrows still glue to the box)
+                Some(icon) => {
+                    let gid = self.id();
+                    let (ox, oy, cx, cy) = (e(r.0), e(r.1), e(r.2), e(r.3));
+                    xml.push_str(&format!(
+                        "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{gid}\" name=\"Box {}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+<p:grpSpPr><a:xfrm><a:off x=\"{ox}\" y=\"{oy}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"{ox}\" y=\"{oy}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>{sp}{icon}</p:grpSp>",
+                        esc(&id)
+                    ));
+                }
+                None => xml.push_str(&sp),
+            }
             if let Some(sl) = self.slides.last_mut() {
                 sl.boxes.retain(|b| b.0 != id);
                 sl.boxes.push((id, sid, r, s.kind.clone()));
@@ -5182,6 +5245,53 @@ mod tests {
 
     /// #1516: boxes are shapes with their text, arrows connectors glued to
     /// them; an unplaced row pushes the text after it down.
+    #[test]
+    /// #1523: an icon is a native shape (custom geometry, the icon's
+    /// colour); a box with one is grouped with it, a card's sits in its
+    /// group; an arrow still glues to the box
+    fn icons_are_native_shapes() {
+        let md = "::: {#a .box icon=show_chart}\nTrend\n:::\n::: {.card number=1 icon=savings icon-color=success}\n### Save\nMore.\n:::\n[]{.arrow from=a to=box2}\n";
+        let c = crate::report::md_to_dashboard(md);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        let at = c.sql.find("```{=shapes}").unwrap();
+        let fence = c.sql[at..c.sql[at..].find("'::MARKDOWN").unwrap() + at].replace("''", "'");
+        let mut image = |_: &str| None;
+        let mut o = crate::markdown_html::Opts {
+            breaks: false,
+            tex_text: true,
+            image: &mut image,
+        };
+        let doc = Doc {
+            title: "T".into(),
+            slides: true,
+            blocks: vec![
+                Block::Part("Icons".into()),
+                Block::Prose(
+                    None,
+                    html_nodes(&crate::markdown_html::render(&fence, &mut o)),
+                ),
+            ],
+            ..Default::default()
+        };
+        let files = unzip(&pptx(&doc).unwrap()).unwrap();
+        let s2 = files
+            .iter()
+            .find(|(n, _)| n == "ppt/slides/slide2.xml")
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+            .unwrap();
+        assert_eq!(s2.matches("<a:custGeom>").count(), 2, "{s2}");
+        assert!(s2.contains("name=\"Icon show_chart") && s2.contains("name=\"Icon savings"));
+        assert!(
+            s2.contains("<a:moveTo><a:pt x=\"126\" y=\"740\"/></a:moveTo>"),
+            "show_chart's path"
+        );
+        // the box and its icon in one group, the arrow from the box
+        let g = s2.find("name=\"Box a\"").expect("a group for box a");
+        let end = g + s2[g..].find("</p:grpSp>").unwrap();
+        assert!(s2[g..end].contains("name=\"a\"") && s2[g..end].contains("Icon show_chart"));
+        assert!(s2.contains("straightConnector1"));
+    }
+
     #[test]
     fn boxes_and_arrows_are_native_shapes() {
         let md = "::: {#a .box}\nCall **us**\n:::\n::: {#b .box shape=ellipse fill=warning}\nFix\n:::\n::: {#c .box .absolute left=1in top=6in width=2in height=0.5in shape=diamond}\nC\n:::\n[2 h]{.arrow from=a to=b .dashed}\n[]{.arrow from=a to=c}\n";

@@ -393,6 +393,23 @@
   if c.match(regex("^[0-9A-Fa-f]{6}$")) != none { return rgb("#" + c) }
   dflt
 }
+// #1523: a box's icon (Material Symbols) at `size`, in its colour (default
+// the accent): the outline as a curve; without its steps (the browser
+// build has no icons) a faint ring stands in
+#let has-icon(s) = s.at("icon", default: none) != none
+#let draw-icon(s, size, dflt) = {
+  let fill = shape-colour(s.at("icon_color", default: none), dflt)
+  let segs = s.at("icon_segs", default: none)
+  if segs == none { return circle(radius: size / 2.6, stroke: 0.75pt + fill.transparentize(55%)) }
+  let k = size / 960
+  let pt(a, b) = (a * k, b * k)
+  box(width: size, height: size, curve(fill: fill, stroke: none, ..segs.map(g => {
+    if g.at(0) == "M" { curve.move(pt(g.at(1), g.at(2))) }
+    else if g.at(0) == "L" { curve.line(pt(g.at(1), g.at(2))) }
+    else if g.at(0) == "Q" { curve.quad(pt(g.at(1), g.at(2)), pt(g.at(3), g.at(4))) }
+    else { curve.close() }
+  })))
+}
 // #1523: a card — the round box, its number in a badge, its title (a first
 // heading) over a rule, its text, its picture at the foot; as PowerPoint
 // draws it (report_pptx's card)
@@ -403,7 +420,7 @@
 // and the nodes it holds
 #let card-tpl-text(s, iw) = {
   let yy = 0.2in + 0.05in
-  if s.at("number", default: none) != none { yy += 0.55in }
+  if s.at("number", default: none) != none or has-icon(s) { yy += 0.55in }
   let nodes = s.c
   if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
     let t = block(width: iw, { set par(leading: 0.4em); text(font: sans-head, size: card-pt(s) * 1.2 * 1pt, weight: "bold", hyphenate: false, nodes.at(0).c.map(inl).join()) })
@@ -443,10 +460,13 @@
   let pad = 0.2in
   let iw = w - 2 * pad
   let yy = pad + 0.05in
-  if s.at("number", default: none) != none {
+  let numbered = s.at("number", default: none) != none
+  if numbered {
     place(top + left, dx: pad, dy: yy, text(font: sans-head, size: 26pt, weight: "bold", fill: accent, s.number))
-    yy += 0.55in
   }
+  // #1523: an icon in the number's row, after the number
+  if has-icon(s) { place(top + left, dx: pad + if numbered { 0.75in } else { 0in }, dy: yy, draw-icon(s, 0.45in, accent)) }
+  if numbered or has-icon(s) { yy += 0.55in }
   let nodes = s.c
   if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
     let title = nodes.at(0).c.map(inl).join()
@@ -474,11 +494,14 @@
   let pad = 0.17in
   let iw = w - 2 * pad
   let yy = pad
-  if s.at("number", default: none) != none {
+  let numbered = s.at("number", default: none) != none
+  if numbered {
     place(top + left, dx: pad, dy: yy, circle(width: 0.42in, fill: ink,
       align(center + horizon, text(size: 13pt, weight: "bold", fill: shape-colour("bg", white), s.number))))
-    yy += 0.52in
   }
+  // #1523: an icon in the badge's row, after the badge
+  if has-icon(s) { place(top + left, dx: pad + if numbered { 0.52in } else { 0in }, dy: yy, draw-icon(s, 0.42in, shape-colour("accent", blue))) }
+  if numbered or has-icon(s) { yy += 0.52in }
   let nodes = s.c
   let title = none
   if nodes.len() > 0 and type(nodes.at(0)) == dictionary and nodes.at(0).t == "h" {
@@ -570,7 +593,9 @@
       set text(size: if s.size == none { if slides { 16pt } else { 10pt } } else { s.size * 1pt }, fill: shape-colour(s.color, ink), hyphenate: false)
       set par(justify: false)
       let al = if s.align == "left" { left } else if s.align == "right" { right } else { center }
-      align(al + horizon, s.c.map(blk).join())
+      // #1523: an icon above the text
+      let icon = if has-icon(s) { align(center, draw-icon(s, calc.min(0.5in, calc.max(0.25in, h * 0.32)), accent)) }
+      align(al + horizon, { icon; s.c.map(blk).join() })
     }
     let shape = if s.at("card", default: false) {
       let c-ink = shape-colour(s.color, ink)

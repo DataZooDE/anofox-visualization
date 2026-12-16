@@ -182,6 +182,11 @@ pub struct Shape {
     pub picture: Option<String>,
     /// a card's title colour (`title-color=`: a theme name or RRGGBB)
     pub title_color: Option<String>,
+    /// #1523: an icon (`icon=`, a Material Symbols name, [`crate::icons`])
+    /// in the badge row of a card or above a box's text, and its colour
+    /// (`icon-color=`, default the accent)
+    pub icon: Option<String>,
+    pub icon_color: Option<String>,
 }
 
 /// An arrow from one box to another, with an optional label.
@@ -235,7 +240,20 @@ pub fn shape_of(a: &Attrs, text: &str, n: usize, warnings: &mut Vec<String>) -> 
     let line = col("line");
     let color = col("color");
     let title_color = col("title-color");
+    let icon_color = col("icon-color");
     let card = a.has("card");
+    let icon = a
+        .get("icon")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    if let Some(i) = icon.as_deref() {
+        // only where the icons are (not the browser build)
+        if crate::icons::available() && crate::icons::path(i).is_none() {
+            warnings.push(format!(
+                "report/box: #{id} icon={i} is not a Material Symbols name (fonts.google.com/icons, e.g. show_chart)"
+            ));
+        }
+    }
     let kind = match a
         .get("shape")
         .unwrap_or(if card { "round" } else { "rect" })
@@ -276,6 +294,8 @@ pub fn shape_of(a: &Attrs, text: &str, n: usize, warnings: &mut Vec<String>) -> 
             .map(str::to_string)
             .filter(|p| !p.is_empty()),
         title_color,
+        icon,
+        icon_color,
     }
 }
 
@@ -344,6 +364,7 @@ impl Shapes {
                 "color": opt_str(&s.color), "size": s.size, "align": opt_str(&s.align),
                 "card": s.card, "number": opt_str(&s.number), "picture": opt_str(&s.picture),
                 "title_color": opt_str(&s.title_color),
+                "icon": opt_str(&s.icon), "icon_color": opt_str(&s.icon_color),
             })).collect::<Vec<_>>(),
             "arrows": self.arrows.iter().map(|a| json!({
                 "from": a.from, "to": a.to, "label": opt_str(&a.label), "color": opt_str(&a.color), "dashed": a.dashed,
@@ -380,6 +401,8 @@ impl Shapes {
                                 number: s(x, "number"),
                                 picture: s(x, "picture"),
                                 title_color: s(x, "title_color"),
+                                icon: s(x, "icon"),
+                                icon_color: s(x, "icon_color"),
                             })
                         })
                         .collect()
@@ -553,8 +576,25 @@ impl Shapes {
                 _ => "rect",
             };
             let mut inner = String::new();
-            if let Some(n) = &s.number {
-                inner.push_str(&format!("<b class=\"dp-shape-n\">{}</b>", esc(n)));
+            // #1523: the badge row — a number, an icon (Material Symbols)
+            let icon = s.icon.as_deref().and_then(crate::icons::path).map(|d| {
+                let c = s
+                    .icon_color
+                    .as_deref()
+                    .and_then(css_colour)
+                    .unwrap_or_else(|| "var(--ax-accent,#1D4ED8)".into());
+                format!(
+                    "<svg class=\"dp-shape-icon\" viewBox=\"0 -960 960 960\" aria-hidden=\"true\"><path fill=\"{}\" d=\"{d}\"/></svg>",
+                    esc(&c)
+                )
+            });
+            if s.number.is_some() || icon.is_some() {
+                inner.push_str("<div class=\"dp-shape-top\">");
+                if let Some(n) = &s.number {
+                    inner.push_str(&format!("<b class=\"dp-shape-n\">{}</b>", esc(n)));
+                }
+                inner.push_str(icon.as_deref().unwrap_or(""));
+                inner.push_str("</div>");
             }
             let (title, text) = if s.card {
                 card_parts(&s.text)
@@ -774,10 +814,47 @@ mod tests {
             ),
             "{h}"
         );
-        assert!(h.contains("<b class=\"dp-shape-n\">1</b><b class=\"dp-shape-t\">Faster</b><p>Half the time</p>"), "{h}");
+        assert!(h.contains("<div class=\"dp-shape-top\"><b class=\"dp-shape-n\">1</b></div><b class=\"dp-shape-t\">Faster</b><p>Half the time</p>"), "{h}");
         assert!(h.contains("<i class=\"dp-arrow\" data-from=\"a\" data-to=\"c\" data-label=\"2 h\" data-color=\"var(--ax-muted,#6B7280)\" data-dashed></i>"), "{h}");
         // a filled box has no outline; an unfilled one the accent's
         assert!(!h.contains("data-id=\"a\" style=\"left:10.00%;top:25.00%;width:20.00%;height:10.00%;background:var(--ax-accent,#1D4ED8);border"), "{h}");
+    }
+
+    /// #1523: `icon=` / `icon-color=` on a box; an unknown name warns
+    #[test]
+    fn icons_on_boxes() {
+        let mut w = Vec::new();
+        let s = shape_of(
+            &attrs("{#a .card icon=show_chart icon-color=success}"),
+            "### T\nx",
+            1,
+            &mut w,
+        );
+        assert_eq!(
+            (s.icon.as_deref(), s.icon_color.as_deref()),
+            (Some("show_chart"), Some("success"))
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let back = Shapes::from_json(
+            &Shapes {
+                shapes: vec![s],
+                arrows: vec![],
+            }
+            .json(),
+        );
+        assert_eq!(back.shapes[0].icon.as_deref(), Some("show_chart"));
+        let h = back.html(&|t: &str| t.to_string());
+        assert!(h.contains("<div class=\"dp-shape-top\"><svg class=\"dp-shape-icon\" viewBox=\"0 -960 960 960\""), "{h}");
+        assert!(
+            h.contains("fill=\"var(--ax-success,#15803D)\" d=\"m126-220"),
+            "{h}"
+        );
+        shape_of(&attrs("{#b .box icon=no_such_icon}"), "x", 2, &mut w);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(
+            w[0].contains("icon=no_such_icon is not a Material Symbols name"),
+            "{w:?}"
+        );
     }
 
     #[test]
