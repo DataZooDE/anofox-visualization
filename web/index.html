@@ -209,6 +209,13 @@ body.side-collapsed .side-resizer,body.embed .side-resizer{display:none}
 .side-explore{width:100%;justify-content:center;background:none;color:var(--ui-accent);border:1px solid var(--ui-line);box-shadow:none}
 .side-explore:hover{background:var(--ui-tint-5);transform:none;filter:none}
 .side-explore.active{background:linear-gradient(135deg,var(--ui-accent),var(--ui-accent2));color:var(--ui-on-accent);border:0}
+/* #1587: the way in for a visitor's own file, on an example dashboard */
+.own-data{display:flex;align-items:center;gap:.6rem;padding:.45rem .9rem;border-bottom:1px solid var(--ui-line);background:var(--ui-tint-5);color:var(--ui-ink);font-size:.85rem}
+.own-data[hidden],body:not(.mode-view) .own-data,body.embed .own-data{display:none}
+.own-data .btn2{flex:none;padding:.3rem .7rem;font-size:.82rem}
+.own-data-x{flex:none;margin-left:auto;background:none;box-shadow:none;color:var(--ui-muted);padding:.3rem .45rem;line-height:1}
+.own-data-x:hover{background:var(--ui-tint-2);color:var(--ui-ink);transform:none;filter:none}
+body.file-dropping::after{content:"Drop the file to open it";position:fixed;inset:.6rem;z-index:90;display:grid;place-items:center;border:2px dashed var(--ui-accent);border-radius:14px;background:var(--ui-glass3);backdrop-filter:blur(3px);color:var(--ui-ink);font-size:1.2rem;font-weight:700;pointer-events:none}
 .side-foot{display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin-top:.15rem;padding:.5rem .35rem .1rem;border-top:1px solid var(--ui-line);font-size:.72rem;color:var(--ui-muted)}
 .side-foot .side-ver{font-variant-numeric:tabular-nums;font-weight:600}
 .side-foot a{color:var(--ui-muted);text-decoration:none;font-weight:700}
@@ -525,7 +532,7 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
 ::-webkit-scrollbar{width:11px;height:11px}
 ::-webkit-scrollbar-thumb{background:var(--ui-scroll);border-radius:8px;border:3px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background:var(--ui-scroll-hover)}
-@media print{.sidebar,.side-resizer,.toolbar,.editor,.ed-col,.splitter,header,#loadbar,.dl,.dp-toolbox,.served-nav,.preview-bar,#assist-btn{display:none !important}.workspace{display:block !important}body,.dash{background:var(--ax-card) !important}body::before{display:none}}
+@media print{.own-data,.sidebar,.side-resizer,.toolbar,.editor,.ed-col,.splitter,header,#loadbar,.dl,.dp-toolbox,.served-nav,.preview-bar,#assist-btn{display:none !important}.workspace{display:block !important}body,.dash{background:var(--ax-card) !important}body::before{display:none}}
 .side-scrim{display:none}
 /* phones: the sidebar is an off-canvas drawer behind ☰ (initSideDrawer); header and toolbar wrap */
 @media(max-width:820px){.sidebar,body.side-collapsed .sidebar{display:flex;position:fixed;top:0;left:0;z-index:80;width:min(85vw,320px);height:100%;background:linear-gradient(var(--ui-glass2),var(--ui-glass2)),var(--ui-bg);transform:translateX(-102%);visibility:hidden;transition:transform .2s,visibility 0s .2s}body.side-open .sidebar{transform:none;visibility:visible;transition:transform .2s}body.side-open .side-scrim{display:block;position:fixed;inset:0;z-index:79;background:var(--ui-veil)}header .actions,.toolbar{flex-wrap:wrap}.side-resizer{display:none}@media (prefers-reduced-motion:reduce){.sidebar{transition:none}}.workspace{grid-template-columns:1fr}.splitter{display:none}.editor{border-right:0;border-bottom:1px solid var(--ui-line)}.editor .code{flex:none;height:clamp(220px,45vh,420px)}.ed-tabs{display:none !important}.preview-bar{position:fixed;left:0;right:0;bottom:0;top:auto;margin:0;border-radius:12px 12px 0 0;z-index:60;padding-bottom:calc(.55rem + env(safe-area-inset-bottom,0px))}body.previewing .dash{padding-bottom:6rem}}
@@ -577,12 +584,12 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
       <button id="side-new" class="side-new" aria-label="New dashboard" title="A new dashboard: SQL with ::ROLE casts">＋ Dashboard</button>
       <button id="side-new-report" class="btn2 side-new-report" type="button" aria-label="New report" title="A new report: Markdown with SQL chunks">＋ Report</button>
     </div>
+    <button id="side-explore" class="side-explore" title="Open a CSV, Parquet or JSON file, or browse the tables">🔍 Explore data</button>
     <div class="side-search"><input id="side-search" type="search" placeholder="Search dashboards…" aria-label="Search your dashboards and the examples (name, group, tags)" aria-controls="side-nav" autocomplete="off" spellcheck="false"></div>
     <div id="side-chips" class="side-chips" role="group" aria-label="Filter by tag" hidden></div>
     <input type="file" id="side-import" accept=".sql,.zip" multiple hidden>
     <nav class="side-nav" id="side-nav"></nav>
     <div id="side-live" class="sr-only" aria-live="polite"></div>
-    <button id="side-explore" class="side-explore">🔍 Explore data</button>
     <footer class="side-foot">
       <span class="side-ver" id="side-ver"></span>
     </footer>
@@ -603,6 +610,11 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
         <button id="mode-view" class="seg active">▦ View</button>
       </div>
     </div>
+    <section class="own-data" id="own-data" aria-label="Your own data" hidden>
+      <span>This is an example. Try it with your own CSV, Parquet or JSON file: it stays in your browser.</span>
+      <button id="own-data-open" class="btn2" type="button">Open a file</button>
+      <button id="own-data-close" class="own-data-x" type="button" aria-label="Don't show this again" title="Don't show this again">✕</button>
+    </section>
     <div class="workspace">
       <div class="ed-col" id="ed-col">
         <div class="ed-tabs" role="tablist" aria-label="Editor" hidden>

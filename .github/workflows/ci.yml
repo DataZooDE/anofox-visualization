@@ -944,6 +944,13 @@ jobs:
         timeout-minutes: 10
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/steps-e2e.mjs --url http://127.0.0.1:8947/
 
+      # scripts/own-data-e2e.mjs (#1587, #1588): the first screen — the sales
+      # example, the bar for a visitor's own file, a file picked or dropped
+      # anywhere — reuses the :8947 server and Chromium above.
+      - name: First screen and own data e2e (#1587)
+        timeout-minutes: 5
+        run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/own-data-e2e.mjs --url http://127.0.0.1:8947/
+
       # scripts/tour-e2e.mjs (#518 PR B): on web/examples/supply-chain.sql's
       # `amplify_tour`, `?tour=<id>` starts it ("1 of 4", a centred `page`
       # step), Next/Back open whichever tab a step's target sits in and the

@@ -19,12 +19,12 @@ const base = arg("--url", "http://127.0.0.1:8799/");
 const out = arg("--out", "docs/img");
 const WIDTH = 1200; // CSS px; the PNG is twice as wide
 
-// the example as it ships, less its "What this shows" box (and the ::COL before it)
+// the example as it ships, less its "How this page is built" box (and the ::COL before it)
 const sql = readFileSync("web/examples/period-kpis.sql", "utf8")
   .split("\n")
   .filter((l, i, all) => !/^SELECT 'One \*\*::PERIOD\*\* input/.test(l) && !(l === "SELECT 12::COL;" && /^SELECT 'One \*\*::PERIOD/.test(all[i + 1] || "")))
   .join("\n")
-  .replace("'Period & KPIs — this period vs the previous one'::LABEL", "'Sales this year against last'::LABEL");
+  .replace("'How are sales doing this period against the last?'::DASHBOARD_TITLE", "'Sales this year against last'::LABEL");
 const b64 = Buffer.from(sql, "utf8").toString("base64");
 
 const browser = await chromium.launch();

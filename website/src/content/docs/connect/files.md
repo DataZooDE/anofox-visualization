@@ -5,7 +5,7 @@ description: CSV, Parquet and JSON in the browser, the CLI and on a server — a
 
 ## In the browser
 
-Open the [builder](../../app/) and use **Explore data**: pick CSV, Parquet or JSON files from your disk, or paste URLs. They are registered with the in-browser DuckDB under their file names, and Explore writes a first dashboard over them. Nothing leaves your machine.
+Open the [builder](../../app/) and drop a CSV, Parquet or JSON file anywhere on the page. Or use **Explore data**: pick CSV, Parquet or JSON files from your disk, or paste URLs. They are registered with the in-browser DuckDB under their file names, and Explore writes a first dashboard over them. Nothing leaves your machine.
 
 ```sql
 CREATE TABLE sales AS FROM read_csv('sales.csv');      -- a file you opened

@@ -25,8 +25,9 @@ const lib = new Function(
     grab(/^const EX_AREAS_CLOSED = .*;$/m, "EX_AREAS_CLOSED"),
     block("LEGACY_NAMES", "{", "}"),
     block("FILE_SAMPLES", "[", "]"),
-    ...["slugify", "exampleEntry", "resolveDash", "exampleAreas", "exLibOpen", "exAreaOpen", "startDash"].map(fn),
-    "return { INLINE_SAMPLES, EX_AREAS, EX_AREAS_CLOSED, LEGACY_NAMES, FILE_SAMPLES, slugify, exampleEntry, resolveDash, exampleAreas, exLibOpen, exAreaOpen, startDash };",
+    (src.match(/^const OPENER = .*$/m) || [""])[0],
+    ...["openerFirst", "slugify", "exampleEntry", "resolveDash", "exampleAreas", "exLibOpen", "exAreaOpen", "startDash"].map(fn),
+    "return { OPENER, openerFirst, INLINE_SAMPLES, EX_AREAS, EX_AREAS_CLOSED, LEGACY_NAMES, FILE_SAMPLES, slugify, exampleEntry, resolveDash, exampleAreas, exLibOpen, exAreaOpen, startDash };",
   ].join("\n")
 )();
 const { slugify, resolveDash, exampleAreas, exLibOpen, exAreaOpen, startDash } = lib;
@@ -137,7 +138,14 @@ for (const url of lib.FILE_SAMPLES) {
   add(/\.q?md$/i.test(url) ? wasm.report_to_dashboard(text) : text, f, f);
 }
 
+lib.openerFirst(EXAMPLES);
+
 assert.equal(EXAMPLES.length, 53);
+// #1588: a first visit opens this one: first in the list and in its area, with
+// nothing to download (no extension, no data file)
+assert.equal(EXAMPLES[0].id, lib.OPENER);
+assert.equal(exampleAreas(EXAMPLES)[0].items[0].entry.id, lib.OPENER);
+assert.ok(!/\b(INSTALL|LOAD|read_\w+)\b|'data\//i.test(EXAMPLES[0].sql.replace(/^--.*$/gm, "")), "the opener loads nothing");
 assert.ok(EXAMPLES.some((e) => e.name === "Where do our deliveries and customers cluster, and which regions are underserved?" && e.group === "Logistics & production"), "the delivery-coverage map showcase");
 assert.ok(EXAMPLES.some((e) => e.name === "Where does our revenue come from, from country down to district?" && e.group === "Sales & customers"), "the map drill-down (#954)");
 assert.equal(new Set(EXAMPLES.map((e) => e.id)).size, EXAMPLES.length, "example ids are unique");

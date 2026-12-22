@@ -1,5 +1,5 @@
 -- @title How are sales doing this period against the last?
--- @group Sales & customers
+-- @group Start here
 -- @tags  period, kpi, comparison
 -- @description Revenue, orders and basket size for any period, compared with the period before or last year.
 --
@@ -34,10 +34,7 @@ FROM d, c;
 CREATE OR REPLACE MACRO in_period(d) AS d BETWEEN getvariable('p_from')::DATE AND getvariable('p_to')::DATE;
 CREATE OR REPLACE MACRO in_prev(d) AS d BETWEEN getvariable('p_prev_from')::DATE AND getvariable('p_prev_to')::DATE;
 
-SELECT 'Period & KPIs — this period vs the previous one'::LABEL;
-
-SELECT 12::COL;
-SELECT 'One **::PERIOD** input: pick a **date range** (presets or *Custom range*), a **grain** (Day / Week / Month / Quarter) and a **comparison** (*Previous period* or *Same period last year*). It sets **getvariable(''p_from'')** / **''p_to''**, the comparison window **''p_prev_from''** / **''p_prev_to''** and the grain **''p_grain''**, so each KPI is `sum(x) FILTER (WHERE in_period(day))` with `… FILTER (WHERE in_prev(day))` as its **::DELTA**, and the chart buckets with `date_trunc(getvariable(''p_grain''), day)`.'::MARKDOWN, 'What this shows'::TITLE;
+SELECT 'How are sales doing this period against the last?'::DASHBOARD_TITLE;
 
 SELECT 'presets=7d,30d,90d,mtd,qtd,ytd,last_month,last_quarter,12m; default=30d; compare=prev; today=2026-09-30' AS p ::PERIOD, 'Period'::LABEL;
 
@@ -91,3 +88,6 @@ FROM (SELECT channel, 'This period' AS period, sum(orders * aov) AS revenue FROM
       UNION ALL
       SELECT channel, getvariable('p_prev_label'), sum(orders * aov) FROM shop WHERE in_prev(day) GROUP BY ALL)
 ORDER BY channel, period;
+
+SELECT 12::COL;
+SELECT 'One **::PERIOD** input: pick a **date range** (presets or *Custom range*), a **grain** (Day / Week / Month / Quarter) and a **comparison** (*Previous period* or *Same period last year*). It sets **getvariable(''p_from'')** / **''p_to''**, the comparison window **''p_prev_from''** / **''p_prev_to''** and the grain **''p_grain''**, so each KPI is `sum(x) FILTER (WHERE in_period(day))` with `… FILTER (WHERE in_prev(day))` as its **::DELTA**, and the chart buckets with `date_trunc(getvariable(''p_grain''), day)`.'::MARKDOWN, 'How this page is built'::TITLE;
