@@ -88,6 +88,8 @@ pub struct Doc {
     /// section.
     pub slides: bool,
     pub blocks: Vec<Block>,
+    /// The panels it leaves out: their query failed (#1583).
+    pub dropped: Vec<crate::dashboard::DroppedPanel>,
     /// The theme's colours and font (#1506: PowerPoint's built-in look).
     pub look: Look,
     /// `-- @reference-doc` (#1506 P2): the PowerPoint template's file

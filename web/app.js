@@ -47,6 +47,7 @@ import init, {
   report_warnings,
   dashboard_to_report,
   lint_step,
+  error_hint,
   version as wasmVersion,
   AskSession,
 } from "./pkg/anofox_visualization.js";
@@ -14270,6 +14271,8 @@ async function runOnce(fresh = true, pv = preview) {
     await lazyPool(lazy.jobs.filter((j) => paneShown(j.ph)), false);
     lazy.jobs = lazy.jobs.filter((j) => !j.done);
   }
+  const undrawn = servedMode || published || document.body.classList.contains("embed") ? [] : stmts.filter((s) => s.undrawn);
+  if (undrawn.length) grid.append(mkUndrawnNote(undrawn));
   status(`${panels} panel${panels === 1 ? "" : "s"}`);
   grid.removeAttribute("aria-busy");
   dpVarLast = { ...dpVarNow };
@@ -17981,6 +17984,9 @@ function mkErrorBody(e, sql) {
   const msg = document.createElement("div");
   msg.className = "dp-err-msg";
   msg.textContent = shortError(e);
+  // #1584: what to change, for the author (a viewer can't)
+  const tip = !servedMode && sql ? error_hint(errorDetail(e), sql) : "";
+  if (tip) msg.append(document.createElement("br"), tip[0].toUpperCase() + tip.slice(1));
   const det = document.createElement("details");
   const sum = document.createElement("summary");
   sum.textContent = "Details";
@@ -17989,6 +17995,30 @@ function mkErrorBody(e, sql) {
   det.append(sum, pre);
   box.append(head, msg, det);
   return box;
+}
+// #1582: a query without a ::ROLE runs, but its rows go nowhere — said where
+// its panel would be, to the author only.
+function mkUndrawnNote(list) {
+  const fig = document.createElement("figure");
+  fig.className = "panel dp-na dp-undrawn";
+  fig.style.gridColumn = "1/-1";
+  const d = document.createElement("div");
+  d.className = "nodata";
+  d.setAttribute("role", "status");
+  const b = document.createElement("strong");
+  b.textContent = list.length === 1 ? "This query draws nothing" : `${list.length} queries draw nothing`;
+  d.append(b);
+  for (const s of list) {
+    const c = document.createElement("code");
+    const t = s.sql.trim().replace(/\s+/g, " ");
+    c.textContent = t.length > 120 ? t.slice(0, 117) + "…" : t;
+    d.append(c);
+  }
+  const how = document.createElement("span");
+  how.textContent = "Add ::TABLE to the first column to show the rows, or chart roles such as ::XAXIS and ::BARCHART.";
+  d.append(how);
+  fig.append(d);
+  return fig;
 }
 function mkErrorCard(e, sql, wide = false) {
   const fig = document.createElement("figure");

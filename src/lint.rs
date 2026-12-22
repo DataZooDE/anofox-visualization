@@ -676,10 +676,16 @@ where
                     severity: Severity::Warning,
                     stmt,
                     code: "unknown-cast",
-                    message: format!(
-                        "`::{tok}` is not a role or a known type — likely a mistyped ::ROLE, \
-                         so that column won't be mapped. See `dashboard --roles`."
-                    ),
+                    message: match roles::near(&tok) {
+                        Some(r) => format!(
+                            "`::{tok}` is not a role or a known type, so that column won't be \
+                             mapped — did you mean `::{r}`?"
+                        ),
+                        None => format!(
+                            "`::{tok}` is not a role or a known type — likely a mistyped ::ROLE, \
+                             so that column won't be mapped. See `dashboard --roles`."
+                        ),
+                    },
                     sql: short.clone(),
                 });
             }
@@ -896,6 +902,23 @@ where
                 // statement.
                 prelude.push_str(&p.sql);
                 prelude.push_str(";\n");
+            }
+            // #1582: a query without a role — its rows go nowhere (a mistyped
+            // role is already reported as `unknown-cast`)
+            if sql::is_undrawn_query(&p.sql)
+                && !has_role_cast(&p.sql)
+                && raws.get(i).is_none_or(|r| unknown_casts(r).is_empty())
+            {
+                diags.push(Diagnostic {
+                    severity: Severity::Warning,
+                    stmt,
+                    code: "undrawn-query",
+                    message: "this query draws nothing: none of its columns has a ::ROLE — add \
+                              ::TABLE to its first column to show the rows, or chart roles such as \
+                              ::XAXIS and ::BARCHART"
+                        .into(),
+                    sql: short.clone(),
+                });
             }
             continue;
         }
@@ -9659,6 +9682,10 @@ mod design_tests {
             super::unknown_casts(sql)
         );
         assert_eq!(super::unknown_casts("SELECT 1::BARCHRT"), ["BARCHRT"]);
+        // #1584: the closest role, when one is close
+        assert_eq!(crate::roles::near("BARCHRT"), Some("BARCHART"));
+        assert_eq!(crate::roles::near("lnechart"), Some("LINECHART"));
+        assert_eq!(crate::roles::near("GEOGRAPHY_POINT"), None);
     }
     use crate::inputs::input_defaults;
     use serde_json::json;

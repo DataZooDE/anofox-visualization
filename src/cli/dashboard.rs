@@ -758,7 +758,7 @@ fn cmd_render(args: &[String]) {
         .unwrap_or_else(|| "dashboard.html".to_string());
     let script = std::fs::read_to_string(&path)
         .map(|t| crate::report::source_sql(&path, &t))
-        .unwrap_or_else(|e| panic!("read {path}: {e}"));
+        .unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     // #1156: a module this build lacks — say so, run nothing
     if let Some(m) = crate::module::missing_message(&script) {
         eprintln!("{path}: {m}");
@@ -829,10 +829,10 @@ fn cmd_render(args: &[String]) {
             } else {
                 None
             };
-            Ok((wrote, lay))
+            Ok((wrote, lay, doc.dropped))
         });
         match done {
-            Ok((wrote, lay)) => {
+            Ok((wrote, lay, dropped)) => {
                 if let Some((n, size)) = wrote {
                     let line = format!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024));
                     // stdout stays JSON for --layout --json
@@ -849,6 +849,7 @@ fn cmd_render(args: &[String]) {
                         print!("{}", l.text());
                     }
                 }
+                exit_dropped(&path, &dropped);
             }
             Err(e) => {
                 eprintln!("{}: {e}", if is_doc { &out } else { &path });
@@ -857,7 +858,7 @@ fn cmd_render(args: &[String]) {
         }
         return;
     }
-    let (html, n) = render_dashboard_html(
+    let (html, n, failed) = render_dashboard_html(
         &script,
         &path,
         data.as_deref(),
@@ -866,8 +867,61 @@ fn cmd_render(args: &[String]) {
         variant,
         asset_root.as_deref(),
     );
-    std::fs::write(&out, html).unwrap_or_else(|e| panic!("write {out}: {e}"));
-    println!("wrote {out} ({n} panels) — open it in a browser");
+    std::fs::write(&out, html).unwrap_or_else(|e| fail(&format!("write {out}: {e}")));
+    if failed.is_empty() {
+        println!("wrote {out} ({n} panels) — open it in a browser");
+        return;
+    }
+    println!("wrote {out} ({n} panels)");
+    exit_failed(&path, &failed);
+}
+
+/// A user's file that can't be read or written: one line, exit 1 (#1585).
+fn fail(msg: &str) -> ! {
+    eprintln!("error: {msg}");
+    std::process::exit(1);
+}
+
+/// The statements a written export is missing, `(statement, reason)`: named on
+/// stderr, and exit 1, so a scheduled job doesn't publish it as good (#1583).
+fn exit_failed(path: &str, failed: &[(usize, String)]) -> ! {
+    for (stmt, reason) in failed {
+        eprintln!("error: {path}: statement {stmt}: {}", reason.trim_end());
+    }
+    let n = failed.len();
+    eprintln!(
+        "{n} statement{} failed; the file was still written",
+        if n == 1 { "" } else { "s" }
+    );
+    std::process::exit(1);
+}
+
+/// The panels a picture or document left out: named, and exit 1 unless each
+/// only lacks its optional (`-- @requires`) input.
+fn exit_dropped(path: &str, dropped: &[dashboard::DroppedPanel]) {
+    let (optional, failed): (Vec<_>, Vec<_>) = dropped.iter().partition(|d| d.optional);
+    for d in optional {
+        eprintln!(
+            "note: {path}: statement {} not drawn: {}",
+            d.stmt + 1,
+            d.reason
+        );
+    }
+    if !failed.is_empty() {
+        let failed: Vec<_> = failed
+            .iter()
+            .map(|d| (d.stmt + 1, d.reason.clone()))
+            .collect();
+        exit_failed(path, &failed);
+    }
+}
+
+/// `e` with what to change, when its roles caused it.
+fn with_hint(e: &str, sql: &str) -> String {
+    match sql::error_hint(e, sql) {
+        Some(h) => format!("{}\n{h}", e.trim_end()),
+        None => e.to_string(),
+    }
 }
 
 /// `dashboard template check brand.potx [--pdf layouts.pdf]` (#1530): the
@@ -906,7 +960,7 @@ fn cmd_template(args: &[String]) {
             });
             match crate::report_pdf::pdf(&doc) {
                 Ok(b) => {
-                    std::fs::write(out, &b).unwrap_or_else(|e| panic!("write {out}: {e}"));
+                    std::fs::write(out, &b).unwrap_or_else(|e| fail(&format!("write {out}: {e}")));
                     println!("wrote {out} (a slide per layout)");
                 }
                 Err(e) => {
@@ -1292,7 +1346,17 @@ fn render_dashboard_html(
     theme_arg: Option<&str>,
     variant: Variant,
     asset_root: Option<&Path>,
-) -> (String, usize) {
+) -> (String, usize, Vec<(usize, String)>) {
+    // #1583: what failed, by statement — an optional input that is missing
+    // (`-- @requires`) is no failure
+    let failed = std::cell::RefCell::new(Vec::<(usize, String)>::new());
+    let note = |i: usize, p: &sql::Panel, e: &str| {
+        let optional =
+            !(p.requires.is_empty() && p.tab_requires.is_empty()) && sql::is_missing_input_error(e);
+        if !optional {
+            failed.borrow_mut().push((i + 1, with_hint(e, &p.sql)));
+        }
+    };
     // Phase 1: run the script in order; collect chrome directives and the
     // panels' rows (a ::THEME anywhere applies to every panel).
     let mut chrome = DashboardChrome::default();
@@ -1370,7 +1434,7 @@ fn render_dashboard_html(
             // scope for every later statement — there's no prelude text to
             // grow and replay (#435).
             if let Err(e) = exec(&format!("{};", p.sql)) {
-                eprintln!("duckdb error on: {}\n{e}", p.sql);
+                note(i, &p, &e);
             }
             continue;
         }
@@ -1380,7 +1444,11 @@ fn render_dashboard_html(
             // #1345: in its place a note names the choice the page shows
             let mut shown = Vec::new();
             let mut label = None;
-            if let Ok(rows) = exec(&format!("{};", p.sql)) {
+            let rows = exec(&format!("{};", p.sql));
+            if let Err(e) = &rows {
+                note(i, &p, e);
+            }
+            if let Ok(rows) = rows {
                 // #435: sent to the session right away instead of a
                 // prelude text to replay before later statements.
                 let (idx, def) = (
@@ -1548,6 +1616,9 @@ fn render_dashboard_html(
             continue;
         }
         let rows = exec(&format!("{};", p.sql));
+        if let Err(e) = &rows {
+            note(i, &p, e);
+        }
         // #682: an editable ::DIAGRAM binds its graph variable for the panels
         // after it.
         if let Ok(r) = &rows {
@@ -1611,6 +1682,22 @@ fn render_dashboard_html(
     let phone = !fit;
     let mut queried = queried.into_iter().peekable();
     let mut in_tab = false;
+    let at: std::collections::HashMap<String, usize> = sql::plan(script)
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| (p.sql, i))
+        .collect();
+    // a panel that has its rows and still can't be drawn
+    let undrawn = |p: &sql::Panel, e: &dyn std::fmt::Display| {
+        let e = e.to_string();
+        let i = at.get(&p.sql).copied().unwrap_or(0);
+        let mut f = failed.borrow_mut();
+        // (once, though a panel is drawn at two widths)
+        if !f.iter().any(|(s, r)| *s == i + 1 && *r == e) {
+            f.push((i + 1, e.clone()));
+        }
+        error_pre(&format!("error: {e}"))
+    };
     while let Some((p, rows, compact, static_html, slot)) = queried.next() {
         let (pw, ph) = if story {
             slot.size_at(page::STORY_PX)
@@ -1646,7 +1733,7 @@ fn render_dashboard_html(
             Err(e) => {
                 panels.push_str(&format!(
                     "<figure class=\"panel\">{}</figure>",
-                    error_pre(&e)
+                    error_pre(&with_hint(&e, &p.sql))
                 ));
                 n += 1;
                 continue;
@@ -1680,7 +1767,7 @@ fn render_dashboard_html(
                 460,
                 &opts,
             )
-            .unwrap_or_else(|e| error_pre(&format!("error: {e}")));
+            .unwrap_or_else(|e| undrawn(&p, &e));
             panels.push_str(&format!(
                 "<figure class=\"panel dp-figure{span}\">{svg}</figure>"
             ));
@@ -1707,7 +1794,7 @@ fn render_dashboard_html(
             let plots = sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts);
             let last = plots.len().saturating_sub(1);
             for (k, (_, r)) in plots.into_iter().enumerate() {
-                let wide = r.unwrap_or_else(|e| error_pre(&format!("error: {e}")));
+                let wide = r.unwrap_or_else(|e| undrawn(&p, &e));
                 let svg = page::with_phone(wide, narrow.next().and_then(|(_, r)| r.ok()));
                 let cap = if k == last { captions.as_str() } else { "" };
                 panels.push_str(&format!(
@@ -1851,8 +1938,7 @@ fn render_dashboard_html(
                 )
             } else {
                 // Its ::TITLE bar, as on a dashboard card (#232).
-                render_with_title(&cols, &tracks, w, h, &opts)
-                    .unwrap_or_else(|e| error_pre(&format!("error: {e}")))
+                render_with_title(&cols, &tracks, w, h, &opts).unwrap_or_else(|e| undrawn(&p, &e))
             }
         };
         let svg = match md_html {
@@ -1906,7 +1992,9 @@ fn render_dashboard_html(
         fit,
         story: story.then(|| page::StoryHead::of(&meta)),
     });
-    (html, n)
+    let mut failed = failed.into_inner();
+    failed.sort_by_key(|(stmt, _)| *stmt);
+    (html, n, failed)
 }
 
 /// The DuckDB CLI as a headless [`dashboard::DataProvider`]: #435, one
@@ -2099,7 +2187,7 @@ fn cmd_svg(args: &[String]) {
         .unwrap_or_else(|| "dashboard.svg".into());
     let script = std::fs::read_to_string(&path)
         .map(|t| crate::report::source_sql(&path, &t))
-        .unwrap_or_else(|e| panic!("read {path}: {e}"));
+        .unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     // #1156: a module this build lacks — say so, run nothing
     if let Some(m) = crate::module::missing_message(&script) {
         eprintln!("{path}: {m}");
@@ -2123,16 +2211,10 @@ fn cmd_svg(args: &[String]) {
     }
     match dashboard::render_dashboard(&script, &mut p, &o) {
         Ok(r) => {
-            std::fs::write(&out, r.svg).unwrap_or_else(|e| panic!("write {out}: {e}"));
+            std::fs::write(&out, r.svg).unwrap_or_else(|e| fail(&format!("write {out}: {e}")));
             println!("wrote {out}");
             // #1267: say which panels are missing from the picture
-            for d in &r.dropped {
-                eprintln!(
-                    "warning: {path}: statement {} not drawn: {}",
-                    d.stmt + 1,
-                    d.reason
-                );
-            }
+            exit_dropped(&path, &r.dropped);
         }
         Err(e) => {
             eprintln!("error: {e}");

@@ -255,6 +255,8 @@ pub struct DroppedPanel {
     /// Why it was left out: its query failed (the provider's error), or a
     /// layout role inside its SELECT made it a layout directive (#685).
     pub reason: String,
+    /// Only its optional input (`-- @requires`) is missing: not a failure.
+    pub optional: bool,
 }
 
 /// What [`render_dashboard`] drew, and what it left out.
@@ -398,6 +400,7 @@ pub fn render_dashboard_doc(
         date: head.date,
         r#abstract: head.r#abstract,
         slides: meta.format.as_deref() == Some("slides"),
+        dropped: dropped_panels(&steps),
         paper: meta.paper.clone().unwrap_or_default(),
         reference_doc: meta.reference_doc.clone().unwrap_or_default(),
         lang: tag
@@ -1047,9 +1050,15 @@ fn dropped_panels(steps: &[Step]) -> Vec<DroppedPanel> {
                 }
                 _ => roles::inline_layout_message(&st.panel.roles)?,
             };
+            let optional = !(st.panel.requires.is_empty() && st.panel.tab_requires.is_empty())
+                && st
+                    .rows
+                    .as_ref()
+                    .is_err_and(|e| sql::is_missing_input_error(e));
             Some(DroppedPanel {
                 stmt: st.idx,
                 reason,
+                optional,
             })
         })
         .collect()
