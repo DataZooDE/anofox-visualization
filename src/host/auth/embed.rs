@@ -121,8 +121,10 @@ impl Embed {
         }
         let session_ttl = secs("session_ttl_s", 3600, 86_400)?;
         Ok(Embed {
-            key: DecodingKey::from_secret(s.as_bytes()),
-            sign: jsonwebtoken::EncodingKey::from_secret(s.as_bytes()),
+            key: DecodingKey::from_secret(s.as_bytes())
+                .map_err(|e| format!("auth.secret (embed): {e}"))?,
+            sign: jsonwebtoken::EncodingKey::from_secret(s.as_bytes())
+                .map_err(|e| format!("auth.secret (embed): {e}"))?,
             max_link_ttl: secs("max_link_ttl_s", 300, 86_400)?,
             session_ttl,
             leeway: secs("leeway_s", 30, super::jwt::MAX_LEEWAY_S)?,
@@ -411,7 +413,7 @@ mod tests {
         jsonwebtoken::encode(
             &Header::new(Algorithm::HS256),
             &p,
-            &EncodingKey::from_secret(SECRET.as_bytes()),
+            &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
         )
         .unwrap()
     }
@@ -557,7 +559,7 @@ mod tests {
         let other = jsonwebtoken::encode(
             &Header::new(Algorithm::HS256),
             &good(),
-            &EncodingKey::from_secret(b"another-secret-0123456789abcdef0123456"),
+            &EncodingKey::from_secret(b"another-secret-0123456789abcdef0123456").unwrap(),
         )
         .unwrap();
         assert_eq!(e.verify_link(&other, "sales"), Err("bad_signature"));

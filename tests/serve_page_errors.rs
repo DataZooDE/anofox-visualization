@@ -482,7 +482,7 @@ fn embed_locked_var_beats_an_input_default() {
     let token = jsonwebtoken::encode(
         &Header::new(Algorithm::HS256),
         &json!({"dashboard": "sentinel", "vars": {"region": "US"}, "exp": now_s() + 120}),
-        &EncodingKey::from_secret(SECRET.as_bytes()),
+        &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
     )
     .unwrap();
 

@@ -82,7 +82,7 @@ fn embed_link(p: serde_json::Value) -> String {
     jsonwebtoken::encode(
         &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
         &p,
-        &jsonwebtoken::EncodingKey::from_secret(EMBED_SECRET.as_bytes()),
+        &jsonwebtoken::EncodingKey::from_secret(EMBED_SECRET.as_bytes()).unwrap(),
     )
     .unwrap()
 }
