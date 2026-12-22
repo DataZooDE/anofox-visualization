@@ -121,8 +121,9 @@ impl Sessions {
         let k = hmac::Key::new(hmac::HMAC_SHA256, &base);
         let key = hmac::sign(&k, format!("anofox-session/{label}").as_bytes());
         Sessions {
-            enc: EncodingKey::from_secret(key.as_ref()),
-            dec: DecodingKey::from_secret(key.as_ref()),
+            // `key` is a 32-byte HMAC tag, never empty.
+            enc: EncodingKey::from_secret(key.as_ref()).expect("non-empty key"),
+            dec: DecodingKey::from_secret(key.as_ref()).expect("non-empty key"),
             persistent,
             max_ttl,
             revocations: None,

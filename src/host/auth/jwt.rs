@@ -1004,7 +1004,7 @@ mod tests {
         let t = jsonwebtoken::encode(
             &hdr,
             &good(now),
-            &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()).unwrap(),
         )
         .unwrap();
         assert_eq!(v.verify(&t), Err("bad_alg"));
@@ -1019,7 +1019,7 @@ mod tests {
         let t = jsonwebtoken::encode(
             &hdr,
             &good(now),
-            &jsonwebtoken::EncodingKey::from_secret(b"0123456789abcdef0123456789abcdef"),
+            &jsonwebtoken::EncodingKey::from_secret(b"0123456789abcdef0123456789abcdef").unwrap(),
         )
         .unwrap();
         assert_eq!(v.verify(&t), Err("bad_alg"));
