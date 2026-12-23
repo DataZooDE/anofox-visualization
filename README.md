@@ -136,8 +136,8 @@ with them can be shipped under any licence.
 ## Contributing & support
 
 Pull requests are welcome (`cargo test`, and `dashboard --check` for example
-dashboards). Questions and bugs: [issues](https://github.com/DataZooDE/anofox-visualization/issues),
-[discussions](https://github.com/DataZooDE/anofox-visualization/discussions), or
+dashboards). Got stuck? [Tell us where](https://github.com/DataZooDE/anofox-visualization/issues/new?template=feedback.yml),
+open an [issue](https://github.com/DataZooDE/anofox-visualization/issues), or write to
 contact@datazoo.de. If a chart renders wrong, the SQL (or the spec you passed)
 is the fastest path to a fix.
 

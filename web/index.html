@@ -218,7 +218,7 @@ body.side-collapsed .side-resizer,body.embed .side-resizer{display:none}
 body.file-dropping::after{content:"Drop the file to open it";position:fixed;inset:.6rem;z-index:90;display:grid;place-items:center;border:2px dashed var(--ui-accent);border-radius:14px;background:var(--ui-glass3);backdrop-filter:blur(3px);color:var(--ui-ink);font-size:1.2rem;font-weight:700;pointer-events:none}
 .side-foot{display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin-top:.15rem;padding:.5rem .35rem .1rem;border-top:1px solid var(--ui-line);font-size:.72rem;color:var(--ui-muted)}
 .side-foot .side-ver{font-variant-numeric:tabular-nums;font-weight:600}
-.side-foot a{color:var(--ui-muted);text-decoration:none;font-weight:700}
+.side-foot a{white-space:nowrap;color:var(--ui-muted);text-decoration:none;font-weight:700}
 .side-foot a:hover{color:var(--ui-accent)}
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
 .toolbar{display:flex;align-items:center;gap:.5rem;padding:.55rem .9rem;border-bottom:1px solid var(--ui-line);background:var(--ui-glass3);backdrop-filter:blur(6px);color:var(--ui-ink)}
@@ -595,6 +595,7 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
     <div id="side-live" class="sr-only" aria-live="polite"></div>
     <footer class="side-foot">
       <span class="side-ver" id="side-ver"></span>
+      <a id="side-feedback" target="_blank" rel="noopener" hidden>Got stuck? Tell us</a>
     </footer>
   </aside>
   <div class="side-scrim" id="side-scrim"></div>

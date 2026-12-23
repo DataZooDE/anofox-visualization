@@ -2979,6 +2979,14 @@ async function boot() {
   await init(); // anofox-visualization wasm (plan + render_panel — used in both modes)
   const sideVer = document.getElementById("side-ver");
   if (sideVer) sideVer.textContent = wasmVersion(); // "v2026.10.18" or "v2026.10.18+37 · 739aba4" (#216)
+  // #1592: a short public form; the link carries the version and nothing else.
+  // Before the engine loads, so it is there when that fails.
+  const tell = document.getElementById("side-feedback");
+  if (tell && !window.__served && !published) {
+    tell.href = "https://github.com/DataZooDE/anofox-visualization/issues/new?template=feedback.yml&version=" + encodeURIComponent(wasmVersion());
+    tell.title = "opens a short form on GitHub; it is sent only when you submit it";
+    tell.hidden = false;
+  }
   // #1213: runtime plugins (plugins.json) before the roles are read
   await loadPlugins(register_plugin, "plugins.json", pageSession());
   loadRoleSets();

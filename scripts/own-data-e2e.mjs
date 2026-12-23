@@ -54,6 +54,10 @@ await Promise.all([
     const page = await open();
     check((await page.inputValue("#dash-name")) === "How are sales doing this period against the last?", "a first visit opens the sales example");
     check(await page.isVisible("#own-data"), "the bar is there on an example");
+    // #1592
+    const tell = new URL(await page.getAttribute("#side-feedback", "href"));
+    check(await page.isVisible("#side-feedback"), "the sidebar has a feedback link");
+    check([...tell.searchParams.keys()].join() === "template,version" && tell.searchParams.get("version").startsWith("v"), "…which carries the version and nothing else");
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#own-data-open")]);
     await chooser.setFiles({ name: "shop.csv", mimeType: "text/csv", buffer: Buffer.from(CSV) });
     // (the example has a table `shop`: the file takes the next free name)
