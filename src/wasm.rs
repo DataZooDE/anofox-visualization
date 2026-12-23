@@ -101,6 +101,7 @@ fn plan_json(script: &str) -> String {
             // passes back verbatim; JS role checks only read the first two.
             serde_json::json!({
                 "setup": p.setup,
+                "undrawn": p.setup && sql::is_undrawn_query(&p.sql),
                 "sql": p.sql,
                 "name": p.name,
                 "roles": p.roles.iter().map(|(i, r)| {
@@ -886,6 +887,13 @@ pub fn dashboard_meta(script: &str) -> String {
 pub fn lint_step(script: &str, known_json: &str, opts_json: &str) -> String {
     guard(|| Ok(crate::lint::step_json(script, known_json, opts_json)))
         .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }).to_string())
+}
+
+/// What to change for a DuckDB error a panel's roles caused, or "" (see
+/// [`crate::sql::error_hint`]).
+#[wasm_bindgen]
+pub fn error_hint(err: &str, sql: &str) -> String {
+    sql::error_hint(err, sql).unwrap_or_default()
 }
 
 #[wasm_bindgen]

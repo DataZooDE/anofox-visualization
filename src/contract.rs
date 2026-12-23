@@ -39,6 +39,7 @@ mod graph;
 mod look;
 mod matrix;
 mod names;
+pub(crate) use names::distance;
 mod plan;
 mod schedule;
 mod selection;

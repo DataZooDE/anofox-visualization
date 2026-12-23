@@ -1055,6 +1055,16 @@ pub fn is_query_statement(stmt: &str) -> bool {
     )
 }
 
+/// A query that runs as setup and draws nothing, because no column of it has a
+/// `::ROLE` (#1582): its rows go nowhere. Not one run for its effect: a `WITH`
+/// that writes, or a function call without a FROM (`SELECT setseed(0.5)`).
+pub fn is_undrawn_query(stmt: &str) -> bool {
+    is_query_statement(stmt)
+        && lex::find_top_level_any(stmt, &["INSERT", "UPDATE", "DELETE", "MERGE"], 0).is_none()
+        && (lex::find_top_level_keyword(stmt, "FROM", 0).is_some()
+            || !lex::tokenize(stmt).iter().any(|t| t.is_punct(stmt, '(')))
+}
+
 /// Locate the main SELECT list: `(byte start, byte end)` of the item list.
 fn main_select_list(stmt: &str) -> Option<(usize, usize)> {
     let sel = lex::find_top_level_keyword(stmt, "SELECT", 0)?;
@@ -1502,6 +1512,10 @@ pub fn error_hint_in(err: &str, sql: &str, table: bool) -> Option<String> {
                 "`::{tok}` is a role, and a column takes one role: only the last cast on a column of the \
                  outermost SELECT is read as its role, so this one reached DuckDB as a type{how}"
             ));
+        }
+        // #1584: neither a role nor a type — a mistyped role
+        if let Some(role) = crate::roles::near(&tok) {
+            return Some(format!("did you mean `::{role}`?"));
         }
     }
     if let Some(rest) = err.split("when casting from source column ").nth(1) {
@@ -2448,6 +2462,23 @@ mod describe_tests {
             assert!(!p.setup, "{src}");
             assert_eq!(p.sql, q);
             assert_eq!(p.roles, vec![(0, Role::Table)]);
+        }
+        // #1582: which of them are queries nobody sees
+        for q in [
+            "SELECT a, b FROM t",
+            "SELECT 'web' AS channel, 5 AS revenue",
+            "WITH x AS (SELECT 1) SELECT * FROM x",
+            "FROM t",
+        ] {
+            assert!(super::is_undrawn_query(q), "{q}");
+        }
+        for q in [
+            "SELECT setseed(0.5)",
+            "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+            "CREATE TABLE t AS SELECT 1",
+            "SET VARIABLE x = 1",
+        ] {
+            assert!(!super::is_undrawn_query(q), "{q}");
         }
         // anything else without a role stays setup
         assert!(plan("CREATE TEMP VIEW v AS SELECT 1")[0].setup);

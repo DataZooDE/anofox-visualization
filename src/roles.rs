@@ -569,6 +569,31 @@ pub fn lookup(token: &str) -> Option<&'static RoleSpec> {
         .or_else(|| crate::module::lookup(t))
 }
 
+/// The role a mistyped token most likely means (#1584): `BARCHRT` →
+/// `BARCHART`. An alias counts as its own spelling; short tokens may differ by
+/// one letter, longer ones by two. `None` when nothing is that close.
+pub fn near(token: &str) -> Option<&'static str> {
+    let t = token.trim().to_ascii_uppercase();
+    let max = match t.len() {
+        0..=3 => return None,
+        4..=5 => 1,
+        _ => 2,
+    };
+    REGISTRY
+        .iter()
+        .chain(crate::module::roles())
+        .flat_map(|s| std::iter::once(s.token).chain(s.aliases.iter().copied()))
+        .map(|name| {
+            (
+                crate::contract::distance(&t, &name.to_ascii_uppercase()),
+                name,
+            )
+        })
+        .filter(|(d, _)| (1..=max).contains(d))
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, name)| name)
+}
+
 /// The registry entry for a parsed role.
 pub fn spec_of(role: Role) -> &'static RoleSpec {
     if let Role::Module(id) = role {
