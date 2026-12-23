@@ -1266,6 +1266,13 @@ function exampleAreas(examples) {
       return { area, items: subs.flatMap((s) => items.filter((i) => i.sub === s)) };
     });
 }
+// The example a first visit opens (#1588), first in the list and its area. It
+// needs no extension and no data file; without it the list stays as it is.
+const OPENER = "how-are-sales-doing-this-period-against-the-last";
+function openerFirst(examples) {
+  const i = examples.findIndex((e) => e.id === OPENER);
+  if (i > 0) examples.unshift(...examples.splice(i, 1));
+}
 async function loadFileSamples(withReports = true) {
   // Fetch in parallel, register in FILE_SAMPLES order (stable sidebar order).
   const texts = await Promise.all(
@@ -1286,6 +1293,7 @@ async function loadFileSamples(withReports = true) {
   FILE_SAMPLES.forEach((url, i) => {
     if (texts[i] != null) addExample(texts[i], url.replace(/^.*\/|\.(sql|q?md)$/g, ""));
   });
+  openerFirst(EXAMPLES);
 }
 
 const $ = (id) => document.getElementById(id);
@@ -3412,6 +3420,7 @@ async function boot() {
   });
 
   status(backend === "live" ? "live DuckDB · ready" : "DuckDB-Wasm · ready");
+  wireOwnData();
   // the Reports page (reports.html) draws no dashboard
   if (!document.body.classList.contains("reports-app")) run();
   finishAssistBoot(); // #244: after run() has started — never delays the first render
@@ -4560,6 +4569,7 @@ function sideItem(name, sql, key, info = {}, fullTitle = name) {
 }
 function markActive() {
   document.querySelectorAll(".side-item").forEach((el) => el.classList.toggle("active", el.dataset.key === curDash));
+  ownDataSync();
 }
 
 // ---- the sidebar's menus, toast and announcements ----
@@ -5782,6 +5792,51 @@ async function importFiles(files) {
       buttons: [{ label: "OK", value: true, primary: true }],
     });
 }
+// ---- a visitor's own file (#1587) ----
+const OWN_DATA_OFF = "dp_own_data_off";
+let ownDataOn = false; // wired: the in-browser engine runs, on a page that has Explore
+// The bar above an example, until it is closed or a dashboard is saved.
+function ownDataSync() {
+  const bar = $("own-data");
+  if (bar) bar.hidden = !(ownDataOn && String(curDash || "").startsWith("ex:") && !dashDB.list().length && !lsGet(OWN_DATA_OFF, false));
+}
+// Files from a drop or a picker: data opens in Explore, .sql / .zip is imported.
+async function openFiles(files) {
+  const isData = (f) => !!xp.fileView(f.name).reader;
+  const data = files.filter(isData);
+  const rest = files.filter((f) => !isData(f));
+  if (rest.length) await importFiles(rest);
+  if (!data.length) return;
+  setMode("explore");
+  await xpAddFiles(data);
+}
+function wireOwnData() {
+  if (servedMode || published || document.body.classList.contains("embed") || document.body.classList.contains("reports-app")) return;
+  ownDataOn = backend !== "live" && !!db;
+  $("own-data-open").onclick = () => $("cat-file-input").click();
+  $("own-data-close").onclick = () => {
+    lsSet(OWN_DATA_OFF, true);
+    ownDataSync();
+    $("side-toggle").focus();
+  };
+  // A file dropped anywhere opens; the sidebar and the catalog take their own.
+  const drop = (on) => document.body.classList.toggle("file-dropping", on);
+  const takes = (e) => !e.defaultPrevented && bodyMode() !== "reports" && [...(e.dataTransfer?.types || [])].includes("Files");
+  document.addEventListener("dragover", (e) => {
+    const on = takes(e);
+    if (on) e.preventDefault();
+    drop(on);
+  });
+  document.addEventListener("dragleave", (e) => e.relatedTarget || drop(false));
+  document.addEventListener("drop", (e) => {
+    drop(false);
+    if (!takes(e)) return;
+    e.preventDefault();
+    void openFiles([...e.dataTransfer.files]);
+  });
+  ownDataSync();
+}
+
 // The import picker and dropping files on the sidebar.
 function wireImport() {
   const pick = $("side-import");
@@ -5805,7 +5860,7 @@ function wireImport() {
     if (!hasFiles(e)) return;
     e.preventDefault();
     side.classList.remove("side-dropping");
-    importFiles([...e.dataTransfer.files]);
+    openFiles([...e.dataTransfer.files]);
   });
   const s = $("side-search");
   if (s) {
@@ -6900,8 +6955,10 @@ function wireExplore() {
   // Files: pick, drop or a URL (each becomes a view to explore).
   $("cat-file").onclick = () => $("cat-file-input").click();
   $("cat-file-input").onchange = () => {
-    xpAddFiles([...$("cat-file-input").files]);
+    const files = [...$("cat-file-input").files];
     $("cat-file-input").value = "";
+    if (bodyMode() !== "explore") setMode("explore"); // picked from the bar above an example
+    xpAddFiles(files);
   };
   const cat = $("cat");
   cat.addEventListener("dragover", (e) => {
@@ -7038,6 +7095,15 @@ function catMsg(t, err = false) {
   m.textContent = t;
   m.classList.toggle("err", err);
 }
+// The view name for a file: its own, or with a number when a table (an
+// example's `shop`, say) has it — a view can't replace a table.
+async function xpFreeView(view) {
+  const rows = JSON.parse(await runSql("SELECT lower(table_name) AS t FROM duckdb_tables() WHERE database_name = current_database() AND schema_name = 'main'"));
+  const taken = new Set(rows.map((r) => r.t));
+  let name = view;
+  for (let n = 2; taken.has(name); n++) name = `${view}_${n}`;
+  return name;
+}
 async function xpAddFiles(files) {
   if (!files.length) return;
   if (backend === "live" || !db) {
@@ -7046,7 +7112,7 @@ async function xpAddFiles(files) {
   }
   let lastFq = null;
   for (const f of files) {
-    const { view, reader } = xp.fileView(f.name);
+    const { view: wanted, reader } = xp.fileView(f.name);
     if (!reader) {
       catMsg(`${f.name}: not a CSV, Parquet or JSON file`, true);
       continue;
@@ -7060,6 +7126,7 @@ async function xpAddFiles(files) {
       } catch (_) {
         await pageDb().registerFileBuffer(path, new Uint8Array(await f.arrayBuffer()));
       }
+      const view = await xpFreeView(wanted);
       await runSql(xp.fileViewSql(view, reader, path));
       lastFq = fqn("memory", "main", view);
       xpState.files.add(lastFq);
@@ -7072,9 +7139,10 @@ async function xpAddFiles(files) {
 }
 async function xpAddUrl(url) {
   if (!/^https:\/\/[^\s'"]+$/i.test(url)) return catMsg("Enter an https:// address of a CSV, Parquet or JSON file.", true);
-  const { view, reader } = xp.fileView(new URL(url).pathname);
+  const { view: wanted, reader } = xp.fileView(new URL(url).pathname);
   catMsg("Opening…");
   try {
+    const view = await xpFreeView(wanted);
     await runSql(xp.fileViewSql(view, reader || "read_csv_auto", url));
     const fq = fqn("memory", "main", view);
     xpState.files.add(fq);
