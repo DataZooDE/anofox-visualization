@@ -30,10 +30,12 @@ pub fn render(src: &str, o: &mut Opts) -> String {
     let src = src.replace('\r', "");
     let lines: Vec<&str> = src.split('\n').collect();
     let mut html = String::new();
-    let mut list: Option<&str> = None;
-    let close_list = |html: &mut String, list: &mut Option<&str>| {
-        if let Some(l) = list.take() {
-            html.push_str(&format!("</{l}>"));
+    // the open lists, outermost first: (indent, tag); each has its last item
+    // open, so a deeper list nests in it (#1597)
+    let mut list: Vec<(usize, &str)> = Vec::new();
+    let close_list = |html: &mut String, list: &mut Vec<(usize, &str)>| {
+        while let Some((_, l)) = list.pop() {
+            html.push_str(&format!("</li></{l}>"));
         }
     };
     let table_at = |k: usize| {
@@ -133,12 +135,29 @@ pub fn render(src: &str, o: &mut Opts) -> String {
         }
         for (tag, item) in [("ul", bullet(line)), ("ol", numbered(line))] {
             if let Some(text) = item {
-                if list != Some(tag) {
-                    close_list(&mut html, &mut list);
-                    html.push_str(&format!("<{tag}>"));
-                    list = Some(tag);
+                let at = indent(line);
+                while list.len() > 1 && list.last().is_some_and(|l| at < l.0) {
+                    let (_, l) = list.pop().unwrap_or_default();
+                    html.push_str(&format!("</li></{l}>"));
                 }
-                html.push_str(&format!("<li>{}</li>", inline(text, o)));
+                match list.last().copied() {
+                    // two or more columns further in: a list in the item
+                    Some((i, _)) if at >= i + 2 => {
+                        html.push_str(&format!("<{tag}>"));
+                        list.push((at, tag));
+                    }
+                    Some((_, l)) if l == tag => html.push_str("</li>"),
+                    Some((i, l)) => {
+                        html.push_str(&format!("</li></{l}><{tag}>"));
+                        list.pop();
+                        list.push((i, tag));
+                    }
+                    None => {
+                        html.push_str(&format!("<{tag}>"));
+                        list.push((at, tag));
+                    }
+                }
+                html.push_str(&format!("<li>{}", inline(text, o)));
                 break;
             }
         }
@@ -403,6 +422,7 @@ fn inline_md(s: &str, imgs: &mut Vec<String>, math: &[(String, bool)], o: &mut O
     });
     let s = scan(&s, |r| pair(r, "**", '*', "strong"));
     let s = scan(&s, |r| pair(r, "__", '_', "strong"));
+    let s = scan(&s, |r| pair(r, "~~", '~', "del"));
     let s = italic(&s);
     scan(&s, |r| {
         let t = r.strip_prefix('[')?;
@@ -524,6 +544,14 @@ fn rule(l: &str) -> bool {
         return false;
     };
     t.chars().all(|x| x == c || x.is_whitespace()) && t.chars().filter(|x| *x == c).count() >= 3
+}
+
+/// A line's indent in columns (a tab is four).
+fn indent(l: &str) -> usize {
+    l.chars()
+        .take_while(|c| c.is_whitespace())
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
 }
 
 /// `- item` / `* item` / `+ item` → the item's text.

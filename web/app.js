@@ -21010,6 +21010,7 @@ function renderMarkdown(src, opts) {
       .replace(/`([^`]+)`/g, (m, c) => `<code>${c}</code>`)
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/__([^_]+)__/g, "<strong>$1</strong>")
+      .replace(/~~([^~]+)~~/g, "<del>$1</del>")
       .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
       .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, t, u) => {
         // `u` is already HTML-escaped by esc(s) above; undo that to check the
@@ -21022,12 +21023,25 @@ function renderMarkdown(src, opts) {
   const lines = String(src ?? "").replace(/\r/g, "").split("\n");
   let html = "",
     i = 0,
-    list = null;
+    // the open lists, outermost first: [indent, tag]; each has its last item
+    // open, so a deeper list nests in it (#1597)
+    list = [];
   const closeList = () => {
-    if (list) {
-      html += `</${list}>`;
-      list = null;
+    while (list.length) html += `</li></${list.pop()[1]}>`;
+  };
+  const listItem = (tag, line, text) => {
+    const at = [...line.match(/^\s*/)[0]].reduce((n, c) => n + (c === "\t" ? 4 : 1), 0);
+    while (list.length > 1 && at < list.at(-1)[0]) html += `</li></${list.pop()[1]}>`;
+    const last = list.at(-1);
+    if (!last || at >= last[0] + 2) {
+      html += `<${tag}>`;
+      list.push([at, tag]);
+    } else if (last[1] === tag) html += "</li>";
+    else {
+      html += `</li></${last[1]}><${tag}>`;
+      last[1] = tag;
     }
+    html += `<li>${inline(text)}`;
   };
   const special = /^(#{1,6}\s|```|>\s?|\s*[-*+]\s|\s*\d+\.\s)/;
   // #759: a GFM table — a header row with pipes, then a separator row
@@ -21092,22 +21106,12 @@ function renderMarkdown(src, opts) {
       continue;
     }
     if (/^\s*[-*+]\s+/.test(line)) {
-      if (list !== "ul") {
-        closeList();
-        html += "<ul>";
-        list = "ul";
-      }
-      html += `<li>${inline(line.replace(/^\s*[-*+]\s+/, ""))}</li>`;
+      listItem("ul", line, line.replace(/^\s*[-*+]\s+/, ""));
       i++;
       continue;
     }
     if (/^\s*\d+\.\s+/.test(line)) {
-      if (list !== "ol") {
-        closeList();
-        html += "<ol>";
-        list = "ol";
-      }
-      html += `<li>${inline(line.replace(/^\s*\d+\.\s+/, ""))}</li>`;
+      listItem("ol", line, line.replace(/^\s*\d+\.\s+/, ""));
       i++;
       continue;
     }

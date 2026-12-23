@@ -20,7 +20,7 @@ pub struct Import {
 
 /// A paragraph: its text as Markdown (bold kept), whether it is a bullet,
 /// and its largest type size (points).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Para {
     md: String,
     pub(crate) plain: String,
@@ -29,6 +29,15 @@ pub(crate) struct Para {
     pub(crate) bold: bool,
     /// its first run's colour (RRGGBB), if set
     pub(crate) color: Option<String>,
+    /// its list level (0 the first) and whether the list counts
+    level: usize,
+    numbered: bool,
+    /// bullets switched off here (`<a:buNone/>`)
+    no_bullet: bool,
+    /// the number it starts its list at, if not one
+    start: Option<usize>,
+    /// it has italic, struck or code text, or a link
+    marked: bool,
 }
 
 /// What a slide holds, in reading order.
@@ -39,10 +48,14 @@ enum Item {
         ph: Option<String>,
         idx: Option<String>,
         paras: Vec<Para>,
+        /// on a drawn shape (a box), not in a bare text box
+        boxed: bool,
     },
     Picture {
         rect: (f64, f64, f64, f64),
         file: String,
+        /// its alternative text
+        alt: String,
     },
     Card {
         rect: (f64, f64, f64, f64),
@@ -78,6 +91,133 @@ struct Deck {
     h: f64,
     assets: Vec<(String, Vec<u8>)>,
     report: Vec<String>,
+    /// what was left out (#1597): kind, slide, how often
+    lost: Vec<(Loss, usize, usize)>,
+}
+
+/// Something a slide has that the Markdown deck does not (#1597): one, many,
+/// and what became of it. Every place that drops something names it here.
+type Loss = (&'static str, &'static str, &'static str);
+const LINE: Loss = (
+    "line or arrow",
+    "lines or arrows",
+    "left out; join boxes with []{.arrow from=a to=b}",
+);
+const SHAPE: Loss = (
+    "shape without text",
+    "shapes without text",
+    "left out; draw it as a ::: {.box}, or put it in the layout",
+);
+const BOX: Loss = (
+    "box",
+    "boxes",
+    "the text is kept, not the shape, colour or place; make it a ::: {.box}",
+);
+const PLACE: Loss = (
+    "text box with its own place",
+    "text boxes with their own place",
+    "the text is kept, in reading order",
+);
+const ROTATED: Loss = ("rotated shape", "rotated shapes", "kept upright");
+const MERGED: Loss = (
+    "merged table cell",
+    "merged table cells",
+    "split: the text is in the first cell",
+);
+const FORMULA: Loss = ("formula", "formulas", "left out; write it as $…$ or $$…$$");
+const UNDERLINE: Loss = (
+    "underlined or highlighted text",
+    "underlined or highlighted texts",
+    "kept as plain text",
+);
+const COUNTS_ON: Loss = (
+    "numbered list that counts on from an earlier one",
+    "numbered lists that count on from an earlier one",
+    "each starts at 1 again",
+);
+const HEADING: Loss = (
+    "title or subtitle with italic, struck or code text, or a link",
+    "titles or subtitles with italic, struck or code text, or a link",
+    "kept as plain text",
+);
+const FIELD: Loss = (
+    "field (a date or number PowerPoint fills in)",
+    "fields (dates or numbers PowerPoint fills in)",
+    "left out",
+);
+const ANIMATION: Loss = (
+    "slide with animations",
+    "slides with animations",
+    "everything shows at once",
+);
+const TRANSITION: Loss = ("slide transition", "slide transitions", "left out");
+const BACKGROUND: Loss = (
+    "slide with its own background",
+    "slides with their own background",
+    "the layout's is used; {background-image=\"…\"} sets a picture",
+);
+const MEDIA: Loss = (
+    "video or sound",
+    "videos or sounds",
+    "left out; its still picture is kept",
+);
+const INK: Loss = ("ink drawing", "ink drawings", "left out");
+const COMMENT: Loss = (
+    "slide with comments",
+    "slides with comments",
+    "the comments are left out",
+);
+const FOOTER: Loss = (
+    "footer or date",
+    "footers or dates",
+    "left out; the template sets its own",
+);
+const NUMBER: Loss = (
+    "number on its own",
+    "numbers on their own",
+    "left out (a section or page number?)",
+);
+const ALT: Loss = (
+    "alternative text of a layout or background picture",
+    "alternative texts of layout or background pictures",
+    "left out",
+);
+const PICTURE: Loss = (
+    "picture that can't be read",
+    "pictures that can't be read",
+    "left out",
+);
+
+/// The losses as report lines: one a kind, with its slides.
+fn loss_lines(lost: &[(Loss, usize, usize)]) -> Vec<String> {
+    let mut kinds: Vec<Loss> = Vec::new();
+    for (k, ..) in lost {
+        if !kinds.contains(k) {
+            kinds.push(*k);
+        }
+    }
+    kinds
+        .iter()
+        .map(|k| {
+            let mut slides: Vec<usize> = Vec::new();
+            let mut count = 0;
+            for (_, n, c) in lost.iter().filter(|(x, ..)| x == k) {
+                count += c;
+                if !slides.contains(n) {
+                    slides.push(*n);
+                }
+            }
+            slides.sort_unstable();
+            let list: Vec<String> = slides.iter().map(usize::to_string).collect();
+            format!(
+                "slide{} {}: {count} {} — {}",
+                if slides.len() == 1 { "" } else { "s" },
+                list.join(", "),
+                if count == 1 { k.0 } else { k.1 },
+                k.2
+            )
+        })
+        .collect()
 }
 
 /// `map`: layout names to put the slides on instead (`Old = New`, one a
@@ -117,6 +257,7 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
         h,
         assets: Vec::new(),
         report: Vec::new(),
+        lost: Vec::new(),
     };
     let mut md = String::new();
     let mut front: Option<String> = None;
@@ -134,6 +275,7 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
             .iter()
             .find(|(from, _)| from.trim().eq_ignore_ascii_case(layout.trim()))
             .map_or(layout, |(_, to)| to.trim().to_string());
+        d.slide_losses(&xml, part, n);
         let items = d.items(&xml, part, n);
         // #1537: a large title alone (and a lead line) is a section slide
         // a slide named in the map (`#3 = Section Header`, as `--lift`
@@ -156,17 +298,27 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
         let slide = d.slide_md(n, n_shown == 1, &layout, items);
         match slide {
             SlideMd::Front(f) => front = Some(f),
-            SlideMd::Body(b) => {
-                md.push_str(&b);
-                md.push('\n');
-            }
+            SlideMd::Body(b) => match continued(&md, &b) {
+                // a slide this program split goes back in one piece
+                Some(joined) => {
+                    md = joined;
+                    d.lost.retain(|(k, at, _)| !(*k == COUNTS_ON && *at == n));
+                }
+                None => {
+                    md.push_str(&b);
+                    md.push('\n');
+                }
+            },
+        }
+        if let Some(t) = d.notes(part) {
+            md.push_str(&format!("::: notes\n{t}\n:::\n\n"));
         }
     }
     let front = front.unwrap_or_else(|| "title: Imported deck\n".into());
     Ok(Import {
         md: format!("---\n{front}format: slides\nreference-doc: {template}\n---\n\n{md}"),
         assets: d.assets,
-        report: d.report,
+        report: d.report.into_iter().chain(loss_lines(&d.lost)).collect(),
     })
 }
 
@@ -191,14 +343,112 @@ impl Deck {
             .map(|r| {
                 elements(&r, "Relationship")
                     .filter_map(|el| {
+                        let target = attr(el, "Target")?;
                         Some((
                             attr(el, "Id")?.to_string(),
-                            resolve_part(dir, attr(el, "Target")?),
+                            // a link's address is no part of the file
+                            if attr(el, "TargetMode") == Some("External") {
+                                target.to_string()
+                            } else {
+                                resolve_part(dir, target)
+                            },
                         ))
                     })
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Notes that slide `n` lost `count` of `kind`.
+    fn lose(&mut self, kind: Loss, n: usize, count: usize) {
+        if count > 0 {
+            self.lost.push((kind, n, count));
+        }
+    }
+
+    /// What the slide as a whole has that a Markdown deck does not.
+    fn slide_losses(&mut self, xml: &str, part: &str, n: usize) {
+        let has = |t: &str| start_tag(xml, t).is_some();
+        let rels = self.rels(part);
+        for (kind, count) in [
+            (ANIMATION, usize::from(xml.contains("presetClass="))),
+            (TRANSITION, usize::from(has("p:transition"))),
+            (BACKGROUND, usize::from(has("p:bg"))),
+            (INK, xml.matches("<p:contentPart").count()),
+            (
+                MEDIA,
+                xml.matches("<a:videoFile").count() + xml.matches("<a:audioFile").count(),
+            ),
+            (
+                COMMENT,
+                usize::from(rels.iter().any(|(_, p)| p.contains("/comments/"))),
+            ),
+        ] {
+            self.lose(kind, n, count);
+        }
+    }
+
+    /// The slide's speaker notes, one line a paragraph.
+    fn notes(&self, slide: &str) -> Option<String> {
+        let (_, part) = self
+            .rels(slide)
+            .into_iter()
+            .find(|(_, p)| p.contains("notesSlides/"))?;
+        let xml = self.text(&part)?;
+        let body = elements(&xml, "p:sp")
+            .find(|sp| start_tag(sp, "p:ph").is_some_and(|t| attr(t, "type") == Some("body")))?;
+        let t = paras_of(body)
+            .iter()
+            .map(|p| p.plain.trim().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let t = t.trim().to_string();
+        (!t.is_empty()).then_some(t)
+    }
+
+    /// What a placeholder inherits: its shape in the slide's layout, then
+    /// the one in the master (by idx, else by type).
+    fn inherited(&self, slide: &str, ph: &str) -> Vec<String> {
+        let find = |xml: &str, by_idx: bool| {
+            let kind = |t: &str| match attr(t, "type") {
+                Some("ctrTitle") => "title".to_string(),
+                None | Some("obj") => "body".into(),
+                Some(t) => t.to_string(),
+            };
+            elements(xml, "p:sp")
+                .find(|sp| {
+                    start_tag(sp, "p:ph").is_some_and(|t| {
+                        if by_idx && attr(ph, "idx").is_some() {
+                            attr(t, "idx") == attr(ph, "idx")
+                        } else {
+                            kind(t) == kind(ph)
+                        }
+                    })
+                })
+                .map(str::to_string)
+        };
+        let of = |part: &str, dir: &str| {
+            self.rels(part)
+                .into_iter()
+                .map(|(_, p)| p)
+                .find(|p| p.contains(dir))
+        };
+        let Some(layout) = of(slide, "slideLayouts/") else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = self
+            .text(&layout)
+            .and_then(|x| find(&x, true))
+            .into_iter()
+            .collect();
+        if let Some(x) = of(&layout, "slideMasters/").and_then(|m| self.text(&m)) {
+            out.extend(find(&x, false));
+            // the master's body text style comes last
+            if let Some((a, b)) = element_at(&x, "p:bodyStyle", 0) {
+                out.push(x[a..b].to_string());
+            }
+        }
+        out
     }
 
     fn layout_name(&self, slide: &str) -> String {
@@ -245,21 +495,33 @@ impl Deck {
             let Some((a, b, tag)) = next else { break };
             from = b;
             let el = &tree[a..b];
-            let rect = xfrm(el).map(|r| map.map_or(r, |m| m.apply(r)));
+            let ph = (tag == "p:sp" || tag == "p:pic")
+                .then(|| start_tag(el, "p:ph"))
+                .flatten();
+            let inherited = ph.map_or(Vec::new(), |ph| self.inherited(part, ph));
+            // (its properties: the first few, before any text)
+            if tag != "p:grpSp"
+                && start_tag(el, "a:xfrm")
+                    .and_then(|t| attr(t, "rot"))
+                    .is_some_and(|r| r != "0")
+            {
+                self.lose(ROTATED, n, 1);
+            }
+            let rect = xfrm(el)
+                .map(|r| map.map_or(r, |m| m.apply(r)))
+                .or_else(|| inherited.iter().find_map(|x| xfrm(x)));
             match tag {
                 "p:sp" => {
-                    let ph = start_tag(el, "p:ph");
-                    let paras = paras_of(el);
-                    let Some(rect) = rect.or_else(|| ph.map(|_| (0.0, 0.0, self.w, 0.0))) else {
-                        continue;
-                    };
+                    let rels = self.rels(part);
+                    let mut paras = paras_with(el, &rels);
+                    self.lose(FORMULA, n, el.matches("<m:oMath>").count());
+                    let sp_pr = element_at(el, "p:spPr", 0).map_or("", |(a, b)| &el[a..b]);
+                    // without a place of its own: as wide as the slide
+                    let rect = rect.unwrap_or((0.0, 0.0, self.w, 0.0));
                     if paras.iter().all(|p| p.plain.trim().is_empty()) {
                         // a shape without text is the look, but a filled box
                         // other text may sit on (wide, not a background)
-                        let filled = el
-                            .find("<p:spPr")
-                            .and_then(|a| el[a..].find("</p:spPr>").map(|b| &el[a..a + b]))
-                            .is_some_and(|sp| sp.contains("<a:solidFill>"));
+                        let filled = sp_pr.contains("<a:solidFill>");
                         if ph.is_none()
                             && filled
                             && rect.2 >= self.w * 0.3
@@ -267,11 +529,17 @@ impl Deck {
                             && rect.2 * rect.3 < self.w * self.h * 0.5
                         {
                             out.push(Item::Box { rect });
+                        } else if ph.is_none() && !el.contains("<m:oMath>") && !is_our_rule(el) {
+                            self.lose(SHAPE, n, 1);
                         }
                         continue;
                     }
                     let kind = ph.map(|t| attr(t, "type").unwrap_or("body").to_string());
-                    if matches!(kind.as_deref(), Some("sldNum" | "ftr")) {
+                    if kind.as_deref() == Some("sldNum") {
+                        continue;
+                    }
+                    if kind.as_deref() == Some("ftr") {
+                        self.lose(FOOTER, n, 1);
                         continue;
                     }
                     // a page number written as text ("3 / 11"): the deck numbers its own
@@ -283,22 +551,83 @@ impl Deck {
                     if is_page_number(&plain) {
                         continue;
                     }
+                    // text on a shape: the text comes over, not the look
+                    let look = ["<a:solidFill>", "<a:gradFill", "<a:blipFill", "<a:pattFill"]
+                        .iter()
+                        .any(|f| sp_pr.contains(f))
+                        || start_tag(sp_pr, "a:prstGeom")
+                            .and_then(|t| attr(t, "prst"))
+                            .is_some_and(|g| g != "rect")
+                        || sp_pr.contains("<a:custGeom");
+                    if ph.is_none() && look {
+                        self.lose(BOX, n, 1);
+                    }
+                    let rpr = |k: &str| el.matches(k).count();
+                    self.lose(
+                        UNDERLINE,
+                        n,
+                        rpr(" u=\"") - rpr(" u=\"none\"") + rpr("<a:highlight>"),
+                    );
+                    self.lose(FIELD, n, rpr("<a:fld "));
+                    self.lose(
+                        COUNTS_ON,
+                        n,
+                        usize::from(paras.iter().any(|p| p.start.is_some())),
+                    );
+                    // a body placeholder's bullets come from its layout
+                    if kind.as_deref().is_some_and(|k| k == "body" || k == "obj")
+                        && inherited
+                            .iter()
+                            .find_map(|x| {
+                                let (a, b) = element_at(x, "a:lvl1pPr", 0)?;
+                                let l = &x[a..b];
+                                if l.contains("<a:buNone") {
+                                    Some(false)
+                                } else {
+                                    (l.contains("<a:buChar") || l.contains("<a:buAutoNum"))
+                                        .then_some(true)
+                                }
+                            })
+                            .unwrap_or(false)
+                    {
+                        for p in paras.iter_mut().filter(|p| !p.no_bullet) {
+                            p.bullet = true;
+                        }
+                    }
                     out.push(Item::Text {
                         rect,
                         ph: kind,
                         idx: ph.and_then(|t| attr(t, "idx")).map(str::to_string),
                         paras,
+                        boxed: ph.is_none() && look,
                     });
                 }
                 "p:pic" => {
-                    let Some(rect) = rect else { continue };
-                    if let Some(file) = self.picture(el, part, n) {
-                        out.push(Item::Picture { rect, file });
+                    let rect = rect.unwrap_or((0.0, self.h * 0.3, self.w * 0.5, self.h * 0.5));
+                    let said = self.report.len();
+                    let alt = start_tag(el, "p:cNvPr")
+                        .and_then(|t| attr(t, "descr"))
+                        .map(unescape)
+                        .unwrap_or_default();
+                    match self.picture(el, part, n) {
+                        Some(file) => out.push(Item::Picture { rect, file, alt }),
+                        None if self.report.len() == said => self.lose(PICTURE, n, 1),
+                        None => {}
                     }
                 }
                 "p:graphicFrame" => {
                     let rect = rect.unwrap_or((0.0, 0.0, 0.0, 0.0));
                     if el.contains("<a:tbl>") {
+                        self.lose(
+                            MERGED,
+                            n,
+                            elements(el, "a:tc")
+                                .filter(|c| {
+                                    let t = c.split('>').next().unwrap_or("");
+                                    t.contains("gridSpan=") || t.contains("rowSpan=")
+                                })
+                                .count(),
+                        );
                         out.push(Item::Table {
                             rect,
                             md: table_md(el),
@@ -324,7 +653,8 @@ impl Deck {
                         None => out.extend(children),
                     }
                 }
-                _ => {} // connectors: the look
+                // a connector
+                _ => self.lose(LINE, n, 1),
             }
         }
         out
@@ -513,8 +843,14 @@ impl Deck {
             {
                 let tsize = tp.iter().map(|p| p.size).fold(0.0, f64::max);
                 let below = items.iter().enumerate().find_map(|(i, it)| match it {
-                    Item::Text { rect, paras, .. }
-                        if !used.contains(&i)
+                    Item::Text {
+                        rect, paras, boxed, ..
+                    } if !used.contains(&i)
+                            // (a subtitle is plain text, of one weight)
+                            && !boxed
+                            && !paras.iter().any(|p| {
+                                p.marked || p.bullet || (!p.bold && p.md.contains("**"))
+                            })
                             && rect.1 >= tr.1 + tr.3 * 0.5
                             && rect.1 <= tr.1 + tr.3 + 0.45
                             && (rect.0 - tr.0).abs() < 0.3
@@ -538,6 +874,11 @@ impl Deck {
                 }
             }
         }
+        // (so far `used` holds the title and the subtitle)
+        let marked = used.iter().any(
+            |i| matches!(&items[*i], Item::Text { paras, .. } if paras.iter().any(|p| p.marked)),
+        );
+        self.lose(HEADING, n, usize::from(marked));
         // a column of three or more numbers, each with its lines beside it:
         // a numbered list (an agenda)
         let numbers: Vec<(usize, (f64, f64, f64, f64))> = items
@@ -604,8 +945,15 @@ impl Deck {
         // section numbers and dates in placeholders: the deck sets its own
         for (i, it) in items.iter().enumerate() {
             if let Item::Text { ph, paras, .. } = it {
-                if is_number(paras) || ph.as_deref() == Some("dt") {
-                    used.push(i);
+                let date = ph.as_deref() == Some("dt");
+                if used.contains(&i) || !(is_number(paras) || date) {
+                    continue;
+                }
+                used.push(i);
+                if !date {
+                    self.lose(NUMBER, n, 1);
+                } else if !first {
+                    self.lose(FOOTER, n, 1);
                 }
             }
         }
@@ -624,10 +972,7 @@ impl Deck {
                 let p = Para {
                     md: String::new(),
                     plain: last.to_string(),
-                    bullet: false,
-                    size: 0.0,
-                    bold: false,
-                    color: None,
+                    ..Default::default()
                 };
                 if looks_like_date(&[p]) {
                     date = Some(last.to_string());
@@ -648,6 +993,32 @@ impl Deck {
                 })
             }) {
                 f.push_str(&format!("date: {}\n", yaml(&dt)));
+            }
+            // the front matter holds no more than this: the rest by name
+            for (i, it) in items.iter().enumerate() {
+                if used.contains(&i) {
+                    continue;
+                }
+                let what = match it {
+                    Item::Text { ph, paras, .. } => {
+                        if ph.as_deref() == Some("subTitle") && looks_like_date(paras) {
+                            continue;
+                        }
+                        let t: Vec<&str> = paras.iter().map(|p| p.plain.trim()).collect();
+                        let t = t.join(" ");
+                        let t = t.trim();
+                        let cut: String = t.chars().take(60).collect();
+                        let more = if cut.len() < t.len() { "…" } else { "" };
+                        format!("“{cut}{more}”")
+                    }
+                    Item::Picture { .. } => "a picture".into(),
+                    Item::Table { .. } => "a table".into(),
+                    Item::Card { .. } => "a card".into(),
+                    Item::Box { .. } => "a filled box".into(),
+                };
+                self.report.push(format!(
+                    "slide {n}: {what} — left out: the title slide holds a title, subtitle, author and date"
+                ));
             }
             return SlideMd::Front(f);
         }
@@ -774,8 +1145,9 @@ impl Deck {
                 continue;
             }
             match it {
-                Item::Picture { rect, file } => {
+                Item::Picture { rect, file, alt } => {
                     let a = area(*rect);
+                    let named = attrs.len();
                     let edge = rect.1 + rect.3 > h * 0.85 || rect.1 < h * 0.1;
                     // a background covers the slide; a large picture that
                     // leaves a strip is the layout's picture
@@ -791,10 +1163,18 @@ impl Deck {
                     {
                         attrs.push(format!("picture=\"{file}\""));
                     } else {
-                        pictures_in_text.push((rect.1, file.clone()));
+                        pictures_in_text.push((alt_text(alt), file.clone()));
+                    }
+                    if attrs.len() > named && !alt.trim().is_empty() {
+                        self.lose(ALT, n, 1);
                     }
                 }
-                Item::Text { paras, .. } => {
+                Item::Text {
+                    paras, rect, ph, ..
+                } => {
+                    if ph.is_none() && rect.2 < w * 0.45 && !col_of.contains_key(&i) {
+                        self.lose(PLACE, n, 1);
+                    }
                     flush_pictures(&mut body, &mut pictures_in_text);
                     if let Some(k) = col_of.get(&i) {
                         cols_at.get_or_insert(body.len());
@@ -811,6 +1191,8 @@ impl Deck {
                     if let Some(c) = callouts.remove(&i) {
                         flush_pictures(&mut body, &mut pictures_in_text);
                         body.push(c);
+                    } else {
+                        self.lose(SHAPE, n, 1);
                     }
                 }
                 Item::Card {
@@ -878,6 +1260,58 @@ impl Deck {
     }
 }
 
+/// The deck so far with the slide `next` joined to its last one, when `next`
+/// is that slide's continuation ("Title (cont.)", as a long text is split on
+/// export); a table goes on under its own header, so it stays apart.
+fn continued(md: &str, next: &str) -> Option<String> {
+    let title = |l: &str| Some(l.strip_prefix("# ")?.split(" {").next()?.trim().to_string());
+    let (head, body) = next.split_once('\n')?;
+    let base = title(head)?.strip_suffix(" (cont.)")?.to_string();
+    let last = md
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("# "))
+        .and_then(title)?;
+    if last != base || body.trim().is_empty() || body.trim_start().starts_with('|') {
+        return None;
+    }
+    let item = |l: Option<&str>| {
+        l.is_some_and(|l| {
+            let l = l.trim_start();
+            l.starts_with("- ")
+                || l.split_once(". ")
+                    .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        })
+    };
+    let so_far = md.trim_end();
+    let gap = if item(so_far.lines().last()) && item(body.lines().next()) {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    Some(format!("{so_far}{gap}{body}\n"))
+}
+
+/// A line or bar this program draws itself (the rule under a title, a
+/// callout's bar): drawn again, not lost.
+fn is_our_rule(sp: &str) -> bool {
+    start_tag(sp, "p:cNvPr")
+        .and_then(|t| Some((attr(t, "name")?, attr(t, "id")?)))
+        .is_some_and(|(name, id)| {
+            ["Rule", "Bar", "Accent"]
+                .iter()
+                .any(|k| name == format!("{k} {id}"))
+        })
+}
+
+/// Alternative text as it can stand in `![…](file)`.
+fn alt_text(t: &str) -> String {
+    t.replace(['[', ']', '\n', '\r'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// "3 / 11", "3/11": a page number as text.
 fn is_page_number(t: &str) -> bool {
     let parts: Vec<&str> = t.split('/').map(str::trim).collect();
@@ -914,13 +1348,13 @@ fn is_section(items: &[Item]) -> bool {
 }
 
 /// The pictures waiting for the text: one paragraph, side by side.
-fn flush_pictures(body: &mut Vec<String>, pics: &mut Vec<(f64, String)>) {
+fn flush_pictures(body: &mut Vec<String>, pics: &mut Vec<(String, String)>) {
     if pics.is_empty() {
         return;
     }
     body.push(
         pics.drain(..)
-            .map(|(_, f)| format!("![]({f})"))
+            .map(|(alt, f)| format!("![{alt}]({f})"))
             .collect::<Vec<_>>()
             .join(" "),
     );
@@ -1038,7 +1472,7 @@ fn card_of(el: &str, children: &[Item], rect: (f64, f64, f64, f64)) -> Option<It
     let picture = children
         .iter()
         .filter_map(|c| match c {
-            Item::Picture { rect, file } => Some((rect.2 * rect.3, file.clone())),
+            Item::Picture { rect, file, .. } => Some((rect.2 * rect.3, file.clone())),
             _ => None,
         })
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
@@ -1124,13 +1558,67 @@ pub(crate) fn xfrm(el: &str) -> Option<(f64, f64, f64, f64)> {
 
 /// A shape's paragraphs.
 pub(crate) fn paras_of(sp: &str) -> Vec<Para> {
+    paras_with(sp, &[])
+}
+
+/// A run's marks: bold, italic, struck, code, and its link.
+type Marks = (bool, bool, bool, bool, Option<String>);
+
+/// Runs of text as Markdown; neighbours with the same marks are one.
+fn runs_md(runs: &[(String, Marks)]) -> String {
+    let mut joined: Vec<(String, Marks)> = Vec::new();
+    for (t, m) in runs {
+        match joined.last_mut() {
+            // a space between two marked words takes the marks of the first
+            Some((s, k)) if k == m || (t.trim().is_empty() && k.4.is_none()) => s.push_str(t),
+            _ => joined.push((t.clone(), m.clone())),
+        }
+    }
+    let mut md = String::new();
+    for (t, (bold, italic, struck, code, link)) in &joined {
+        let core = t.trim();
+        if core.is_empty() {
+            md.push_str(t);
+            continue;
+        }
+        let lead = &t[..t.len() - t.trim_start().len()];
+        let trail = &t[t.trim_end().len()..];
+        md.push_str(lead);
+        let mut x = if *code && !core.contains('`') {
+            format!("`{core}`")
+        } else {
+            md_escape(core)
+        };
+        // (marks that would touch the ones before can't be told apart)
+        let touching = md.ends_with('*');
+        x = match (bold, italic) {
+            _ if touching => x,
+            (true, true) => format!("*__{x}__*"),
+            (true, false) => format!("**{x}**"),
+            (false, true) => format!("*{x}*"),
+            _ => x,
+        };
+        if *struck {
+            x = format!("~~{x}~~");
+        }
+        if let Some(url) = link {
+            x = format!("[{x}]({url})");
+        }
+        md.push_str(&x);
+        md.push_str(trail);
+    }
+    md
+}
+
+/// A shape's paragraphs, its links through the slide's relationships.
+fn paras_with(sp: &str, rels: &[(String, String)]) -> Vec<Para> {
     let Some((a, b)) = element_at(sp, "p:txBody", 0) else {
         return Vec::new();
     };
     let body = &sp[a..b];
     elements(body, "a:p")
         .map(|p| {
-            let mut md = String::new();
+            let mut runs: Vec<(String, Marks)> = Vec::new();
             let mut plain = String::new();
             let mut size: f64 = 0.0;
             let mut all_bold = true;
@@ -1145,7 +1633,7 @@ pub(crate) fn paras_of(sp: &str) -> Vec<Para> {
                 from = rb;
                 let r = &p[ra..rb];
                 if r.starts_with("<a:br") {
-                    md.push(' ');
+                    runs.push((" ".into(), Marks::default()));
                     plain.push(' ');
                     continue;
                 }
@@ -1161,13 +1649,29 @@ pub(crate) fn paras_of(sp: &str) -> Vec<Para> {
                     continue;
                 }
                 let rpr = start_tag(r, "a:rPr");
+                let props = element_at(r, "a:rPr", 0).map_or("", |(a, b)| &r[a..b]);
                 if color.is_none() {
-                    color = element_at(r, "a:rPr", 0)
-                        .and_then(|(a, b)| start_tag(&r[a..b], "a:srgbClr"))
+                    color = start_tag(props, "a:srgbClr")
                         .and_then(|t| attr(t, "val"))
                         .map(str::to_ascii_uppercase);
                 }
-                let bold = rpr.and_then(|t| attr(t, "b")) == Some("1");
+                let on = |k: &str| rpr.and_then(|t| attr(t, k)) == Some("1");
+                let bold = on("b");
+                let struck = rpr
+                    .and_then(|t| attr(t, "strike"))
+                    .is_some_and(|v| v != "noStrike");
+                let code = start_tag(props, "a:latin")
+                    .and_then(|t| attr(t, "typeface"))
+                    .is_some_and(|f| {
+                        let f = f.to_ascii_lowercase();
+                        ["consolas", "courier", "mono", "menlo"]
+                            .iter()
+                            .any(|m| f.contains(m))
+                    });
+                let link = start_tag(props, "a:hlinkClick")
+                    .and_then(|t| attr(t, "r:id"))
+                    .and_then(|id| rels.iter().find(|(i, _)| i == id))
+                    .and_then(|(_, target)| web_link(target));
                 if let Some(sz) = rpr
                     .and_then(|t| attr(t, "sz"))
                     .and_then(|v| v.parse::<f64>().ok())
@@ -1179,29 +1683,50 @@ pub(crate) fn paras_of(sp: &str) -> Vec<Para> {
                     all_bold = false;
                 }
                 plain.push_str(&t);
-                if bold && !t.trim().is_empty() {
-                    let lead = &t[..t.len() - t.trim_start().len()];
-                    let trail = &t[t.trim_end().len()..];
-                    md.push_str(&format!("{lead}**{}**{trail}", md_escape(t.trim())));
-                } else {
-                    md.push_str(&md_escape(&t));
-                }
+                runs.push((t, (bold, on("i"), struck, code, link)));
             }
             let ppr = start_tag(p, "a:pPr");
-            let bullet = p.contains("<a:buChar")
-                || p.contains("<a:buAutoNum")
-                || ppr.and_then(|t| attr(t, "lvl")).is_some_and(|l| l != "0")
-                    && !p.contains("<a:buNone");
+            let level = ppr
+                .and_then(|t| attr(t, "lvl"))
+                .and_then(|l| l.parse::<usize>().ok())
+                .unwrap_or(0);
+            let numbered = p.contains("<a:buAutoNum");
+            let no_bullet = p.contains("<a:buNone");
             Para {
-                md: md.replace("****", ""),
+                md: runs_md(&runs),
                 plain,
-                bullet,
+                bullet: p.contains("<a:buChar") || numbered || level > 0 && !no_bullet,
                 size: if size == 0.0 { 18.0 } else { size },
                 bold: any && all_bold,
                 color,
+                level,
+                numbered,
+                no_bullet,
+                start: start_tag(p, "a:buAutoNum")
+                    .and_then(|t| attr(t, "startAt"))
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v| *v > 1),
+                marked: runs.iter().any(|(t, (_, i, s, c, l))| {
+                    !t.trim().is_empty() && (*i || *s || *c || l.is_some())
+                }),
             }
         })
         .collect()
+}
+
+/// A relationship's target as a link of the deck: a web or mail address, as
+/// it can stand in `[…](url)`.
+fn web_link(target: &str) -> Option<String> {
+    let t = unescape(target);
+    let at = ["https://", "http://", "mailto:"]
+        .iter()
+        .find_map(|s| t.find(s))?;
+    Some(
+        t[at..]
+            .replace(' ', "%20")
+            .replace('(', "%28")
+            .replace(')', "%29"),
+    )
 }
 
 /// Paragraphs as Markdown: bullets as a list, the rest as paragraphs.
@@ -1215,6 +1740,8 @@ fn paras_md(paras: &[Para]) -> String {
 fn paras_md_at(paras: &[Para], body: f64) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut list = String::new();
+    // the items so far at each open list level
+    let mut counts: Vec<(usize, bool)> = Vec::new();
     for p in paras.iter().filter(|p| !p.plain.trim().is_empty()) {
         let t = p.plain.trim();
         let short = t.chars().count() <= 60 && !p.bullet && body > 0.0;
@@ -1239,7 +1766,26 @@ fn paras_md_at(paras: &[Para], body: f64) -> String {
             continue;
         }
         if p.bullet {
-            list.push_str(&format!("- {}\n", p.md.trim()));
+            // a level is at most one deeper than the item above it
+            let level = if list.is_empty() {
+                counts.clear();
+                0
+            } else {
+                p.level.min(counts.len())
+            };
+            counts.truncate(level + 1);
+            // a new list, or one of the other kind, counts from its start
+            if counts.get(level).is_none_or(|c| c.1 != p.numbered) {
+                counts.truncate(level);
+                counts.push((p.start.map_or(0, |s| s - 1), p.numbered));
+            }
+            counts[level].0 += 1;
+            let mark = if p.numbered {
+                format!("{}.", counts[level].0)
+            } else {
+                "-".into()
+            };
+            list.push_str(&format!("{}{mark} {}\n", "    ".repeat(level), p.md.trim()));
         } else {
             if !list.is_empty() {
                 out.push(std::mem::take(&mut list).trim_end().to_string());
@@ -1277,11 +1823,19 @@ fn table_md(el: &str) -> String {
     let Some(head) = rows.first() else {
         return String::new();
     };
-    let mut s = format!(
-        "| {} |\n|{}|\n",
-        head.join(" | "),
-        vec!["---"; head.len()].join("|")
-    );
+    // a column's alignment: its last row's
+    let last = elements(el, "a:tr").last().unwrap_or("");
+    let mut marks: Vec<&str> = elements(last, "a:tc")
+        .map(
+            |tc| match start_tag(tc, "a:pPr").and_then(|t| attr(t, "algn")) {
+                Some("r") => "---:",
+                Some("ctr") => ":---:",
+                _ => "---",
+            },
+        )
+        .collect();
+    marks.resize(head.len(), "---");
+    let mut s = format!("| {} |\n|{}|\n", head.join(" | "), marks.join("|"));
     for r in &rows[1..] {
         s.push_str(&format!("| {} |\n", r.join(" | ")));
     }
@@ -1603,6 +2157,178 @@ mod tests {
             "{md}"
         );
     }
+
+    /// A deck of one title slide and `slides` as a file; their rels' extra
+    /// entries and further parts beside them.
+    fn deck(slides: &[(String, &str)], more: &[(&str, String)]) -> Vec<u8> {
+        let first = slide(
+            &sp(
+                "<p:ph type=\"ctrTitle\"/>",
+                (1.0, 2.0, 8.0, 1.0),
+                &[("Deck", true, 4000)],
+            ),
+            false,
+        );
+        let all: Vec<(String, &str)> = std::iter::once((first, ""))
+            .chain(slides.iter().cloned())
+            .collect();
+        let ids: String = (1..=all.len())
+            .map(|k| format!("<p:sldId id=\"{}\" r:id=\"r{k}\"/>", 255 + k))
+            .collect();
+        let pr: String = (1..=all.len())
+            .map(|k| {
+                format!(
+                    "<Relationship Id=\"r{k}\" Type=\"x/slide\" Target=\"slides/slide{k}.xml\"/>"
+                )
+            })
+            .collect();
+        let rel = |x: &str| {
+            format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{x}</Relationships>").into_bytes()
+        };
+        let mut files: Vec<(String, Vec<u8>)> = vec![
+            ("ppt/presentation.xml".into(), format!("<p:presentation {NS}><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>").into_bytes()),
+            ("ppt/_rels/presentation.xml.rels".into(), rel(&pr)),
+            ("ppt/slideLayouts/slideLayout1.xml".into(), format!("<p:sldLayout {NS}><p:cSld name=\"Content\"><p:spTree>{}</p:spTree></p:cSld></p:sldLayout>",
+                sp("<p:ph idx=\"1\"/>", (0.5, 1.5, 5.0, 4.0), &[]).replace("<a:bodyPr/>", "<a:bodyPr/><a:lstStyle><a:lvl1pPr><a:buChar char=\"•\"/></a:lvl1pPr></a:lstStyle>")
+                + &sp("<p:ph idx=\"2\"/>", (7.0, 1.5, 5.0, 4.0), &[])).into_bytes()),
+        ];
+        for (k, (x, r)) in all.iter().enumerate() {
+            files.push((
+                format!("ppt/slides/slide{}.xml", k + 1),
+                x.clone().into_bytes(),
+            ));
+            files.push((format!("ppt/slides/_rels/slide{}.xml.rels", k + 1), rel(&format!("<Relationship Id=\"rL\" Type=\"x/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>{r}"))));
+        }
+        for (n, x) in more {
+            files.push((n.to_string(), x.clone().into_bytes()));
+        }
+        crate::report_docx::zip(&files).unwrap()
+    }
+
+    /// #1597: whatever is on a slide is in the Markdown or in the report —
+    /// nothing goes without a word. One feature a row: its XML, then what
+    /// the Markdown or a report line must say.
+    #[test]
+    fn nothing_is_lost_without_a_word() {
+        let title = sp(
+            "<p:ph type=\"title\"/>",
+            (0.5, 0.3, 11.0, 0.8),
+            &[("Slide", true, 2800)],
+        );
+        let body = |paras: &str| {
+            format!("<p:sp><p:nvSpPr><p:cNvPr id=\"8\" name=\"t\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}</p:spPr><p:txBody><a:bodyPr/>{paras}</p:txBody></p:sp>", xf(0.5, 1.5, 11.0, 4.0))
+        };
+        let r = |attrs: &str, inner: &str, t: &str| {
+            format!("<a:r><a:rPr sz=\"1600\"{attrs}>{inner}</a:rPr><a:t>{t}</a:t></a:r>")
+        };
+        let shape = |props: &str, text: &str, rot: &str| {
+            format!("<p:sp><p:nvSpPr><p:cNvPr id=\"9\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{}{props}</p:spPr><p:txBody><a:bodyPr/><a:p>{text}</a:p></p:txBody></p:sp>", xf(1.0, 2.0, 2.0, 1.0).replace("<a:xfrm>", &format!("<a:xfrm{rot}>")))
+        };
+        let tc = |a: &str, p: &str, t: &str| {
+            format!("<a:tc{a}><a:txBody><a:p>{p}<a:r><a:t>{t}</a:t></a:r></a:p></a:txBody></a:tc>")
+        };
+        let table = |rows: &str| {
+            format!("<p:graphicFrame><p:xfrm><a:off x=\"457200\" y=\"914400\"/><a:ext cx=\"4572000\" cy=\"914400\"/></p:xfrm><a:graphic><a:graphicData><a:tbl>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>")
+        };
+        let after = |x: &str| format!("</p:spTree></p:cSld>{x}<p:cSld><p:spTree>");
+        let link = "<Relationship Id=\"rX\" Type=\"x/hyperlink\" Target=\"https://duckdb.org/a(b)?x=1&amp;y=2\" TargetMode=\"External\"/>";
+        let rows: Vec<(&str, String, &str, &str)> = vec![
+            ("title marks", sp("<p:ph type=\"subTitle\" idx=\"1\"/>", (0.5, 1.1, 9.0, 0.4), &[("sub", false, 1600)]).replace(" sz=", " i=\"1\" sz="), "", "1 title or subtitle with italic"),
+            ("bold", body(&format!("<a:p>{0}</a:p><a:p>{0}</a:p>", r(" b=\"1\"", "", "loud") + &r("", "", " word"))), "", "**loud** word"),
+            ("italic", body(&format!("<a:p>{}</a:p>", r("", "", "a ") + &r(" i=\"1\"", "", "soft"))), "", "a *soft*"),
+            ("both", body(&format!("<a:p>{}</a:p>", r("", "", "a ") + &r(" b=\"1\" i=\"1\"", "", "x"))), "", "a *__x__*"),
+            ("struck", body(&format!("<a:p>{}</a:p>", r(" strike=\"sngStrike\"", "", "old"))), "", "~~old~~"),
+            ("code", body(&format!("<a:p>{}</a:p>", r("", "<a:latin typeface=\"Consolas\"/>", "x_y"))), "", "`x_y`"),
+            ("link", body(&format!("<a:p>{}</a:p>", r("", "<a:hlinkClick r:id=\"rX\"/>", "site"))), link, "[site](https://duckdb.org/a%28b%29?x=1&y=2)"),
+            ("underline", body(&format!("<a:p>{}</a:p>", r(" u=\"sng\"", "", "under"))), "", "1 underlined or highlighted text"),
+            ("field", body(&format!("<a:p>{}<a:fld id=\"x\" type=\"datetime1\"><a:t>1/1</a:t></a:fld></a:p>", r("", "", "on "))), "", "1 field (a date"),
+            ("levels", body(&["", " lvl=\"1\"", " lvl=\"2\"", ""].iter().map(|l| format!("<a:p><a:pPr{l}><a:buChar char=\"•\"/></a:pPr>{}</a:p>", r("", "", "item"))).collect::<String>()), "", "- item\n    - item\n        - item\n- item"),
+            ("numbers", body(&(1..=2).map(|k| format!("<a:p><a:pPr><a:buAutoNum type=\"arabicPeriod\"/></a:pPr>{}</a:p>", r("", "", &format!("step {k}")))).collect::<String>()), "", "1. step 1\n2. step 2"),
+            ("layout bullets", "<p:sp><p:nvSpPr><p:cNvPr id=\"8\" name=\"t\"/><p:cNvSpPr/><p:nvPr><p:ph idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>left</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"9\" name=\"t\"/><p:cNvSpPr/><p:nvPr><p:ph idx=\"2\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>right</a:t></a:r></a:p></p:txBody></p:sp>".into(), "", "::: {.column}\n- left\n:::\n::: {.column}\nright\n:::"),
+            ("connector", format!("<p:cxnSp><p:nvCxnSpPr/><p:spPr>{}</p:spPr></p:cxnSp>", xf(1.0, 1.0, 2.0, 0.0)), "", "1 line or arrow"),
+            ("shape look", shape("<a:prstGeom prst=\"ellipse\"/>", &r("", "", "round"), ""), "", "1 box — the text is kept"),
+            ("shape text", shape("<a:prstGeom prst=\"ellipse\"/>", &r("", "", "round"), ""), "", "round"),
+            ("place", shape("", &r("", "", "off here"), ""), "", "1 text box with its own place"),
+            ("empty shape", shape("<a:prstGeom prst=\"star5\"/>", "", ""), "", "1 shape without text"),
+            ("rotation", shape("", &r("", "", "tilted"), " rot=\"2700000\""), "", "1 rotated shape"),
+            ("formula", body("<a:p><m:oMath><m:r/></m:oMath></a:p>"), "", "1 formula"),
+            ("merged", table(&format!("<a:tr>{}{}</a:tr>", tc(" gridSpan=\"2\"", "", "A"), tc(" hMerge=\"1\"", "", ""))), "", "1 merged table cell"),
+            ("alignment", table(&format!("<a:tr>{0}{0}</a:tr><a:tr>{1}{2}</a:tr>", tc("", "", "H"), tc("", "<a:pPr algn=\"r\"/>", "1"), tc("", "<a:pPr algn=\"ctr\"/>", "2"))), "", "|---:|:---:|"),
+            ("chart", "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9\" cy=\"9\"/></p:xfrm><a:graphic/></p:graphicFrame>".into(), "", "a chart or diagram"),
+            ("picture", pic("rNone", (1.0, 2.0, 3.0, 2.0), ""), "", "1 picture that can't be read"),
+            ("ink", "<p:contentPart r:id=\"r\"/>".into(), "", "1 ink drawing"),
+            ("footer", sp("<p:ph type=\"ftr\" idx=\"11\"/>", (1.0, 7.0, 3.0, 0.3), &[("Secret", false, 900)]), "", "1 footer or date"),
+            ("number", sp("", (11.0, 5.0, 0.5, 0.3), &[("07", false, 1200)]), "", "1 number on its own"),
+            ("animation", after("<p:timing><p:cTn presetClass=\"entr\"/></p:timing>"), "", "1 slide with animations"),
+            ("transition", after("<p:transition><p:fade/></p:transition>"), "", "1 slide transition"),
+            ("background", after("<p:bg><p:bgPr/></p:bg>"), "", "1 slide with its own background"),
+            ("comments", String::new(), "<Relationship Id=\"rC\" Type=\"x/comments\" Target=\"../comments/comment1.xml\"/>", "1 slide with comments"),
+            ("notes", String::new(), "<Relationship Id=\"rN\" Type=\"x/notesSlide\" Target=\"../notesSlides/notesSlide1.xml\"/>", "::: notes\nSay it.\nThen this.\n:::"),
+        ];
+        let notes = format!(
+            "<p:notes {NS}><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:notes>",
+            sp(
+                "<p:ph type=\"body\" idx=\"1\"/>",
+                (1.0, 1.0, 1.0, 1.0),
+                &[("Say it.", false, 1200), ("Then this.", false, 1200)]
+            )
+        );
+        let mut missing = Vec::new();
+        for (name, xml, rels, want) in &rows {
+            let x = slide(&(title.clone() + xml), false);
+            let b = deck(
+                &[(x, rels)],
+                &[("ppt/notesSlides/notesSlide1.xml", notes.clone())],
+            );
+            let imp = import(&b, &[], "t.potx").unwrap();
+            if !imp.md.contains(want) && !imp.report.iter().any(|l| l.contains(want)) {
+                missing.push(format!("{name}: {want:?}\n{}\n{:?}", imp.md, imp.report));
+            }
+        }
+        assert!(missing.is_empty(), "{}", missing.join("\n\n"));
+
+        // a plain slide has nothing to report; one line for all slides alike
+        let plain = slide(
+            &(title.clone() + &body(&format!("<a:p>{}</a:p>", r("", "", "text")))),
+            false,
+        );
+        let imp = import(&deck(&[(plain, "")], &[]), &[], "t.potx").unwrap();
+        assert!(imp.report.is_empty(), "{:?}", imp.report);
+        let line = slide(&(title + &rows[12].1), false);
+        let imp = import(&deck(&[(line.clone(), ""), (line, "")], &[]), &[], "t.potx").unwrap();
+        assert_eq!(imp.report.len(), 1, "{:?}", imp.report);
+        assert!(imp.report[0].starts_with("slides 2, 3: 2 lines or arrows — "));
+    }
+
+    /// #1597: a title slide's further text is named, not dropped.
+    #[test]
+    fn a_title_slides_other_text_is_reported() {
+        let b = deck(&[], &[]);
+        let imp = import(&b, &[], "t.potx").unwrap();
+        assert!(imp.report.is_empty(), "{:?}", imp.report);
+        let mut parts = unzip(&b).unwrap();
+        for (n, d) in parts
+            .iter_mut()
+            .filter(|(n, _)| n.ends_with("slides/slide1.xml"))
+        {
+            let x = String::from_utf8(d.clone()).unwrap();
+            assert!(n.contains("slide1"));
+            *d = x
+                .replace(
+                    "</p:spTree>",
+                    &(sp("", (1.0, 6.0, 4.0, 0.4), &[("Draft only", false, 1200)]) + "</p:spTree>"),
+                )
+                .into_bytes();
+        }
+        let imp = import(&crate::report_docx::zip(&parts).unwrap(), &[], "t.potx").unwrap();
+        assert!(
+            imp.report
+                .iter()
+                .any(|l| l.contains("slide 1: “Draft only” — left out")),
+            "{:?}",
+            imp.report
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1614,13 +2340,14 @@ mod tests_1537 {
             rect: (0.0, 0.0, 1.0, 1.0),
             ph: None,
             idx: None,
+            boxed: false,
             paras: vec![Para {
                 md: t.into(),
                 plain: t.into(),
                 bullet: false,
                 size,
                 bold: true,
-                color: None,
+                ..Default::default()
             }],
         }
     }

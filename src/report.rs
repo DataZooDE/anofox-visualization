@@ -67,6 +67,12 @@ pub fn is_report_path(path: &str) -> bool {
 /// The dashboard SQL of a file: a report compiled (the bibliography files
 /// it names read from its folder), anything else as it is.
 pub fn source_sql(path: &str, text: &str) -> String {
+    source_sql_warned(path, text).0
+}
+
+/// [`source_sql`] with the report compiler's warnings (`report/…: …`): an
+/// arrow to a box that isn't there, an unknown reference, … (#1597).
+pub fn source_sql_warned(path: &str, text: &str) -> (String, Vec<String>) {
     if is_report_path(path) {
         let dir = std::path::Path::new(path)
             .parent()
@@ -77,9 +83,10 @@ pub fn source_sql(path: &str, text: &str) -> String {
                 .then(|| std::fs::read_to_string(dir.join(name.trim())).ok())
                 .flatten()
         };
-        md_to_dashboard_with(text, &read).sql
+        let c = md_to_dashboard_with(text, &read);
+        (c.sql, c.warnings)
     } else {
-        text.to_string()
+        (text.to_string(), Vec::new())
     }
 }
 
@@ -510,6 +517,59 @@ fn blocks(body: &str) -> Vec<Block> {
     out
 }
 
+/// The captions of a text's Markdown tables (`: Caption {#tbl-x}` on a line
+/// under the table, #1597): (line, caption, label).
+fn caption_lines(p: &str) -> Vec<(usize, String, Option<String>)> {
+    let lines: Vec<&str> = p.lines().collect();
+    let mut out = Vec::new();
+    for (k, l) in lines.iter().enumerate() {
+        let Some(text) = l.strip_prefix(": ") else {
+            continue;
+        };
+        // right under a table, or one blank line below it
+        let above = lines[..k]
+            .iter()
+            .rev()
+            .take(2)
+            .find(|x| !x.trim().is_empty());
+        if !above.is_some_and(|x| x.trim_start().starts_with('|')) {
+            continue;
+        }
+        let text = text.trim();
+        let (text, label) = match text.strip_suffix('}').and_then(|t| t.rsplit_once("{#")) {
+            Some((t, l)) if l.starts_with("tbl-") => (t.trim(), Some(l.trim().to_string())),
+            _ => (text, None),
+        };
+        out.push((k, text.to_string(), label));
+    }
+    out
+}
+
+/// A text with its tables' captions set above them, numbered when labelled.
+fn table_captions(p: &str, numbers: &BTreeMap<String, String>) -> String {
+    let caps = caption_lines(p);
+    if caps.is_empty() {
+        return p.to_string();
+    }
+    let mut lines: Vec<String> = p.lines().map(str::to_string).collect();
+    for (k, text, label) in caps.iter().rev() {
+        lines.remove(*k);
+        let mut at = *k;
+        while at > 0 && lines[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        while at > 0 && lines[at - 1].contains('|') && !lines[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        let head = match label.as_ref().and_then(|l| numbers.get(l)) {
+            Some(n) => format!("**{n}.** {text}"),
+            None => text.clone(),
+        };
+        lines.splice(at..at, [String::new(), head, String::new()]);
+    }
+    lines.join("\n")
+}
+
 /// `@fig-x` / `@tbl-x` → "Figure n" / "Table n" (unknown ones kept, warned);
 /// with `link`, a Markdown link to the panel (`#fig-x`, which a story scrolls
 /// to the panel of that `-- @name`).
@@ -686,7 +746,16 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
     // number the labelled chunks in reading order
     let (mut figs, mut tbls, mut lsts) = (0, 0, 0);
     let mut numbers = BTreeMap::new();
+    // Markdown tables with a label (#1597): no panel to link to
+    let mut prose_tables: Vec<String> = Vec::new();
     for b in &blocks {
+        if let Block::Prose(p) = b {
+            for l in caption_lines(p).into_iter().filter_map(|c| c.2) {
+                tbls += 1;
+                numbers.insert(l.clone(), format!("Table {tbls}"));
+                prose_tables.push(l);
+            }
+        }
         if let Block::Chunk(o, _) = b {
             if let Some(l) = o.get("label") {
                 if l.starts_with("fig-") {
@@ -928,6 +997,7 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
             }
             Block::Notes(_) => {}
             Block::Prose(p) => {
+                let p = table_captions(&p, &numbers);
                 let p = crate::cite::mark(&p, &mut cites, &|k| bib.has(k), &mut warnings);
                 let p = footnote_refs(
                     &cross_refs(&p, &numbers, &mut warnings, true),
@@ -1092,6 +1162,12 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                     *line = line.replace(&crate::cite::placeholder(n), &text.replace('\'', "''"));
                 }
             }
+        }
+    }
+    for l in &prose_tables {
+        let n = &numbers[l];
+        for line in out.iter_mut() {
+            *line = line.replace(&format!("[{n}](#{l})"), n);
         }
     }
     for k in notes.keys().filter(|k| !note_order.contains(k)) {

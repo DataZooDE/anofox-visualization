@@ -290,6 +290,7 @@
     let c = li.c.filter(x => not (type(x) == str and x.trim() == ""))
     if c.len() == 0 or type(c.at(0)) != dictionary or c.at(0).t != "b" { return none }
     let rest = c.slice(1)
+    if rest.any(x => type(x) == dictionary and x.t in ("ul", "ol")) { return none }
     while rest.len() > 0 and type(rest.at(0)) == dictionary and rest.at(0).t == "br" { rest = rest.slice(1) }
     if rest.len() > 0 and type(rest.at(0)) == str { rest.at(0) = rest.at(0).trim(at: start) }
     out.push((c.at(0), rest))
@@ -300,6 +301,8 @@
 #let blk(n) = {
   if type(n) == str { return if n.trim() == "" { none } else { par(n) } }
   let t = n.t
+  // a list item: its text, and the lists in it (#1597)
+  let item(li) = li.c.map(x => if type(x) == dictionary and x.t in ("ul", "ol") { blk(x) } else { inl(x) }).join()
   if t == "p" and n.c.filter(x => not (type(x) == str and x.trim() == "")).len() > 0 and n.c.all(x => (type(x) == str and x.trim() == "") or (type(x) == dictionary and x.t == "img" and x.at("src", default: "").starts-with("/img-"))) {
     // #1522: a paragraph of pictures: side by side, one height, centred
     // (on a page: each as wide as the column)
@@ -324,7 +327,7 @@
   else if t == "h" and tpl and n.at("level", default: 2) == 3 { block(above: 1.1em, below: 0.55em, { set par(leading: 0.4em); text(font: sans-head, weight: "bold", size: 1.4em, fill: head-tpl, hyphenate: false, n.c.map(inl).join()) }) }
   else if t == "h" and tpl and n.at("level", default: 2) >= 4 { block(above: 1.2em, below: 0.45em, text(font: sans-head, weight: "bold", size: 0.8em, fill: accent-tpl, tracking: 0.03em, upper(n.c.map(inl).join()))) }
   else if t == "h" { block(above: 1em, below: 0.6em, text(font: sans, weight: "semibold", n.c.map(inl).join())) }
-  else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
+  else if t == "ul" { list(..n.c.filter(x => type(x) == dictionary).map(item)) }
   else if t == "columns" {
     // #1516 S4: side by side, at their widths (the rest shared)
     let given = n.cols.map(c => if c.w == none { 0 } else { c.w }).sum()
@@ -343,7 +346,7 @@
           if it.at(1).len() > 0 { linebreak(); text(size: 12pt, hyphenate: false, it.at(1).map(inl).join()) } },
       )).flatten())
   }
-  else if t == "ol" { enum(..n.c.filter(x => type(x) == dictionary).map(li => li.c.map(inl).join())) }
+  else if t == "ol" { enum(..n.c.filter(x => type(x) == dictionary).map(item)) }
   else if t == "blockquote" { quote(block: true, n.c.map(inl).join()) }
   else if t == "pre" {
     let code = n.c.map(x => if type(x) == str { x } else { x.c.filter(y => type(y) == str).join(default: "") }).join(default: "")

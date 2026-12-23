@@ -757,7 +757,7 @@ fn cmd_render(args: &[String]) {
         .cloned()
         .unwrap_or_else(|| "dashboard.html".to_string());
     let script = std::fs::read_to_string(&path)
-        .map(|t| crate::report::source_sql(&path, &t))
+        .map(|t| report_source(&path, &t))
         .unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     // #1156: a module this build lacks — say so, run nothing
     if let Some(m) = crate::module::missing_message(&script) {
@@ -1149,6 +1149,33 @@ fn cmd_import(args: &[String]) {
         eprintln!("error: dashboard import needs a build with --features pdf");
         std::process::exit(2)
     }
+}
+
+/// The report compiler's codes, for `--check` (#1597).
+const REPORT_CODES: &[&str] = &[
+    "report/arrow",
+    "report/bibliography",
+    "report/box",
+    "report/citation-locator",
+    "report/citations-off",
+    "report/csl",
+    "report/diagram",
+    "report/reference-doc",
+    "report/unknown-citation",
+    "report/unknown-footnote",
+    "report/unknown-option",
+    "report/unknown-ref",
+    "report/unused-footnote",
+];
+
+/// A report's (or script's) SQL; the report compiler's warnings go to
+/// stderr (#1597).
+fn report_source(path: &str, text: &str) -> String {
+    let (sql, warnings) = crate::report::source_sql_warned(path, text);
+    for w in &warnings {
+        eprintln!("warning: {w}");
+    }
+    sql
 }
 
 /// `dashboard compare original.pptx rebuilt.pptx [-o dir]` (#1538): both
@@ -2186,7 +2213,7 @@ fn cmd_svg(args: &[String]) {
         .cloned()
         .unwrap_or_else(|| "dashboard.svg".into());
     let script = std::fs::read_to_string(&path)
-        .map(|t| crate::report::source_sql(&path, &t))
+        .map(|t| report_source(&path, &t))
         .unwrap_or_else(|e| fail(&format!("{path}: {e}")));
     // #1156: a module this build lacks — say so, run nothing
     if let Some(m) = crate::module::missing_message(&script) {
@@ -2507,6 +2534,24 @@ fn cmd_check(args: &[String]) {
     } else {
         let script = read(&path);
         let mut d = lint_one(&script, Path::new(&path));
+        // #1597: what the report compiler noticed (an arrow to no box, …)
+        if crate::report::is_report_path(&path) {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for w in crate::report::source_sql_warned(&path, &text).1 {
+                let (code, message) = w.split_once(": ").unwrap_or(("report/warning", &w));
+                d.push(lint::Diagnostic {
+                    severity: lint::Severity::Warning,
+                    stmt: 0,
+                    code: REPORT_CODES
+                        .iter()
+                        .copied()
+                        .find(|c| *c == code)
+                        .unwrap_or("report/warning"),
+                    message: message.to_string(),
+                    sql: String::new(),
+                });
+            }
+        }
         if let (Some((submit_ok, state_ok)), Some(id)) = (
             &state_enablement,
             sv::dashboard_id(Path::new(&path), &sv::parse_dashboard_meta("", &script)),
