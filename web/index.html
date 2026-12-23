@@ -532,6 +532,9 @@ body.mode-view .dp-hedit,body.mode-view .dp-head-blank{display:none}
 ::-webkit-scrollbar{width:11px;height:11px}
 ::-webkit-scrollbar-thumb{background:var(--ui-scroll);border-radius:8px;border:3px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background:var(--ui-scroll-hover)}
+/* #1589: the 0.01 ms transitions reduced motion gives everything (theme-base.css)
+   kept the opening drawer's buttons hidden for a frame: no focus */
+@media (prefers-reduced-motion: reduce){.sidebar,.sidebar *{transition:none !important}}
 @media print{.own-data,.sidebar,.side-resizer,.toolbar,.editor,.ed-col,.splitter,header,#loadbar,.dl,.dp-toolbox,.served-nav,.preview-bar,#assist-btn{display:none !important}.workspace{display:block !important}body,.dash{background:var(--ax-card) !important}body::before{display:none}}
 .side-scrim{display:none}
 /* phones: the sidebar is an off-canvas drawer behind ☰ (initSideDrawer); header and toolbar wrap */

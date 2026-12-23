@@ -88,6 +88,15 @@ await Promise.all([
     await page.waitForFunction(() => document.querySelector(".dash .panel") && !document.body.classList.contains("loading"), null, { timeout: 60000 });
     check(!(await page.isVisible("#own-data")), "…for good");
   })(),
+  // #1589: ☰ on a phone puts the focus in the drawer, Esc back on ☰
+  ...["reduce", "no-preference"].map(async (reducedMotion) => {
+    const page = await open("", { viewport: { width: 390, height: 844 }, reducedMotion });
+    const focused = (id) => page.waitForFunction((id) => document.activeElement?.id === id, id, { timeout: 3000 }).then(() => true, () => false);
+    await page.click("#side-toggle");
+    check(await focused("side-new"), `phone, motion ${reducedMotion}: ☰ moves the focus into the drawer`);
+    await page.keyboard.press("Escape");
+    check(await focused("side-toggle"), "…and Esc back");
+  }),
   (async () => {
     const page = await open("?embed=1&dashboard=where-do-our-sessions-come-from");
     check(!(await page.isVisible("#own-data")), "an embed has no bar");
