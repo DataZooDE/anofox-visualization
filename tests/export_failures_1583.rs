@@ -68,13 +68,12 @@ fn an_html_export_names_what_failed_and_exits_1() {
 fn every_other_format_exits_1_too() {
     let Some(d) = dir("formats") else { return };
     std::fs::write(d.0.join("bad.sql"), BAD).unwrap();
-    let mut runs = vec![
-        vec!["--svg", "bad.sql", "bad.svg"],
-        vec!["bad.sql", "bad.docx"],
-        vec!["bad.sql", "bad.pptx"],
-    ];
+    let mut runs = vec![vec!["--svg", "bad.sql", "bad.svg"]];
+    // Word and PowerPoint come with the PDF feature
     if cfg!(feature = "pdf") {
         runs.push(vec!["bad.sql", "bad.pdf"]);
+        runs.push(vec!["bad.sql", "bad.docx"]);
+        runs.push(vec!["bad.sql", "bad.pptx"]);
     }
     for args in runs {
         let out = args[args.len() - 1];
@@ -125,7 +124,12 @@ fn a_file_that_cannot_be_read_or_written_is_one_line() {
         &["--svg", "ok.sql", "no/such/dir/o.svg"],
     ] {
         let o = dashboard(&d, args);
-        let err = text(&o.stderr);
+        // (another DuckDB major on PATH, as in CI's 2.0 job, adds a warning)
+        let err: String = text(&o.stderr)
+            .lines()
+            .filter(|l| !l.starts_with("anofox_visualization: warning: "))
+            .map(|l| format!("{l}\n"))
+            .collect();
         assert_eq!(o.status.code(), Some(1), "{args:?}: {err}");
         assert!(err.starts_with("error: "), "{args:?}: {err}");
         assert_eq!(err.lines().count(), 1, "{args:?}: {err}");
