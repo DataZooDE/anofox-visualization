@@ -1,0 +1,28 @@
+name: Tell us where you got stuck
+description: Two short questions. Half a sentence is fine.
+title: "Feedback: "
+body:
+  - type: markdown
+    attributes:
+      value: This form is public. Please leave out data and names you wouldn't share.
+  - type: textarea
+    id: stuck
+    attributes:
+      label: Where did you get stuck, or what went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you want to make?
+      placeholder: e.g. a sales dashboard from a CSV
+  - type: textarea
+    id: sql
+    attributes:
+      label: The SQL, if it helps
+      render: sql
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Filled in when you come from the builder.
