@@ -4,7 +4,9 @@
 // closed, not for someone with a saved dashboard.
 //
 //   node scripts/own-data-e2e.mjs --url http://127.0.0.1:8947/
-import { chromium } from "playwright";
+import { createRequire } from "module";
+// (require honours NODE_PATH, import does not)
+const { chromium } = createRequire(import.meta.url)("playwright");
 
 const arg = (k, d) => {
   const i = process.argv.indexOf(k);
