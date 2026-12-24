@@ -13,6 +13,8 @@ use std::os::raw::c_char;
 /// Status codes returned by [`anofox_viz_render`].
 pub const ANOFOX_VIZ_OK: i32 = 0;
 pub const ANOFOX_VIZ_ERROR: i32 = 1;
+/// The answer is SQL NULL (`*out` is null).
+pub const ANOFOX_VIZ_NULL: i32 = 2;
 
 fn to_c_string(s: String) -> *mut c_char {
     // Interior NULs cannot occur in SVG; strip them from error text defensively.
@@ -66,6 +68,76 @@ pub unsafe extern "C" fn anofox_viz_render(
             ANOFOX_VIZ_ERROR
         }
     }
+}
+
+/// The SQL functions flAPI calls with a dashboard script (#1580): `*out` as
+/// in [`anofox_viz_render`], or [`ANOFOX_VIZ_NULL`] for a NULL answer.
+///
+/// # Safety
+/// As [`anofox_viz_render`].
+unsafe fn text_function(
+    script: *const c_char,
+    len: usize,
+    out: *mut *mut c_char,
+    f: impl FnOnce(&str) -> Result<Option<String>, String>,
+) -> i32 {
+    if out.is_null() {
+        return ANOFOX_VIZ_ERROR;
+    }
+    let bytes: &[u8] = if script.is_null() || len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(script as *const u8, len)
+    };
+    let res = anofox_visualization::host::catch_panic(|| {
+        f(std::str::from_utf8(bytes).map_err(|_| "the script is not valid UTF-8".to_string())?)
+    });
+    let (rc, text) = match res {
+        Ok(Some(s)) => (ANOFOX_VIZ_OK, to_c_string(s)),
+        Ok(None) => (ANOFOX_VIZ_NULL, std::ptr::null_mut()),
+        Err(e) => (ANOFOX_VIZ_ERROR, to_c_string(e)),
+    };
+    *out = text;
+    rc
+}
+
+/// `anofox_plan_dashboard(script)`: the contract-v1 plan of a dashboard.
+///
+/// # Safety
+/// As [`anofox_viz_render`].
+#[no_mangle]
+pub unsafe extern "C" fn anofox_viz_plan_dashboard(
+    script: *const c_char,
+    len: usize,
+    out: *mut *mut c_char,
+) -> i32 {
+    text_function(script, len, out, |s| {
+        anofox_visualization::flapi::plan_dashboard(s).map(Some)
+    })
+}
+
+/// `anofox_lint_dashboard(script)`: what flAPI logs or refuses to load.
+///
+/// # Safety
+/// As [`anofox_viz_render`].
+#[no_mangle]
+pub unsafe extern "C" fn anofox_viz_lint_dashboard(
+    script: *const c_char,
+    len: usize,
+    out: *mut *mut c_char,
+) -> i32 {
+    text_function(script, len, out, |s| {
+        Ok(anofox_visualization::flapi::lint_dashboard(s))
+    })
+}
+
+/// The release this build is from (`2026.12.26`), as in the renderer bundle's
+/// `manifest.json`. Static.
+#[no_mangle]
+pub extern "C" fn anofox_viz_version() -> *const c_char {
+    static V: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
+    V.get_or_init(|| cstr(anofox_visualization::flapi::VERSION))
+        .as_ptr()
 }
 
 /// Owner decision (#333): default `DATAZOO_DISABLE_TELEMETRY` to "1" for this

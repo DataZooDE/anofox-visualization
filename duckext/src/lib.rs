@@ -155,6 +155,71 @@ unsafe extern "C" fn anofox_render_fn(
     })
 }
 
+/// `anofox_plan_dashboard(script)` and `anofox_lint_dashboard(script)`, the calls
+/// of flAPI (#1580). NULL → NULL.
+unsafe fn dashboard_text_fn(
+    info: duckdb_function_info,
+    input: duckdb_data_chunk,
+    output: duckdb_vector,
+    f: impl Fn(&str) -> Result<Option<String>, String>,
+) {
+    guarded(info, || {
+        let n = capi!(duckdb_data_chunk_get_size)(input);
+        let (data, validity) = input_col(input, 0);
+        let data = data as *const duckdb_string_t;
+        for i in 0..n {
+            let answer = if data.is_null() || !db::row_valid(validity, i) {
+                None
+            } else {
+                let script = std::str::from_utf8(read_string_at(data, i))
+                    .map_err(|_| "the script is not valid UTF-8".to_string())?;
+                f(script)?
+            };
+            match answer {
+                Some(s) => assign_str(output, i, &s)?,
+                None => set_null(output, i),
+            }
+        }
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn anofox_plan_dashboard_fn(
+    info: duckdb_function_info,
+    input: duckdb_data_chunk,
+    output: duckdb_vector,
+) {
+    dashboard_text_fn(info, input, output, |s| {
+        anofox_visualization::flapi::plan_dashboard(s).map(Some)
+    })
+}
+
+unsafe extern "C" fn anofox_lint_dashboard_fn(
+    info: duckdb_function_info,
+    input: duckdb_data_chunk,
+    output: duckdb_vector,
+) {
+    dashboard_text_fn(info, input, output, |s| {
+        Ok(anofox_visualization::flapi::lint_dashboard(s))
+    })
+}
+
+/// `anofox_visualization_version()`: the renderer bundle flAPI serves must
+/// have the same version.
+unsafe extern "C" fn anofox_visualization_version_fn(
+    info: duckdb_function_info,
+    input: duckdb_data_chunk,
+    output: duckdb_vector,
+) {
+    guarded(info, || {
+        let n = capi!(duckdb_data_chunk_get_size)(input).max(1);
+        for i in 0..n {
+            assign_str(output, i, anofox_visualization::flapi::VERSION)?;
+        }
+        Ok(())
+    })
+}
+
 /// `anofox_contract_version()` → the integration-contract version the plot
 /// macros consume (`anofox_visualization::macros::CONTRACT_VERSION`).
 unsafe extern "C" fn anofox_contract_version_fn(
@@ -615,6 +680,31 @@ unsafe fn init(
     }
     if !define_contract_version(&conn) {
         return Err("could not register anofox_contract_version".into());
+    }
+    // (anofox_render_dashboard_svg is in the C++ build only: it runs a
+    // dashboard's setup, which needs a connection per call)
+    type Function = unsafe extern "C" fn(duckdb_function_info, duckdb_data_chunk, duckdb_vector);
+    let dashboards: [(&CStr, &[duckdb_type], Function); 3] = [
+        (
+            c"anofox_plan_dashboard",
+            &[DUCKDB_TYPE_VARCHAR],
+            anofox_plan_dashboard_fn,
+        ),
+        (
+            c"anofox_lint_dashboard",
+            &[DUCKDB_TYPE_VARCHAR],
+            anofox_lint_dashboard_fn,
+        ),
+        (
+            c"anofox_visualization_version",
+            &[],
+            anofox_visualization_version_fn,
+        ),
+    ];
+    for (name, params, function) in dashboards {
+        if !register_scalar(conn.raw, name, &[params], function, false, None, None) {
+            return Err(format!("could not register {}", name.to_string_lossy()));
+        }
     }
     #[cfg(windows)]
     if !register_scalar(

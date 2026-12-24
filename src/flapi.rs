@@ -31,6 +31,10 @@ use crate::{inputs, lint, InputKind, Role};
 use serde_json::{json, Map, Value as Json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// `anofox_visualization_version()`: flAPI only serves a renderer bundle whose
+/// `manifest.json` has the same version as the extension it asks for plans.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// One finding of the checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Finding {

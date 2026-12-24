@@ -10,12 +10,20 @@ extern "C" {
 #endif
 #define ANOFOX_VIZ_OK 0
 #define ANOFOX_VIZ_ERROR 1
+#define ANOFOX_VIZ_NULL 2
 /* Render the JSON panel spec spec[0..len] to SVG. Returns ANOFOX_VIZ_OK with
  * *out = SVG, or ANOFOX_VIZ_ERROR with *out = an error message. Always release
  * *out with anofox_viz_free (it may be NULL on allocation failure). Never
  * unwinds: Rust panics are caught and reported as ANOFOX_VIZ_ERROR. */
 int anofox_viz_render(const char *spec, size_t len, char **out);
 void anofox_viz_free(char *p);
+/* anofox_plan_dashboard(script) and anofox_lint_dashboard(script), the calls of
+ * flAPI (#1580): as anofox_viz_render, or ANOFOX_VIZ_NULL with *out = NULL when
+ * the answer is SQL NULL. */
+int anofox_viz_plan_dashboard(const char *script, size_t len, char **out);
+int anofox_viz_lint_dashboard(const char *script, size_t len, char **out);
+/* This build's release version (anofox_visualization_version()). Static. */
+const char *anofox_viz_version(void);
 /* The bundled SQL macros (single source: src/macros.rs). All returned strings
  * are static: never free them. */
 size_t anofox_viz_macro_count(void);

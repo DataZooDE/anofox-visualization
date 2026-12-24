@@ -62,6 +62,33 @@ static void AnofoxRenderFunction(DataChunk &args, ExpressionState &state, Vector
 	});
 }
 
+// anofox_plan_dashboard(script) and anofox_lint_dashboard(script), which flAPI
+// calls at startup (#1580). NULL in -> NULL out; a script that can't be planned
+// is a SQL error. Value by value: a call has one row, and DuckDB 2.0 dropped the
+// executor of 1.5.6 that can return NULL.
+template <int (*CALL)(const char *, size_t, char **)>
+static void DashboardTextFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	const bool constant = args.AllConstant();
+	result.SetVectorType(constant ? VectorType::CONSTANT_VECTOR : VectorType::FLAT_VECTOR);
+	const idx_t count = constant ? 1 : args.size();
+	for (idx_t i = 0; i < count; i++) {
+		auto script = args.data[0].GetValue(i);
+		if (script.IsNull()) {
+			result.SetValue(i, Value(LogicalType::VARCHAR));
+			continue;
+		}
+		auto &text = StringValue::Get(script);
+		char *out = nullptr;
+		const int rc = CALL(text.data(), text.size(), &out);
+		const std::string answer = out ? std::string(out) : std::string();
+		anofox_viz_free(out);
+		if (rc == ANOFOX_VIZ_ERROR) {
+			throw InvalidInputException(answer.empty() ? std::string("out of memory") : answer);
+		}
+		result.SetValue(i, rc == ANOFOX_VIZ_NULL ? Value(LogicalType::VARCHAR) : Value(answer));
+	}
+}
+
 // The bundled SQL macros (anofox_bar/_line/_xy/…, anofox_plot_*): the table
 // lives in the Rust core (src/macros.rs) and is read through the FFI, so the
 // C-API build (duckext/, CREATE MACRO) and this build share byte-identical
@@ -254,6 +281,47 @@ static void EnsureTelemetryDefault(ExtensionLoader &loader) {
 	}
 }
 
+static void RegisterDashboardFunctions(ExtensionLoader &loader) {
+	auto add = [&](const char *name, scalar_function_t function, const char *description, const char *example) {
+		ScalarFunction f(name, {LogicalType::VARCHAR}, LogicalType::VARCHAR, std::move(function));
+		NameParameter(f, 0, "script", HasSignature<ScalarFunction> {});
+		f.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
+		CreateScalarFunctionInfo info(std::move(f));
+		FunctionDescription desc;
+		desc.description = description;
+		desc.parameter_names = {"script"};
+		desc.parameter_types = {LogicalType::VARCHAR};
+		desc.examples = {example};
+		desc.categories = {"visualization"};
+		info.descriptions.push_back(std::move(desc));
+		loader.RegisterFunction(std::move(info));
+	};
+	add("anofox_plan_dashboard",
+	    DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_plan_dashboard>),
+	    "The plan of a dashboard script for flAPI (contract version 1), as JSON: setup, variables, tabs and one "
+	    "query per panel. Fails when flAPI can't serve the script: anofox_lint_dashboard says why.",
+	    "anofox_plan_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
+	add("anofox_lint_dashboard",
+	    DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_lint_dashboard>),
+	    "What keeps flAPI from serving a dashboard script (severity 'error') and what is worth a look ('warning'), "
+	    "as a JSON array of {severity, panel, message, code}; NULL when there is nothing.",
+	    "anofox_lint_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
+
+	ScalarFunction version("anofox_visualization_version", {}, LogicalType::VARCHAR,
+	                       [](DataChunk &args, ExpressionState &state, Vector &result) {
+		                       result.SetVectorType(VectorType::CONSTANT_VECTOR);
+		                       ConstantVector::GetData<string_t>(result)[0] =
+		                           StringVector::AddString(result, anofox_viz_version());
+	                       });
+	CreateScalarFunctionInfo info(std::move(version));
+	FunctionDescription desc;
+	desc.description = "The version of this extension. The renderer bundle that flAPI serves must have the same.";
+	desc.examples = {"anofox_visualization_version()"};
+	desc.categories = {"metadata"};
+	info.descriptions.push_back(std::move(desc));
+	loader.RegisterFunction(std::move(info));
+}
+
 void LoadInternal(ExtensionLoader &loader) {
 	EnsureTelemetryDefault(loader);
 	// Guarded: anofox_render is the single user-facing entry point. Every
@@ -303,6 +371,8 @@ void LoadInternal(ExtensionLoader &loader) {
 		info.descriptions.push_back(std::move(desc));
 		loader.RegisterFunction(std::move(info));
 	}
+
+	RegisterDashboardFunctions(loader);
 
 	for (idx_t i = 0; i < anofox_viz_macro_count(); i++) {
 		auto info = AnofoxMacroInfo(i);
