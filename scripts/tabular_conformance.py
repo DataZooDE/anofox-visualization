@@ -141,6 +141,7 @@ SPECIFIC = {
 # profile_correlations' column_a/column_b/pearson already follows `matrix`.
 NATIVE: dict[str, str] = {
     "anofox_tab_run_checks": CHECK,
+    "anofox_tab_run_checks_spec": CHECK,
     "anofox_tab_agg_check": CHECK,
     "anofox_tab_profile_correlations": MATRIX,
     # Tagged `anofox.output = events` upstream: (ds, kind, label, severity,
@@ -153,9 +154,10 @@ NATIVE: dict[str, str] = {
 # Module configuration / status functions: not analysis results, not plotted.
 # Checks that ask a language model (through anofox_decide): a hosted model
 # would send the demo values to its provider and CI has no local one, so
-# they are not run here.
-NEEDS_MODEL = {"anofox_tab_semantic_check"}
-NOT_RESULTS = {"anofox_tab_email_config", "anofox_tab_pii_config", "anofox_tab_pii_status",
+# they are not run here. Nor are the two that need a local embedding model
+# (hundreds of MB to download, #1596).
+NEEDS_MODEL = {"anofox_tab_semantic_check", "anofox_tab_text_dedupe_clusters", "anofox_tab_text_map_to_catalogue"}
+NOT_RESULTS = {"anofox_tab_text_download_model", "anofox_tab_text_model_status", "anofox_tab_email_config", "anofox_tab_pii_config", "anofox_tab_pii_status",
                "anofox_tab_phonenumber_status", "anofox_tab_postal_status", "anofox_ner_status"}
 
 # producer → [(variant, source, schema, plot)]: the call, then the adapted
@@ -282,6 +284,50 @@ recipe("anofox_tab_profile_summary", "anofox_tab_profile_summary('d')", SUMMARY,
 # pair list (column_a, column_b, pearson), mirrored to the full matrix.
 recipe("anofox_tab_profile_correlations", "anofox_tab_profile_correlations('d')", MATRIX,
        "(SELECT * FROM anofox_tab_profile_correlations('d'))")
+
+# #1596 (v2026.12.23): the `*_query` twins take a query and named options;
+# their output is their sibling's.
+recipe("anofox_tab_run_checks_spec", """anofox_tab_run_checks_spec('[{"check_name": "customer present", "check_type": "null_rate", "table_name": "d", "column_name": "customer", "upper_threshold": 0.05}, {"check_name": "channels", "check_type": "distinct_count", "table_name": "d", "column_name": "channel", "lower_threshold": 2, "upper_threshold": 10}]')""", CHECK,
+       """(SELECT * FROM anofox_tab_run_checks_spec('[{"check_name": "customer present", "check_type": "null_rate", "table_name": "d", "column_name": "customer", "upper_threshold": 0.05}, {"check_name": "channels", "check_type": "distinct_count", "table_name": "d", "column_name": "channel", "lower_threshold": 2, "upper_threshold": 10}]'))""")
+for _f, _cols, _x in (("anofox_tab_dbscan_query", "'amount'", []),
+                      ("anofox_tab_dbscan_mv_query", "['amount', 'qty']", ["n_columns"])):
+    _c = f"{_f}((FROM d), {_cols}, eps := 5.0, min_pts := 3)"
+    recipe(_f, _c, SUMMARY,
+           summary(_c, ["cluster_count", "noise_count", "noise_rate", "largest_cluster_size"] + _x), "summary")
+    _c = f"{_f}((FROM d), {_cols}, eps := 5.0, min_pts := 3, output_mode := 'clusters', id_column := 'id')"
+    recipe(_f, _c, GENERIC,
+           f"SELECT anofox_xyc(d.amount, d.qty, t.point_type, kind := 'SCATTER') FROM {_c} t JOIN d USING (id)", "clusters")
+for _f, _cols, _m in (("anofox_tab_isolation_forest_query", "'amount'", "avg_value"),
+                      ("anofox_tab_isolation_forest_mv_query", "['amount', 'qty']", "n_columns")):
+    _o = "n_trees := 100, sample_size := 64, contamination := 0.05, seed := 42"
+    _c = f"{_f}((FROM d), {_cols}, {_o}, output_mode := 'scores', id_column := 'id')"
+    recipe(_f, _c, GENERIC,
+           "SELECT anofox_xyc(d.amount, t.anomaly_score, CASE WHEN t.is_anomaly THEN 'anomaly' ELSE 'normal' END, kind := 'SCATTER') "
+           f"FROM {_c} t JOIN d USING (id)", "scores")
+    _c = f"{_f}((FROM d), {_cols}, {_o}, output_mode := 'summary')"
+    recipe(_f, _c, SUMMARY, summary(_c, ["outlier_count", "total_count", _m, "contamination"]), "summary")
+_c = "anofox_tab_outlier_tree_query((FROM d), ['channel', 'qty', 'amount'], output_mode := '{}')"
+recipe("anofox_tab_outlier_tree_query", _c.format("outliers"), TERMS,
+       "(SELECT 'outlier_tree' AS model_id, column_name || ' #' || row_id AS term, TRY_CAST(outlier_value AS DOUBLE) AS estimate, "
+       "lower_bound AS conf_low, upper_bound AS conf_high, z_score AS statistic, cluster_mean, explanation "
+       f"FROM {_c.format('outliers')})", "outliers")
+recipe("anofox_tab_outlier_tree_query", _c.format("summary"), SUMMARY,
+       summary(_c.format("summary"), ["total_rows", "outlier_count", "columns_analyzed", "clusters_evaluated", "max_depth_reached"]),
+       "summary")
+recipe("anofox_tab_pii_scan_query", "anofox_tab_pii_scan_query((FROM d))", GENERIC,
+       "SELECT anofox_xyc(column_name, match_count, pii_type) FROM anofox_tab_pii_scan_query((FROM d)) t WHERE pii_type IS NOT NULL")
+recipe("anofox_tab_pii_audit_query", "anofox_tab_pii_audit_query((FROM d))", GENERIC,
+       "SELECT anofox_xyc(column_name, n, pii_type) FROM (SELECT column_name, pii_type, count(*) AS n "
+       "FROM anofox_tab_pii_audit_query((FROM d)) GROUP BY ALL) t")
+# Text types and record matches, by the validators alone (no model).
+_c = "anofox_tab_profile_semantic_types('d', use_decide := false)"
+recipe("anofox_tab_profile_semantic_types", _c, GENERIC,
+       f"SELECT anofox_xyc(column_name, share, semantic_type) FROM {_c} t WHERE semantic_type IS NOT NULL")
+_c = "anofox_tab_text_match_types('d', ['email', 'phone'], ['email', 'phone'], use_decide := false)"
+recipe("anofox_tab_text_match_types", _c, GENERIC, f"SELECT anofox_bar(column_name, type_share) FROM {_c} t")
+_c = "anofox_tab_text_match_records('d', 'id', ['email'], ['email'], use_decide := false)"
+recipe("anofox_tab_text_match_records", _c, GENERIC,
+       f"SELECT anofox_bar(record_status, n) FROM (SELECT record_status, count(*) AS n FROM {_c} GROUP BY ALL) t")
 
 
 def cases(producers: list[str]) -> list[dict]:
@@ -460,7 +506,7 @@ def main() -> int:
     for n in sorted(NOT_RESULTS & set(producers)):
         print(f"SKIP {n}: module configuration / status, not a result")
     for n in sorted(NEEDS_MODEL & set(producers)):
-        print(f"SKIP {n}: asks a language model (anofox_decide), not run in CI")
+        print(f"SKIP {n}: needs a model (a hosted one or a large download), not run in CI")
 
     # Coverage: producer → schema → plot calls OK / raw detection.
     plots = [r for r in results if r[4]["which"] not in ("raw", "extra")]
