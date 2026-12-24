@@ -340,12 +340,10 @@ fn core_parts(f: &[Shape]) -> Vec<Shape> {
             Shape::Area(r) => {
                 let mut e = Extent::new();
                 r[0].iter().for_each(|c| e.add(*c));
-                (!e.is_empty()).then(|| {
-                    (
-                        (e.x1 - e.x0) * (e.y1 - e.y0),
-                        [(e.x0 + e.x1) / 2.0, (e.y0 + e.y1) / 2.0],
-                    )
-                })
+                (!e.is_empty()).then_some((
+                    (e.x1 - e.x0) * (e.y1 - e.y0),
+                    [(e.x0 + e.x1) / 2.0, (e.y0 + e.y1) / 2.0],
+                ))
             }
             _ => None,
         })

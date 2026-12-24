@@ -840,7 +840,9 @@ fn cmd_render(args: &[String]) {
                 None
             };
             // #1604: the native charts, and which stay pictures
-            let mut said = Vec::new();
+            #[allow(unused_mut)]
+            let mut said: Vec<String> = Vec::new();
+            #[cfg(feature = "pdf")]
             if is_doc && lower.ends_with(".pptx") {
                 use crate::native_chart::Native;
                 let mut charts = 0;
