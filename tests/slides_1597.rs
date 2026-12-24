@@ -211,3 +211,44 @@ fn the_source_comes_back_when_stored() {
     assert_eq!(o.status.code(), Some(2));
     std::fs::remove_dir_all(&d).ok();
 }
+
+/// Text beside a picture is two columns again, and a picture's caption
+/// comes back once.
+#[test]
+fn columns_and_captions_come_back() {
+    if Command::new("duckdb").arg("-v").output().is_err() {
+        common::skip_without("duckdb", "columns_and_captions_come_back");
+        return;
+    }
+    let d = std::env::temp_dir().join(format!("anofox-1597-cols-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("assets")).unwrap();
+    // a picture of 300 × 200 px
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'><rect width='300' height='200' fill='#2563eb'/></svg>";
+    let tree = resvg::usvg::Tree::from_str(svg, &Default::default()).unwrap();
+    let mut px = resvg::tiny_skia::Pixmap::new(300, 200).unwrap();
+    resvg::render(&tree, Default::default(), &mut px.as_mut());
+    std::fs::write(d.join("assets/p.png"), px.encode_png().unwrap()).unwrap();
+    let body = "# Columns\n\n:::: {.columns}\n::: {.column width=\"40%\"}\nLeft text\n:::\n::: {.column width=\"60%\"}\n![A picture](assets/p.png)\n:::\n::::\n\n\
+# Turned\n\n:::: {.columns}\n::: {.column width=\"55%\"}\n![Other](assets/p.png)\n:::\n::: {.column width=\"45%\"}\n- one\n- two\n:::\n::::\n\n\
+# Alone\n\n![Said once](assets/p.png)\n";
+    let md = d.join("deck.md");
+    std::fs::write(&md, format!("---\ntitle: C\nformat: slides\n---\n\n{body}")).unwrap();
+    let pptx = d.join("deck.pptx");
+    assert!(dashboard(&[&md, &pptx], &[]).status.success());
+    let back = d.join("back");
+    let o = dashboard(&[&pptx], &["import", "-o", back.to_str().unwrap()]);
+    assert!(o.status.success());
+    let deck = std::fs::read_to_string(back.join("deck.md")).unwrap();
+    for want in [
+        ":::: {.columns}\n::: {.column width=\"40%\"}\nLeft text\n:::\n::: {.column width=\"60%\"}\n![A picture](assets/",
+        ":::: {.columns}\n::: {.column width=\"55%\"}\n![Other](assets/",
+        "::: {.column width=\"45%\"}\n- one\n- two\n:::\n::::",
+    ] {
+        assert!(deck.contains(want), "{want:?} is not in\n{deck}");
+    }
+    for once in ["A picture", "Other", "Said once"] {
+        assert_eq!(deck.matches(once).count(), 1, "{once}\n{deck}");
+    }
+    assert!(!deck.contains("(cont.)"), "{deck}");
+    std::fs::remove_dir_all(&d).ok();
+}

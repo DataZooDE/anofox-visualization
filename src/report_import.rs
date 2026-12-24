@@ -434,7 +434,7 @@ fn import_from(
         d.slide_losses(&xml, part, n);
         d.connectors.clear();
         d.drawn = 0;
-        let items = d.items(&xml, part, n);
+        let items = without_captions(d.items(&xml, part, n));
         // #1537: a large title alone (and a lead line) is a section slide
         // a slide named in the map (`#3 = Section Header`, as `--lift`
         // writes it) goes on that layout, whatever it looks like
@@ -1420,6 +1420,7 @@ impl Deck {
                 used.push(i);
             }
         }
+        let beside = (!first).then(|| beside(&items, w, h)).flatten();
         // a short, smaller line right under the title (its own text box)
         if subtitle.is_none() {
             if let Some(Item::Text {
@@ -1433,6 +1434,7 @@ impl Deck {
                     Item::Text {
                         rect, paras, look, ..
                     } if !used.contains(&i)
+                            && beside.is_none_or(|b| b.0 != i)
                             // (a subtitle is plain text, of one weight)
                             && look.is_none()
                             && !paras.iter().any(|p| {
@@ -1461,11 +1463,30 @@ impl Deck {
                 }
             }
         }
+        // a text and a picture side by side (#1597)
+        let mut side_by_side = None;
+        if let Some((ti, pi, share)) = beside.filter(|b| !used.contains(&b.0)) {
+            if let (Item::Text { paras, .. }, Item::Picture { file, alt, rect }) =
+                (&items[ti], &items[pi])
+            {
+                let column = |share: f64, md: &str| {
+                    format!("::: {{.column width=\"{share}%\"}}\n{md}\n:::\n")
+                };
+                let t = column(share, &paras_md(paras));
+                let p = column(100.0 - share, &format!("![{}]({file})", alt_text(alt)));
+                let text_first = matches!(&items[ti], Item::Text { rect: r, .. } if r.0 < rect.0);
+                let (a, b) = if text_first { (t, p) } else { (p, t) };
+                side_by_side = Some(format!(":::: {{.columns}}\n{a}{b}::::"));
+            }
+        }
         // (so far `used` holds the title and the subtitle)
         let marked = used.iter().any(
             |i| matches!(&items[*i], Item::Text { paras, .. } if paras.iter().any(|p| p.marked)),
         );
         self.lose(HEADING, n, usize::from(marked));
+        if let Some((ti, pi, _)) = beside.filter(|_| side_by_side.is_some()) {
+            used.extend([ti, pi]);
+        }
         // a column of three or more numbers, each with its lines beside it:
         // a numbered list (an agenda)
         let numbers: Vec<(usize, (f64, f64, f64, f64))> = items
@@ -1937,6 +1958,9 @@ impl Deck {
                 format!(":::: {{.columns}}\n{block}\n::::"),
             );
         }
+        if let Some(c) = side_by_side {
+            body.push(c);
+        }
         if !drawing.is_empty() {
             body.push(drawing);
         }
@@ -1987,6 +2011,84 @@ fn continued(md: &str, next: &str) -> Option<String> {
         "\n\n"
     };
     Some(format!("{so_far}{gap}{body}\n"))
+}
+
+/// The items without the lines that only repeat the description of the
+/// picture they stand under: its caption, which `![…](…)` writes again.
+fn without_captions(items: Vec<Item>) -> Vec<Item> {
+    let same = |t: &Item| {
+        let Item::Text {
+            rect: r,
+            paras,
+            look: None,
+            ..
+        } = t
+        else {
+            return false;
+        };
+        let mut said = paras
+            .iter()
+            .map(|p| p.plain.trim())
+            .filter(|t| !t.is_empty());
+        let (Some(line), None) = (said.next(), said.next()) else {
+            return false;
+        };
+        items.iter().any(|p| {
+            matches!(p, Item::Picture { rect, alt, .. }
+                if alt.trim() == line
+                    && (r.1 - rect.1 - rect.3).abs() < 0.3
+                    && r.0 < rect.0 + rect.2
+                    && rect.0 < r.0 + r.2)
+        })
+    };
+    let keep: Vec<bool> = items.iter().map(|i| !same(i)).collect();
+    let mut keep = keep.into_iter();
+    items
+        .into_iter()
+        .filter(|_| keep.next().unwrap_or(true))
+        .collect()
+}
+
+/// One text and one picture side by side, their tops level: two columns.
+/// The text, the picture, and the text's share of the width (percent).
+fn beside(items: &[Item], w: f64, h: f64) -> Option<(usize, usize, f64)> {
+    let mut texts = items.iter().enumerate().filter_map(|(i, t)| match t {
+        Item::Text {
+            rect,
+            ph,
+            look: None,
+            paras,
+            ..
+        } if !matches!(
+            ph.as_deref(),
+            Some("title" | "ctrTitle" | "subTitle" | "dt")
+        ) && paras.iter().any(|p| !p.plain.trim().is_empty()) =>
+        {
+            Some((i, *rect))
+        }
+        _ => None,
+    });
+    let mut pictures = items.iter().enumerate().filter_map(|(i, t)| match t {
+        Item::Picture { rect, .. } => Some((i, *rect)),
+        _ => None,
+    });
+    let (Some((ti, t)), None) = (texts.next(), texts.next()) else {
+        return None;
+    };
+    let (Some((pi, p)), None) = (pictures.next(), pictures.next()) else {
+        return None;
+    };
+    // (a picture as tall as the slide is the layout's)
+    let left = t.0 + t.2 <= p.0 + 0.1;
+    let right = p.0 + p.2 <= t.0 + 0.1;
+    if !(left || right) || (t.1 - p.1).abs() > 0.5 || p.3 > h * 0.75 || p.2 * p.3 < w * h * 0.04 {
+        return None;
+    }
+    let margin = if left { t.0 } else { w - t.0 - t.2 };
+    let share = t.2 / (w - 2.0 * margin - 0.3).max(1.0) * 100.0;
+    (15.0..=85.0)
+        .contains(&share)
+        .then_some((ti, pi, share.round()))
 }
 
 /// A shape's number on its slide.
