@@ -55,7 +55,9 @@ pub fn render_dashboard_svg(
         .iter()
         .filter(|&&i| {
             let source = sources.get(i).map_or("", String::as_str);
-            !is_directive_panel(&panels[i].roles) && names_one(&panels[i], source, &redact)
+            !panels[i].setup
+                && !is_directive_panel(&panels[i].roles)
+                && names_one(&panels[i], source, &redact)
         })
         .map(|&i| (i, HIDDEN))
         .collect();
@@ -91,11 +93,29 @@ pub fn render_dashboard_svg(
         .map(|d| d.stmt)
         .collect();
     if failed.is_empty() {
-        return Ok(first.svg);
+        return Ok(fit_width(&first.svg));
     }
     // once more with a card in each gap; the database is not asked again
     cards.extend(failed.into_iter().map(|i| (i, FAILED)));
-    Ok(render_dashboard(&with_cards(script, &cards), &mut db, &opts)?.svg)
+    let second = render_dashboard(&with_cards(script, &cards), &mut db, &opts)?;
+    Ok(fit_width(&second.svg))
+}
+
+/// The picture as wide as its place in the page, not its 1200 pixels: a chat's
+/// frame is narrower, and would cut it off. Its height follows from `viewBox`.
+fn fit_width(svg: &str) -> String {
+    let (root, rest) = svg.split_at(svg.find('>').unwrap_or(0));
+    let attributes = root.split(' ').filter(|a| !a.starts_with("height=\""));
+    let sized: Vec<&str> = attributes
+        .map(|a| {
+            if a.starts_with("width=\"") {
+                "width=\"100%\""
+            } else {
+                a
+            }
+        })
+        .collect();
+    sized.join(" ") + rest
 }
 
 /// The view's `redact`, in lower case.

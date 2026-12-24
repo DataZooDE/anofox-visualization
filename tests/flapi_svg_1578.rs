@@ -132,7 +132,10 @@ fn a_redacted_column_is_never_asked_for() {
 #[test]
 fn only_a_panel_gets_a_card() {
     // the setup names the column too, and so does the table that flAPI shows
-    let script = SCRIPT.replace("SELECT region, amount ::TABLE", "SELECT margin, amount ::TABLE");
+    let script = SCRIPT.replace(
+        "SELECT region, amount ::TABLE",
+        "SELECT margin, amount ::TABLE",
+    );
     let view = r#"{"tab": "first", "vars": {}, "redact": ["margin"]}"#;
     let (svg, _) = render_with(&script, "first", view, bars);
     let svg = svg.unwrap();
