@@ -130,6 +130,25 @@ fn a_redacted_column_is_never_asked_for() {
 }
 
 #[test]
+fn only_a_panel_gets_a_card() {
+    // the setup names the column too, and so does the table that flAPI shows
+    let script = SCRIPT.replace("SELECT region, amount ::TABLE", "SELECT margin, amount ::TABLE");
+    let view = r#"{"tab": "first", "vars": {}, "redact": ["margin"]}"#;
+    let (svg, _) = render_with(&script, "first", view, bars);
+    let svg = svg.unwrap();
+    assert_eq!(svg.matches("not shown to you").count(), 1, "{svg}");
+}
+
+#[test]
+fn the_picture_fits_the_width_it_is_given() {
+    let (svg, _) = render("first", EU);
+    let root = &svg[..svg.find('>').unwrap()];
+    assert!(root.contains("viewBox=\"0 0 "), "{root}");
+    assert!(root.contains(" width=\"100%\""), "{root}");
+    assert!(!root.contains(" height="), "{root}");
+}
+
+#[test]
 fn redaction_sees_aliases_plot_arguments_and_directives() {
     let view = r#"{"tab": "main", "vars": {}, "redact": ["margin"]}"#;
     for stmt in [
