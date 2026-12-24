@@ -36,7 +36,7 @@ ORDER BY ALL;
 query I
 SELECT count(*) FROM duckdb_functions() WHERE function_name LIKE 'anofox_%';
 ----
-33
+34
 
 # The contract macros say which schema they consume (duckdb_functions().tags).
 query I

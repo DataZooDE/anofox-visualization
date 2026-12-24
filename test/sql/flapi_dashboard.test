@@ -63,3 +63,76 @@ query I
 SELECT count(DISTINCT anofox_plan_dashboard('SELECT ' || i || '::METRIC;')) FROM range(5) r(i);
 ----
 5
+
+# The fallback where the host blocks WebAssembly (#1578): flAPI calls it with
+# the script, the tab and the view, after it ran the setup on its connection.
+statement ok
+CREATE TABLE scripts AS SELECT '
+CREATE TABLE sales AS SELECT * FROM (VALUES (''EU'', 10, 777111), (''US'', 20, 777222)) t(region, amount, margin);
+SELECT v AS region ::DROPDOWN FROM (VALUES (''EU''), (''US'')) t(v);
+SELECT ''Overview''::TAB;
+-- @name chosen
+SELECT sum(amount)::METRIC, ''Chosen: '' || getvariable(''region'')::LABEL FROM sales WHERE region = getvariable(''region'');
+-- @name margins
+SELECT margin::METRIC, ''Margin of '' || region::LABEL FROM sales LIMIT 1;
+' AS s;
+
+statement ok
+PREPARE svg AS SELECT anofox_render_dashboard_svg((SELECT s FROM scripts), ?, ?) AS svg;
+
+# The viewer's choice, not the input's default
+query II
+SELECT svg LIKE '<svg%' AND svg LIKE '%region = US%', svg LIKE '%777111%'
+FROM (SELECT anofox_render_dashboard_svg(s, 'overview', '{"vars": {"region": "US"}, "redact": []}') AS svg FROM scripts);
+----
+true	false
+
+query I
+SELECT regexp_replace(anofox_render_dashboard_svg(s, 'overview', '{"vars": {}, "redact": []}'), '[^0-9]', '', 'g') LIKE '%777111%' FROM scripts;
+----
+true
+
+query II
+SELECT regexp_replace(svg, '[^0-9]', '', 'g') LIKE '%777111%', svg LIKE '%not shown to you%'
+FROM (SELECT anofox_render_dashboard_svg(s, 'overview', '{"vars": {}, "redact": ["margin"]}') AS svg FROM scripts);
+----
+false	true
+
+# Its tables and variables stay in the call
+statement error
+SELECT * FROM sales;
+----
+does not exist
+
+query I
+SELECT getvariable('region');
+----
+NULL
+
+# An older flAPI doesn't say what it redacts
+statement error
+EXECUTE svg('overview', '{"vars": {}}');
+----
+redact
+
+query I
+SELECT anofox_render_dashboard_svg(s, NULL, '{}') FROM scripts;
+----
+NULL
+
+# A whole dashboard, every tab but the ones of tables only
+query I
+SELECT bool_and(svg LIKE '<svg%' AND svg NOT LIKE '%could not be loaded%' AND octet_length(encode(svg)) < 2097152)
+FROM (SELECT anofox_render_dashboard_svg(content, tab->>'$.id', '{"vars": {}, "redact": []}') AS svg
+      FROM read_text('tests/fixtures/flapi/carrier-decision.sql'),
+           LATERAL (SELECT unnest((anofox_plan_dashboard(content)::JSON->'$.tabs[*]')) AS tab));
+----
+true
+
+# Many calls at once stay apart
+query II
+SELECT count(*), count(DISTINCT svg) FROM (
+  SELECT anofox_render_dashboard_svg('CREATE TABLE t AS SELECT ' || i || ' AS n; -- @name a
+SELECT n::METRIC, ''n'' || n ::LABEL FROM t;', 'main', '{"vars": {}, "redact": []}') AS svg FROM range(5000) r(i) WHERE i % 250 = 0);
+----
+20	20
