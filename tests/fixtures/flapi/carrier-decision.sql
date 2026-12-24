@@ -162,7 +162,9 @@ SELECT number AS "Incident" ::TABLE, customer_name AS "Customer", tier AS "Tier"
        penalty_eur AS "Penalty" ::MONEY, finding AS "SAP finding" ::BADGE, problem AS "Problem",
        CASE WHEN getvariable('finding') IN ('', NULL) THEN 'All 40 complaints' ELSE 'Complaints: ' || getvariable('finding') END::TITLE
 FROM complaints
-WHERE COALESCE(getvariable('finding'), '') IN ('', finding)
+-- a click on a bar sets its ::CATEGORY (the original compares with the finding alone, which lists nothing)
+WHERE COALESCE(getvariable('finding'), '') IN ('', finding, CASE WHEN finding LIKE 'late: carrier%' THEN 'carrier'
+      WHEN finding = 'on time per SAP' THEN 'disproved' WHEN finding LIKE 'damage%' THEN 'damage' ELSE 'other' END)
 ORDER BY penalty_eur DESC NULLS LAST, days_late DESC NULLS LAST;
 
 -- ───────────────────────────────────────────── Carriers
