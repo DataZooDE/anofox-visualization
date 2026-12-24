@@ -1103,6 +1103,7 @@ mod tests {
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-access-control/SKILL.md"),
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-statistics-plots/SKILL.md"),
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-reports/SKILL.md"),
+            include_str!("../plugins/anofox-visualization/skills/anofox-visualization-slides/SKILL.md"),
             // #1518: the dashboards skill's sections read on demand
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/inputs.md"),
             include_str!("../plugins/anofox-visualization/skills/anofox-visualization-dashboards/references/tables.md"),

@@ -26,5 +26,7 @@ Related skills of the same plugin, in `plugins/anofox-visualization/skills/`:
 - `anofox-visualization-access-control` — login (proxy, JWT, OIDC, embed links,
   API keys), claims and row / column policies on a locked server.
 - `anofox-visualization-reports` — a `report.md` (Markdown + `{sql}` chunks)
-  rendered to PDF, Word, HTML or slides, with cross-references, citations,
-  callouts and appendices.
+  rendered to PDF, Word or HTML, with cross-references, citations,
+  callouts and appendices;
+- `anofox-visualization-slides` — a slide deck from data: PowerPoint (also with
+  editable charts and a company template), PDF or HTML.

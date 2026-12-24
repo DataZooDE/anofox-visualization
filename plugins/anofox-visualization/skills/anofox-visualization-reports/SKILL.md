@@ -3,20 +3,20 @@ name: anofox-visualization-reports
 description: >
   Write a report with anofox-visualization, as Quarto does but with SQL: a
   report.md (YAML front matter, Markdown prose, ```{sql} chunks with #|
-  options) rendered to PDF, Word (.docx), HTML or slides by the dashboard CLI
+  options) rendered to PDF, Word (.docx) or HTML by the dashboard CLI
   or on the Reports page (reports.html). Covers numbered figures and tables
   with @fig-/@tbl- cross-references, footnotes, citations and a bibliography
   (BibTeX, CSL styles), callouts, appendices, parameters, raw Typst for the
-  PDF, paper and slides. Use when the user asks for a "report", a "PDF", a
-  "Word document", "slides" or "a deck" from data, wants a document with
-  prose around charts, or mentions report.md, .qmd or Quarto.
+  PDF and paper. Use when the user asks for a "report", a "PDF" or a "Word
+  document" from data, wants a document with prose around charts, or mentions
+  report.md, .qmd or Quarto. For slides, use anofox-visualization-slides.
 version: 2026.12.25
 user-invocable: false
 ---
 
 # Anofox Visualization — Reports
 
-**Source:** one `report.md` | **Renders:** `dashboard report.md out.pdf | out.docx | deck.pptx | out.html` (the dashboard CLI, built with `pdf`), `--layout` for where things land, the Reports page `reports.html` (⤓ PDF, ⤓ Word) | **Docs:** `docs/DOCS.md` (search "Reports") | **Charts and roles:** the dashboards skill
+**Source:** one `report.md` | **Renders:** `dashboard report.md out.pdf | out.docx | deck.pptx | out.html` (the dashboard CLI, built with `pdf`), `--layout` for where things land, the Reports page `reports.html` (⤓ PDF, ⤓ Word) | **Docs:** `docs/DOCS.md` (search "Reports") | **Charts and roles:** the dashboards skill | **Slides:** the slides skill
 
 A report compiles to a story dashboard: each `{sql}` chunk is the same annotated SQL a dashboard uses (`::XAXIS`, `::LINECHART`, `::TABLE`, `::METRIC`, …), so every chart the dashboards skill knows works in a chunk. The prose around the chunks carries the argument.
 
@@ -24,38 +24,8 @@ A report compiles to a story dashboard: each `{sql}` chunk is the same annotated
 
 1. **Write the source** (shape below): front matter, a `#` part per question the reader has, prose that states each finding before the chart that shows it, one `{sql}` chunk per figure or table, labelled when the prose refers to it.
 2. **Check it**: `dashboard --check report.md` until it prints `clean — every panel plans, runs, and renders`. The report's own warnings (an `@fig-x` with no chunk, an unknown chunk option, a footnote without its definition, a citation key in no bibliography) appear on the Reports page under the pages, each at its line.
-3. **Check the layout** (#1507), before any image: `dashboard report.md --layout` (pages, or slides with `format: slides`) or `dashboard report.md deck.pptx --layout` (PowerPoint's slides) prints each page or slide — what is on it, how full it is — and warnings: `page/widow-figure` (a figure pushed to the next page, leaving a gap), `table/split`, `page/near-empty`, `slide/overfull` / `slide/continued` (too much for one slide), `slide/shrunk` (a chart drawn small to fit). Fix what it reports in the `.md` (a smaller figure, a top-N table, a `##` section to split a slide, a raw ```` ```{=typst} ```` `#pagebreak()`) and run it again until it prints `no layout warnings`. `--json` gives the same as data. Look at a rendered page only when the text isn't enough.
-4. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, `deck.pptx` (PowerPoint, its look from the report's `::THEME`, or from a company template: `reference-doc: brand.potx` in the front matter, the file next to the report; `# Intro {layout="Section Header" subtitle="…"}` puts that slide on the template layout of that name (`picture=` / `background-image=` take files from `assets/`); `::: {.card number=01 picture="assets/x.png"}` with a `### Title` line makes cards; a company deck as a starting point: `dashboard template check deck.pptx` (are its layouts usable?), `dashboard import deck.pptx -o dir [--template brand.potx --map layouts.txt]` (deck.md + assets/); `::: notes` … `:::` divs become the slides' speaker notes), or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
-
-## Boxes and arrows on slides
-
-For a process, a comparison or a callout drawing, use boxes and arrows instead of a chart:
-
-````markdown
-# How a call is handled
-::: {#call .box}
-Customer **calls**
-:::
-::: {#fix .box fill=accent color=bg}
-We fix it
-:::
-[2 h]{.arrow from=call to=fix}
-````
-
-Boxes without `left=` / `top=` sit side by side in a row (the easy default for a flow); add `left= top= width= height=` (`in`, `cm`, `%`) only for a deliberate layout — a placed box takes no room in the text, so keep the text out from under it. `icon=` adds a Material Symbols icon (`icon=show_chart`, `icon=savings`, `icon=local_shipping`; names from fonts.google.com/icons) above a box's text or in a card's badge row, `icon-color=` its colour; `shape=round|ellipse|diamond`, `fill=`/`line=`/`color=` take theme names (`accent`, `muted`, `card`, `success`, `warning`, `none`) or `#RRGGBB`. Check with `dashboard report.md --layout`: it warns about `box/overlap`, `box/off-slide` and `box/covers-text`.
-
-For a flow with more than three or four steps, or branches, write a diagram instead and let it be laid out:
-
-````markdown
-```{diagram}
-flowchart LR
-call[Customer calls] --> triage{Known issue?}
-triage -->|yes| fix(Fix it)
-triage -.->|no| expert((Expert team))
-```
-````
-
-`flowchart LR` or `TD`; `[box]`, `(round)`, `((ellipse))`, `{diamond}`; `-->`, `-.->` (dashed), `-->|label|`. Its boxes fill the slide's content area (or `{diagram left= top= width= height=}`) and become ordinary boxes and arrows (ids `d1-call`, … for the first diagram), so `fill=` etc. on the fence style them all. Keep it to about eight boxes a slide; `--layout`/the warnings say when it had to shrink.
+3. **Check the layout** (#1507), before any image: `dashboard report.md --layout` (pages, or slides with `format: slides`) or `dashboard report.md deck.pptx --layout` (PowerPoint's slides) prints each page or slide — what is on it, how full it is — and warnings: `page/widow-figure` (a figure pushed to the next page, leaving a gap), `table/split`, `page/near-empty`. Fix what it reports in the `.md` (a smaller figure, a top-N table, a raw ```` ```{=typst} ```` `#pagebreak()`) and run it again until it prints `no layout warnings`. `--json` gives the same as data. Look at a rendered page only when the text isn't enough.
+4. **Render** the format asked for: `dashboard report.md out.pdf` (`--paper us-letter`), `out.docx`, `deck.pptx` (the slides skill), or `out.html` (a reading column; a slide deck with `format: slides`). Done when the file is written and opens: the CLI prints `wrote out.pdf (N blocks, … KB)`.
 
 ## Working with the author live
 
@@ -135,7 +105,7 @@ How the table was built.
 | `echo: true` | shows its SQL above its output, as a code block (a document default: `echo: true` or `execute: {echo: true}` in the front matter; a chunk's `echo: false` wins) |
 | `lst-label: lst-x` / `lst-cap:` | with `echo`: numbers the code block ("Listing 1") with its caption; `@lst-x` refers to it |
 
-A Markdown table's caption goes on the line under it: `: Caption {#tbl-x}` (numbered, `@tbl-x` refers to it). Nest lists with four spaces a level; `~~struck~~` works. On slides, a list longer than a slide goes on over *(cont.)* slides: split it with `##` instead. `slide/arrow` in `--layout` means an arrow's boxes are not both on its slide. `dashboard import` prints a line for each kind of thing it left out of a PowerPoint deck: read them and redraw what matters. Drawn shapes with text come back as `::: {.box}` and the connectors between them as `[]{.arrow from=a to=b}`; rename generated ids such as `s3-12` when you edit them. `dashboard report.md deck.pptx --embed-source` stores the Markdown and SQL in the deck, so `import` gives unchanged slides back as written; only use it when the user asks for it, since whoever has the file can read the SQL.
+A Markdown table's caption goes on the line under it: `: Caption {#tbl-x}` (numbered, `@tbl-x` refers to it). Nest lists with four spaces a level; `~~struck~~` works.
 
 ### In the prose
 
