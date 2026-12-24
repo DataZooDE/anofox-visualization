@@ -52,10 +52,10 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("flapi/setup", "statement 1", "schema", "CREATE TABLE main.t AS SELECT 1 AS a;"),
     ("flapi/setup", "statement 1", "CREATE SEQUENCE", "CREATE SEQUENCE s;"),
     ("flapi/setup", "statement 1", "COPY", "COPY (SELECT 1) TO 'x.csv';"),
-    ("flapi/load", "statement 1", "init", "-- @load spatial\nSELECT 1::METRIC;"),
+    ("flapi/load", "dashboard", "init", "-- @load spatial\nSELECT 1::METRIC;"),
     ("flapi/tab", "statement 1", "::TAB", "SELECT 'Week ' || extract(week FROM current_date)::TAB; SELECT 1::METRIC;"),
     // an error of `dashboard --check` stays one
-    ("silent-setup", "statement 1", "role", "SELECT a FROM (SELECT 1::METRIC AS a);"),
+    ("silent-setup", "statement 1", "::ROLE", "SELECT a FROM (SELECT 1::METRIC AS a);"),
 ];
 
 #[test]
@@ -148,10 +148,10 @@ fn redaction_does_not_reach_into_a_contract_plot() {
     );
 }
 
-/// Every example dashboard of the repository.
+/// Every example dashboard of the repository (once: some are there twice).
 fn dashboards() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut out = Vec::new();
+    let mut out = std::collections::BTreeMap::new();
     let mut dirs = vec![
         root.join("web/examples"),
         root.join("examples"),
@@ -163,48 +163,49 @@ fn dashboards() -> Vec<(String, String)> {
             if p.is_dir() {
                 dirs.push(p);
             } else if p.extension().is_some_and(|x| x == "sql") {
-                out.push((
-                    p.display().to_string(),
+                out.insert(
                     std::fs::read_to_string(&p).unwrap(),
-                ));
+                    p.display().to_string(),
+                );
             }
         }
     }
-    out
+    out.into_iter()
+        .map(|(script, file)| (file, script))
+        .collect()
 }
 
-/// The same rules decide both: what lints without an error plans, and what
-/// doesn't is not planned.
+/// On all example dashboards: the same rules decide lint and plan (what lints
+/// without an error plans, and what doesn't is not planned), and nothing is
+/// invented: `dashboard --check` keeps the examples clean, so what only a
+/// query can tell must not show up without a database.
 #[test]
-fn a_script_plans_exactly_when_it_lints_without_errors() {
-    let mut planned = 0;
-    for (file, script) in dashboards() {
-        let e: Vec<Json> = errors(&script);
-        let plan = plan_dashboard(&script);
-        assert_eq!(
-            e.is_empty(),
-            plan.is_ok(),
-            "{file}: {e:?} / {:?}",
-            plan.err()
-        );
-        planned += usize::from(e.is_empty());
-    }
-    assert!(
-        planned >= 3,
-        "{planned} dashboards of the examples can be served"
-    );
-}
-
-/// `dashboard --check` keeps the examples clean, so without a database there
-/// must be nothing either: what only a query can tell isn't guessed.
-#[test]
-fn no_finding_of_dashboard_check_is_invented_without_a_database() {
-    for (file, script) in dashboards() {
-        for f in lint(&script) {
-            assert!(
-                f["code"].as_str().unwrap().starts_with("flapi/"),
-                "{file}: {f}"
-            );
+fn the_examples_plan_exactly_when_they_lint_without_errors() {
+    let all = dashboards();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let planned = std::sync::atomic::AtomicUsize::new(0);
+    let count = std::sync::atomic::Ordering::Relaxed;
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some((file, script)) = all.get(next.fetch_add(1, count)) {
+                    let found = lint(script);
+                    let clean = !found.iter().any(|f| f["severity"] == "error");
+                    let plan = plan_dashboard(script);
+                    assert_eq!(clean, plan.is_ok(), "{file}: {found:?} / {:?}", plan.err());
+                    planned.fetch_add(usize::from(clean), count);
+                    // (load-test's dashboards aren't kept clean)
+                    for f in found.iter().filter(|_| !file.contains("load-test")) {
+                        let code = f["code"].as_str().unwrap();
+                        // the default build has no modules; what reads the
+                        // served examples' inputs is outside the script
+                        let known = matches!(code, "module/missing" | "input/unused");
+                        assert!(code.starts_with("flapi/") || known, "{file}: {f}");
+                    }
+                }
+            });
         }
-    }
+    });
+    let planned = planned.into_inner();
+    assert!(planned >= 3, "{planned} of the examples can be served");
 }

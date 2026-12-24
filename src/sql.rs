@@ -1174,6 +1174,20 @@ fn item_role(item: &str, inputs_ok: bool) -> Option<(&str, Role)> {
     Some((expr, role))
 }
 
+/// The `x::TOKEN` cast tokens that end an item of `stmt`'s select list, as
+/// written (an alias such as `SCENARIO` is a role of another name).
+pub(crate) fn cast_tokens(stmt: &str) -> Vec<String> {
+    let stmt = &*normalize_role_alias(stmt);
+    let Some(&(s, e)) = select_list_spans(stmt).first() else {
+        return Vec::new();
+    };
+    split_top_commas(&stmt[s..e])
+        .iter()
+        .filter_map(|it| lex::trailing_cast(it.trim()))
+        .map(|(_, tok)| tok.to_string())
+        .collect()
+}
+
 /// One item of a statement's (first) select list, as the author wrote it.
 pub(crate) struct SelectItem {
     /// The expression, without its alias, `::ROLE` cast and `DISTINCT`.

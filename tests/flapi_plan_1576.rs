@@ -337,10 +337,10 @@ fn deps_see_through_views_and_macros() {
     );
 }
 
-/// Every example dashboard of the repository.
+/// Every example dashboard of the repository (once: some are there twice).
 fn dashboards() -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut out = Vec::new();
+    let mut out = std::collections::BTreeMap::new();
     let mut dirs = vec![
         root.join("web/examples"),
         root.join("examples"),
@@ -352,14 +352,16 @@ fn dashboards() -> Vec<(String, String)> {
             if p.is_dir() {
                 dirs.push(p);
             } else if p.extension().is_some_and(|x| x == "sql") {
-                out.push((
-                    p.display().to_string(),
+                out.insert(
                     std::fs::read_to_string(&p).unwrap(),
-                ));
+                    p.display().to_string(),
+                );
             }
         }
     }
-    out
+    out.into_iter()
+        .map(|(script, file)| (file, script))
+        .collect()
 }
 
 /// What the page reads of a statement, apart from its SQL.
@@ -382,33 +384,42 @@ fn shape(p: &sql::Panel) -> String {
 fn the_pages_script_plans_like_the_dashboard_and_holds_no_data_sql() {
     let all = dashboards();
     assert!(all.len() > 40);
-    for (file, script) in all {
-        let skel = skeleton::script(&script);
-        let (a, b) = (sql::plan(&script), sql::plan(&skel));
-        assert_eq!(a.len(), b.len(), "{file}");
-        for (i, (x, y)) in a.iter().zip(&b).enumerate() {
-            assert_eq!(shape(x), shape(y), "{file} #{i}\n{}\n{}", x.sql, y.sql);
+    std::thread::scope(|scope| {
+        for part in all.chunks(all.len().div_ceil(4)) {
+            scope.spawn(move || {
+                part.iter()
+                    .for_each(|(file, script)| same_plan_without_data_sql(file, script))
+            });
         }
-        let mut seen = std::collections::HashSet::new();
-        for (i, p) in b.iter().enumerate() {
-            let words: Vec<String> = sql::lex::tokenize(&p.sql)
-                .into_iter()
-                .filter(|t| t.kind == sql::lex::TokKind::Word)
-                .map(|t| t.text(&p.sql).to_lowercase())
-                .collect();
-            assert!(
-                !words.iter().any(|w| w == "from" || w == "join"),
-                "{file} #{i}: {}",
-                p.sql
-            );
-            // the page finds a statement by its SQL (`servedIndex`)
-            let constant = anofox_visualization::flapi::literal::rows(&p.sql).is_some();
-            assert!(
-                p.setup || constant || seen.insert(p.sql.clone()),
-                "{file} #{i}: {}",
-                p.sql
-            );
-        }
+    });
+}
+
+fn same_plan_without_data_sql(file: &str, script: &str) {
+    let skel = skeleton::script(script);
+    let (a, b) = (sql::plan(script), sql::plan(&skel));
+    assert_eq!(a.len(), b.len(), "{file}");
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        assert_eq!(shape(x), shape(y), "{file} #{i}\n{}\n{}", x.sql, y.sql);
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (i, p) in b.iter().enumerate() {
+        let words: Vec<String> = sql::lex::tokenize(&p.sql)
+            .into_iter()
+            .filter(|t| t.kind == sql::lex::TokKind::Word)
+            .map(|t| t.text(&p.sql).to_lowercase())
+            .collect();
+        assert!(
+            !words.iter().any(|w| w == "from" || w == "join"),
+            "{file} #{i}: {}",
+            p.sql
+        );
+        // the page finds a statement by its SQL (`servedIndex`)
+        let constant = anofox_visualization::flapi::literal::rows(&p.sql).is_some();
+        assert!(
+            p.setup || constant || seen.insert(p.sql.clone()),
+            "{file} #{i}: {}",
+            p.sql
+        );
     }
 }
 
