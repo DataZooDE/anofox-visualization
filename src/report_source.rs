@@ -593,12 +593,18 @@ mod tests {
             i.md
         );
 
-        // as a template it hands nothing on
-        let next = crate::report_pptx::pptx_with(&doc, Some(&deck)).unwrap();
-        let parts = unzip(&next).unwrap();
-        assert!(find(&parts).is_none());
-        assert!(!parts.iter().any(|p| p.0.starts_with("customXml/")));
-        assert!(!text_of_rels(&parts).contains("customXml"));
+        // as a template it hands nothing on, in the built-in look or another
+        let brand = include_bytes!("../tests/fixtures/report/brand.potx");
+        let branded = crate::report_pptx::pptx_with(&doc, Some(brand)).unwrap();
+        let branded = embed(&branded, md, &files, Some(&heads)).unwrap();
+        for t in [&deck, &branded] {
+            assert!(find(&unzip(t).unwrap()).is_some());
+            let next = crate::report_pptx::pptx_with(&doc, Some(t)).unwrap();
+            let parts = unzip(&next).unwrap();
+            assert!(find(&parts).is_none());
+            assert!(!parts.iter().any(|p| p.0.starts_with("customXml/")));
+            assert!(!text_of_rels(&parts).contains("customXml"));
+        }
     }
 
     fn text_of_rels(parts: &Parts) -> String {
