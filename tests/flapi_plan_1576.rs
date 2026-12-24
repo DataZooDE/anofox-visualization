@@ -4,7 +4,8 @@
 use anofox_visualization::flapi::{plan_dashboard, skeleton};
 use anofox_visualization::sql;
 use serde_json::Value as Json;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 mod common;
 
@@ -147,14 +148,19 @@ fn a_table_keeps_its_own_columns() {
     let all = panels(&p);
     assert_eq!(all[0]["kind"], "table");
     assert_eq!(all[0]["roles"]["Margin"], "MONEY");
-    assert!(!all[0]["sql"].as_str().unwrap().contains("AS t("));
+    // the title has no name: DuckDB would send its SQL text as one
+    assert!(all[0]["sql"]
+        .as_str()
+        .unwrap()
+        .ends_with(r#"AS t("No", "Margin", "c2")"#));
+    assert!(!all[1]["sql"].as_str().unwrap().contains("AS t("));
     assert_eq!(client(&p)["cols"], serde_json::json!([null, null, null]));
 }
 
 #[test]
 fn setup_comes_as_temp_objects_after_the_input_defaults() {
     let p = plan(
-        "-- @param country DE FR
+        "-- @param country [DE, FR] = DE
          CREATE TABLE IF NOT EXISTS a AS SELECT 1 AS x;
          CREATE OR REPLACE VIEW b AS SELECT * FROM a WHERE x = getvariable('n');
          CREATE TEMPORARY MACRO twice(v) AS v * 2;
@@ -180,6 +186,10 @@ fn setup_comes_as_temp_objects_after_the_input_defaults() {
             "SET VARIABLE cut = 5;",
             "SELECT setseed(0.5);",
         ]
+    );
+    assert_eq!(
+        *var(&p, "country"),
+        serde_json::json!({"name": "country", "type": "string", "default": "DE", "options": ["DE", "FR"]})
     );
     assert_eq!(
         *var(&p, "n"),
@@ -434,21 +444,18 @@ fn the_plan_runs_in_duckdb_as_flapi_runs_it() {
             x["sql"].as_str().unwrap()
         ));
     }
-    let f = std::env::temp_dir().join(format!("flapi_plan_1576_{}.sql", std::process::id()));
-    std::fs::write(&f, script).unwrap();
-    let out = Command::new("duckdb")
-        .args([
-            "-bail",
-            "-json",
-            "-init",
-            f.to_str().unwrap(),
-            "-c",
-            "SELECT 1",
-        ])
+    let mut child = Command::new("duckdb")
+        .args(["-bail", "-json"])
         .env_remove("AI_AGENT")
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    std::fs::remove_file(&f).unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(script.as_bytes()));
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap().unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let answers: Vec<&str> = text.split("\u{1}\n").collect();
     assert_eq!(

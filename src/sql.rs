@@ -1174,6 +1174,63 @@ fn item_role(item: &str, inputs_ok: bool) -> Option<(&str, Role)> {
     Some((expr, role))
 }
 
+/// One item of a statement's (first) select list, as the author wrote it.
+pub(crate) struct SelectItem {
+    /// The expression, without its alias, `::ROLE` cast and `DISTINCT`.
+    pub expr: String,
+    /// Its explicit `AS alias`.
+    pub alias: Option<String>,
+    /// The `::ROLE` it carries, canonical.
+    pub role: Option<Role>,
+}
+
+impl SelectItem {
+    /// The column's name: the alias, else that of a bare column.
+    pub fn name(&self) -> Option<String> {
+        self.alias.clone().or_else(|| lex::simple_ident(&self.expr))
+    }
+
+    pub fn is_star(&self) -> bool {
+        lex::is_star_item(&self.expr)
+    }
+}
+
+/// The items of `stmt`'s first select list (see [`rewrite`] for which casts
+/// are roles); empty for a statement that has none.
+pub(crate) fn select_items(stmt: &str) -> Vec<SelectItem> {
+    let stmt = &*normalize_role_alias(stmt);
+    if !is_query_statement(stmt) {
+        return Vec::new();
+    }
+    let Some(&(s, e)) = select_list_spans(stmt).first() else {
+        return Vec::new();
+    };
+    let split = split_top_commas(&stmt[s..e]);
+    let unambiguous: Vec<Role> = split
+        .iter()
+        .filter_map(|it| lex::trailing_cast(it.trim()))
+        .filter(|(_, tok)| !is_sql_type_token(tok))
+        .filter_map(|(_, tok)| parse_role(tok))
+        .collect();
+    let ok = inputs_ok(&unambiguous);
+    split
+        .iter()
+        .map(|it| {
+            let it = it.trim();
+            let (rest, role) = match item_role(it, ok) {
+                Some((rest, role)) => (rest, Some(role)),
+                None => (it, None),
+            };
+            let (core, alias) = trailing_alias(rest);
+            SelectItem {
+                expr: strip_leading_distinct(core.trim()).trim().to_string(),
+                alias,
+                role,
+            }
+        })
+        .collect()
+}
+
 /// The raw text of the expression behind role `want` in `stmt`'s select
 /// list(s) — before its `::ROLE` cast and any trailing `AS alias` — for
 /// lints that need to see whether a cast's *source* is a plain literal
