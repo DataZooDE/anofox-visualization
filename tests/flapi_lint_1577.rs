@@ -49,6 +49,15 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("flapi/setup", "statement 1", "init", "LOAD spatial;"),
     ("flapi/setup", "statement 1", "init", "ATTACH 'x.db' AS x;"),
     ("flapi/setup", "statement 1", "shared", "INSERT INTO other VALUES (1);"),
+    ("flapi/setup", "statement 1", "shared", "WITH w AS (SELECT 1) INSERT INTO other SELECT * FROM w;"),
+    ("flapi/setup", "statement 1", "shared", "WITH w AS (SELECT 1 AS a) DELETE FROM other USING w WHERE other.a = w.a;"),
+    ("flapi/setup", "statement 1", "shared", "CREATE TABLE t AS WITH w AS (INSERT INTO other VALUES (1) RETURNING a) SELECT * FROM w;"),
+    ("flapi/setup", "panel_1", "shared", "WITH w AS (DELETE FROM other RETURNING a) SELECT a::METRIC FROM w;"),
+    // DuckDB would name the columns after it by the wrong items: a redacted one could go out as `region`
+    ("flapi/many-columns", "panel_1", "unnest(s)", "SELECT unnest(s), region::LABEL, 1::METRIC FROM sales;"),
+    ("flapi/many-columns", "panel_1", "UNLIST", "SELECT \"UNLIST\"(s), region ::TABLE FROM sales;"),
+    ("flapi/many-columns", "panel_1", "coalesce(COLUMNS", "SELECT coalesce(COLUMNS('m.*'), 0), region::XAXIS, 1::BARCHART FROM sales;"),
+    ("flapi/many-columns", "panel_1", "(s).*", "SELECT (s).*, region::XAXIS, 1::BARCHART FROM sales;"),
     ("flapi/setup", "statement 1", "schema", "CREATE TABLE main.t AS SELECT 1 AS a;"),
     ("flapi/setup", "statement 1", "CREATE SEQUENCE", "CREATE SEQUENCE s;"),
     ("flapi/setup", "statement 1", "COPY", "COPY (SELECT 1) TO 'x.csv';"),
@@ -86,6 +95,11 @@ fn views_macros_and_table_reads_of_plain_setup_variables_are_fine() {
         "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1); DELETE FROM t WHERE a = 2;
          -- @name a
          SELECT a::METRIC FROM t;",
+        // columns that come as they are keep DuckDB's names
+        "-- @name a
+         SELECT *, unnest(s), 1 AS one ::TABLE FROM (SELECT {'a': 1} AS s);",
+        "-- @name a
+         SELECT update AS u ::TABLE, count(*) AS n FROM (SELECT 1 AS update) GROUP BY (update);",
         // a click variable without a ::SELECT_AS
         "-- @name a
          SELECT 1::METRIC WHERE getvariable('selected') = '';",

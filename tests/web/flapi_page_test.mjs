@@ -178,6 +178,27 @@ const ask = (page, panel, vars = {}, signal) => page.fetch("/api/panel", { metho
   }
 }
 
+// a variable without an input (`-- @param`): the page can't tell that its
+// answers are stale, and the page's old view doesn't go out in between
+{
+  const app = makeApp(() => ok([], ["a"]));
+  app.spec.vars.push({ name: "tenant", type: "string", default: "acme" });
+  app.state.view.vars.tenant = "acme";
+  const page = serve(app);
+  assert.equal(page.search, "");
+  const own = { region: "EU", top: 5, share: 0.5, late: false };
+  let forgot = 0;
+  const follow = () => page.onView({ tab: "First & best", vars: own }); // as followLink does, before it runs
+  page.onReady({ follow, forget: () => forgot++ });
+  page.onView({ tab: "First & best", vars: own });
+  page.applyView({ tab: "first", vars: { ...own, region: "US", tenant: "acme" }, selection: {} });
+  assert.equal(forgot, 0, "the page's own variables are in its cache's keys");
+  assert.equal(app.state.view.vars.region, "US", "the old view doesn't replace the new one");
+  assert.deepEqual(app.contexts, []);
+  page.applyView({ tab: "first", vars: { ...own, region: "US", tenant: "globex" }, selection: {} });
+  assert.equal(forgot, 1);
+}
+
 // a view that arrives while the page starts is shown when it is up
 {
   const app = makeApp(() => ok([], []));
@@ -194,7 +215,7 @@ const ask = (page, panel, vars = {}, signal) => page.fetch("/api/panel", { metho
   const src = readFileSync(new URL("../../web/app.js", import.meta.url), "utf8");
   assert.match(src, /await init\(window\.__served\?\.wasmUrl \? \{ module_or_path: window\.__served\.wasmUrl \} : undefined\)/);
   assert.match(src, /if \(!window\.__served\?\.fetch\) await loadPlugins\(/);
-  assert.equal(src.match(/localStorage\.getItem\("dp_editor_w"\)/g), null, "a sandboxed frame has no storage: reading it throws");
+  assert.equal(src.match(/localStorage\.[gs]etItem\("dp_editor_w"/g), null, "a sandboxed frame has no storage: using it throws");
   assert.equal(src.match(/[^|] fetch\("\/api\/panel"/g), null, "every panel request goes through the hook");
   const request = src.match(/^async function servedRequest\([\s\S]*?^}/m)[0];
   assert.match(request, /\(window\.__served\.fetch \|\| fetch\)\("\/api\/panel"/);

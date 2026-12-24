@@ -50,6 +50,8 @@ const REFUSED: &[&str] = &[
     // the order of equal keys, and of NULLs, is DuckDB's own
     "SELECT v AS c0 FROM (VALUES ('a', 1), ('b', 1)) t(v, o) ORDER BY o",
     "SELECT v AS c0 FROM (VALUES ('a', NULL), ('b', 1)) t(v, o) ORDER BY o",
+    // "Ä" is a column, "ä" its alias's neighbour: DuckDB folds ASCII letters only
+    "SELECT \"ä\" AS c0 FROM (VALUES ('a', 2), ('b', 1)) t(\"ä\", n) ORDER BY \"Ä\"",
     // mixed types: DuckDB casts to a common one
     "SELECT v AS c0 FROM (VALUES ('a'), (1)) t(v)",
     "SELECT v AS c0 FROM (VALUES (1, 2), (3)) t(v)",

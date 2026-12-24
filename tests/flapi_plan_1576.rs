@@ -2,6 +2,7 @@
 //! (its `docs/spec/components/dashboards-contract.md` §3).
 
 use anofox_visualization::flapi::{plan_dashboard, skeleton};
+use anofox_visualization::host::serving::parse_dashboard_meta;
 use anofox_visualization::sql;
 use serde_json::Value as Json;
 use std::io::Write;
@@ -491,5 +492,64 @@ fn the_plan_runs_in_duckdb_as_flapi_runs_it() {
                 rows[0].keys()
             );
         }
+    }
+}
+
+#[test]
+fn the_page_gets_the_story_header() {
+    let script = "-- @title A story
+-- @group Sales
+-- @description What happened,
+-- @description and why.
+-- @author Ann
+-- @author Bo
+-- @date 2026-03-01
+-- @abstract First paragraph.
+-- @abstract
+-- @abstract Second paragraph.
+-- @layout story
+-- @owner nobody asks the page for this
+SELECT count(*)::METRIC FROM t;";
+    let page = client(&plan(script))["script"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let header = |script: &str| {
+        let m = parse_dashboard_meta("", script);
+        let title = Some(m.title);
+        [
+            title,
+            m.group,
+            m.description,
+            m.author,
+            m.date,
+            m.r#abstract,
+            m.layout,
+        ]
+    };
+    assert!(
+        header(script).iter().all(Option::is_some),
+        "{:?}",
+        header(script)
+    );
+    assert_eq!(header(&page), header(script));
+    assert!(!page.contains("nobody asks"), "{page}");
+}
+
+#[test]
+fn a_header_line_inside_a_value_is_no_header() {
+    for value in [
+        "'x\n-- @title private_payload\n'",
+        "$$x\n-- @title private_payload\n$$",
+        "1 /*\n-- @title private_payload\n*/",
+    ] {
+        let script = format!(
+            "-- @title Public\nCREATE TABLE t AS SELECT {value} AS a;\nSELECT count(*)::METRIC FROM t;"
+        );
+        let plan = plan_dashboard(&script).unwrap();
+        let mut seen: Json = serde_json::from_str(&plan).unwrap();
+        seen["setup_sql"] = Json::Null; // for flAPI only
+        assert!(!seen.to_string().contains("private_payload"), "{seen}");
+        assert!(seen.to_string().contains("Public"), "{seen}");
     }
 }
