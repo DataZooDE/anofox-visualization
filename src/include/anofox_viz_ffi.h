@@ -22,6 +22,16 @@ void anofox_viz_free(char *p);
  * the answer is SQL NULL. */
 int anofox_viz_plan_dashboard(const char *script, size_t len, char **out);
 int anofox_viz_lint_dashboard(const char *script, size_t len, char **out);
+/* anofox_render_dashboard_svg(script, tab, view) (#1578). `query` runs one SQL
+ * text in the caller's database `db`, hands its answer
+ * ({"types": {"c0": "BIGINT"}, "rows": [{"c0": 1}]}) or its error message to
+ * `answer`, which copies it, and returns ANOFOX_VIZ_OK or ANOFOX_VIZ_ERROR. It
+ * runs on this thread and must not throw. */
+typedef void (*anofox_viz_answer_fn)(void *sink, const char *text, size_t len);
+typedef int (*anofox_viz_query_fn)(void *db, const char *sql, size_t len, anofox_viz_answer_fn answer, void *sink);
+int anofox_viz_render_dashboard_svg(const char *script, size_t script_len, const char *tab, size_t tab_len,
+                                    const char *view, size_t view_len, anofox_viz_query_fn query, void *db,
+                                    char **out);
 /* This build's release version (anofox_visualization_version()). Static. */
 const char *anofox_viz_version(void);
 /* The bundled SQL macros (single source: src/macros.rs). All returned strings

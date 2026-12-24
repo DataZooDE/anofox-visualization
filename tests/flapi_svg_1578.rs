@@ -3,7 +3,7 @@
 //! choices and without the columns flAPI redacts. The database is a mock here;
 //! `test/sql/flapi_dashboard.test` runs it in DuckDB.
 
-use anofox_visualization::flapi::svg::render_dashboard_svg;
+use anofox_visualization::flapi::{literal, svg::render_dashboard_svg};
 use serde_json::json;
 
 const SCRIPT: &str = "
@@ -39,21 +39,15 @@ fn render_with(
     (svg, log)
 }
 
+/// Two bars; a constant statement has its own rows, as in a database.
 fn bars(sql: &str) -> Result<String, String> {
-    let title = sql
-        .split("'")
-        .nth(1)
-        .filter(|_| sql.contains("c2"))
-        .unwrap_or("");
-    let rows = if sql.contains("(VALUES ('EU'), ('US'))") {
-        json!([{"region": "EU"}, {"region": "US"}])
-    } else {
-        json!([{"c0": "a", "c1": 1, "c2": title}, {"c0": "b", "c1": 2, "c2": title}])
+    let title = sql.split('\'').nth(1).unwrap_or("");
+    let rows = match literal::rows(sql) {
+        Some(rows) => json!(rows),
+        None => json!([{"c0": "a", "c1": 1, "c2": title}, {"c0": "b", "c1": 2, "c2": title}]),
     };
-    Ok(
-        json!({"types": {"c0": "VARCHAR", "c1": "BIGINT", "c2": "VARCHAR"}, "rows": rows})
-            .to_string(),
-    )
+    let types = json!({"c0": "VARCHAR", "c1": "BIGINT", "c2": "VARCHAR"});
+    Ok(json!({"types": types, "rows": rows}).to_string())
 }
 
 fn render(tab: &str, view: &str) -> (String, Vec<String>) {

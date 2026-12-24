@@ -23,6 +23,7 @@
 pub mod literal;
 pub mod setup;
 pub mod skeleton;
+pub mod svg;
 
 use crate::host::serving::{parse_dashboard_meta, quote_ident, set_variable, sql_string_literal};
 use crate::sql::deps::{self, Deps};

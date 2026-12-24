@@ -8,7 +8,7 @@
 //! `catch_unwind` (the crate is built with the default `panic = "unwind"`).
 
 use std::ffi::CString;
-use std::os::raw::c_char;
+use std::os::raw::{c_char, c_void};
 
 /// Status codes returned by [`anofox_viz_render`].
 pub const ANOFOX_VIZ_OK: i32 = 0;
@@ -128,6 +128,78 @@ pub unsafe extern "C" fn anofox_viz_lint_dashboard(
 ) -> i32 {
     text_function(script, len, out, |s| {
         Ok(anofox_visualization::flapi::lint_dashboard(s))
+    })
+}
+
+/// Takes the text of an answer (or error) from [`QueryFn`]; copies it.
+pub type AnswerFn = unsafe extern "C" fn(sink: *mut c_void, text: *const c_char, len: usize);
+
+/// The caller's database: runs `sql`, hands the answer (see
+/// `anofox_visualization::flapi::svg::Run`) or the error message to `answer`,
+/// and returns [`ANOFOX_VIZ_OK`] or [`ANOFOX_VIZ_ERROR`]. Must not unwind.
+pub type QueryFn = unsafe extern "C" fn(
+    db: *mut c_void,
+    sql: *const c_char,
+    len: usize,
+    answer: AnswerFn,
+    sink: *mut c_void,
+) -> i32;
+
+unsafe extern "C" fn take_answer(sink: *mut c_void, text: *const c_char, len: usize) {
+    let bytes = if text.is_null() || len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(text as *const u8, len)
+    };
+    *(sink as *mut String) = String::from_utf8_lossy(bytes).into_owned();
+}
+
+/// `anofox_render_dashboard_svg(script, tab, view)` (#1578), with the caller's
+/// database behind `query`.
+///
+/// # Safety
+/// `script`, `tab`, `view` and `out` as in [`anofox_viz_render`]; `query` is
+/// called with `db` on this thread, during this call only.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn anofox_viz_render_dashboard_svg(
+    script: *const c_char,
+    script_len: usize,
+    tab: *const c_char,
+    tab_len: usize,
+    view: *const c_char,
+    view_len: usize,
+    query: QueryFn,
+    db: *mut c_void,
+    out: *mut *mut c_char,
+) -> i32 {
+    let text = |p: *const c_char, len: usize| -> Result<&str, String> {
+        if p.is_null() || len == 0 {
+            return Ok("");
+        }
+        std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, len))
+            .map_err(|_| "the tab or view is not valid UTF-8".to_string())
+    };
+    text_function(script, script_len, out, |script| {
+        let mut run = |sql: &str| {
+            let mut answer = String::new();
+            let sink = &mut answer as *mut String as *mut c_void;
+            let rc = query(
+                db,
+                sql.as_ptr() as *const c_char,
+                sql.len(),
+                take_answer,
+                sink,
+            );
+            if rc == ANOFOX_VIZ_OK {
+                Ok(answer)
+            } else {
+                Err(answer)
+            }
+        };
+        let (tab, view) = (text(tab, tab_len)?, text(view, view_len)?);
+        anofox_visualization::flapi::svg::render_dashboard_svg(script, tab, view, &mut run)
+            .map(Some)
     })
 }
 
