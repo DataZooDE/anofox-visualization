@@ -251,6 +251,39 @@ mod tests {
     }
 
     #[test]
+    fn dashboard_functions() {
+        type Call = unsafe extern "C" fn(*const c_char, usize, *mut *mut c_char) -> i32;
+        let run = |f: Call, script: &[u8]| {
+            let mut out: *mut c_char = std::ptr::null_mut();
+            let rc = unsafe { f(script.as_ptr() as *const c_char, script.len(), &mut out) };
+            let s = (!out.is_null()).then(|| {
+                unsafe { CStr::from_ptr(out) }
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            unsafe { anofox_viz_free(out) };
+            (rc, s.unwrap_or_default())
+        };
+        let ok = b"-- @name a\nSELECT 1::METRIC;";
+        let (rc, plan) = run(anofox_viz_plan_dashboard, ok);
+        assert_eq!(rc, ANOFOX_VIZ_OK);
+        assert!(plan.contains("\"version\":\"1\""), "{plan}");
+        // nothing found: SQL NULL
+        assert_eq!(
+            run(anofox_viz_lint_dashboard, ok),
+            (ANOFOX_VIZ_NULL, String::new())
+        );
+        let (rc, e) = run(anofox_viz_plan_dashboard, b"LOAD spatial;");
+        assert_eq!(rc, ANOFOX_VIZ_ERROR);
+        assert!(e.contains("init"), "{e}");
+        let (rc, e) = run(anofox_viz_lint_dashboard, b"\xff\xfe");
+        assert_eq!(rc, ANOFOX_VIZ_ERROR);
+        assert!(e.contains("UTF-8"), "{e}");
+        let v = unsafe { CStr::from_ptr(anofox_viz_version()) };
+        assert_eq!(v.to_str().unwrap(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
     fn macro_table() {
         let n = anofox_viz_macro_count();
         assert_eq!(n, anofox_visualization::macros::MACROS.len());

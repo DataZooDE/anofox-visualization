@@ -51,9 +51,8 @@ pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
             as_is()
         };
     }
-    let target = if word(0, "insert") && word(1, "into") {
-        Some(2)
-    } else if word(0, "delete") && word(1, "from") {
+    let target = if (word(0, "insert") && word(1, "into")) || (word(0, "delete") && word(1, "from"))
+    {
         Some(2)
     } else if word(0, "update") {
         Some(1)

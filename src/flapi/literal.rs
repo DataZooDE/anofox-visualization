@@ -58,7 +58,7 @@ pub fn rows(sql: &str) -> Option<Vec<Map<String, Json>>> {
             rows: vec![Vec::new()],
         }
     };
-    let mut out: Vec<(Vec<Cell>, usize)> = Vec::new();
+    let mut out: Vec<Row> = Vec::new();
     for (n, row) in table.rows.iter().enumerate() {
         let cells: Option<Vec<Cell>> = items.iter().map(|i| table.eval(&i.expr, row)).collect();
         out.push((cells?, n));
@@ -86,6 +86,9 @@ pub fn rows(sql: &str) -> Option<Vec<Map<String, Json>>> {
         })
         .collect()
 }
+
+/// A result row: its cells and the `VALUES` row it comes from.
+type Row = (Vec<Cell>, usize);
 
 struct Item {
     expr: Expr,
@@ -136,13 +139,8 @@ enum Key {
 
 /// Sort by keys that order the rows completely; `None` when two rows tie or
 /// a key is NULL (their order is DuckDB's own business).
-fn sort(
-    rows: &mut [(Vec<Cell>, usize)],
-    items: &[Item],
-    table: &Table,
-    keys: &[(Key, bool)],
-) -> Option<()> {
-    let mut keyed: Vec<(Vec<Cell>, (Vec<Cell>, usize))> = Vec::new();
+fn sort(rows: &mut [Row], items: &[Item], table: &Table, keys: &[(Key, bool)]) -> Option<()> {
+    let mut keyed: Vec<(Vec<Cell>, Row)> = Vec::new();
     for (cells, n) in rows.iter() {
         let mut k = Vec::new();
         for (key, _) in keys {

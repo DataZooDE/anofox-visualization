@@ -1,0 +1,65 @@
+# name: test/sql/flapi_dashboard.test
+# description: The functions flAPI calls to serve a dashboard (#1576, #1577)
+# group: [anofox_visualization]
+
+require anofox_visualization
+
+require json
+
+statement ok
+LOAD anofox_visualization
+
+# The renderer bundle's manifest.json must name the same version.
+query I
+SELECT regexp_full_match(anofox_visualization_version(), '20[0-9]{2}\.[0-9]+\.[0-9]+');
+----
+true
+
+# flAPI prepares each call with one parameter.
+statement ok
+PREPARE plan AS SELECT anofox_plan_dashboard(?) AS p;
+
+statement ok
+PREPARE lint AS SELECT anofox_lint_dashboard(?) AS l;
+
+statement ok
+CREATE TEMP TABLE plans AS SELECT anofox_plan_dashboard('
+-- @name by_region
+SELECT region::XAXIS, amount::BARCHART FROM (VALUES (''EU'', 1), (''US'', 2)) t(region, amount);
+SELECT v AS strategy ::BUTTONS FROM (VALUES (''a''), (''b'')) t(v);
+') AS p;
+
+query TTT
+SELECT p->>'$.version', p->>'$.tabs[0].panels[0].name', p->>'$.vars[0].default' FROM plans;
+----
+1	by_region	a
+
+# clean: NULL; a finding: a JSON array
+query I
+EXECUTE lint('-- @name a
+SELECT 1::METRIC;');
+----
+NULL
+
+query TT
+SELECT l->>'$[0].severity', l->>'$[0].panel'
+FROM (SELECT anofox_lint_dashboard('SELECT 1::METRIC;') AS l);
+----
+warning	panel_1
+
+query II
+SELECT anofox_plan_dashboard(NULL), anofox_lint_dashboard(NULL);
+----
+NULL	NULL
+
+# what flAPI can't serve isn't planned
+statement error
+EXECUTE plan('CREATE TABLE t AS SELECT 1 AS region; SELECT region ::DROPDOWN FROM t;');
+----
+the input `region` takes its values from a query
+
+# a script per row, not one answer for all
+query I
+SELECT count(DISTINCT anofox_plan_dashboard('SELECT ' || i || '::METRIC;')) FROM range(5) r(i);
+----
+5
