@@ -110,10 +110,12 @@ fn dashboards() -> Vec<(String, String)> {
     out
 }
 
-/// Numbers compare by value (DuckDB prints `2.0`, the evaluator `2`).
+/// Numbers compare by value: DuckDB prints `2.0` where the evaluator has `2`,
+/// and its 2.0 CLI prints a DECIMAL as a string.
 fn same(a: &Json, b: &Json) -> bool {
     match (a, b) {
         (Json::Number(x), Json::Number(y)) => x.as_f64() == y.as_f64(),
+        (Json::Number(x), Json::String(y)) => x.as_f64() == y.parse().ok(),
         (Json::Array(x), Json::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
         }
