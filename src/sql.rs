@@ -100,6 +100,10 @@ pub struct Panel {
     /// the part is an appendix, which a typeset document (PDF, slides)
     /// doesn't number. See [`appendix_line`].
     pub appendix: bool,
+    /// A `-- @editable` line above the statement (#1604, a report's
+    /// `#| editable: true`): in PowerPoint its chart is a native one, with
+    /// its data, if it can be. See [`editable_line`].
+    pub editable: bool,
     /// `-- @notes <text>` lines in the statement (#1506 P3): a report's
     /// `::: notes`, the speaker notes of the slide the statement is on
     /// (lines joined by `\n`). See [`notes_lines`].
@@ -380,6 +384,13 @@ pub fn appendix_line(raw: &str) -> bool {
         .any(|rest| rest.trim().is_empty())
 }
 
+/// Whether a statement has a `-- @editable` line (#1604).
+pub fn editable_line(raw: &str) -> bool {
+    raw.lines()
+        .filter_map(|l| l.trim().strip_prefix("--"))
+        .any(|l| l.trim() == "@editable")
+}
+
 /// The `-- @notes` lines of a statement (#1506 P3), joined by `\n` (an
 /// empty one is a paragraph break); `None` without any.
 pub fn notes_lines(raw: &str) -> Option<String> {
@@ -415,6 +426,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
             let name = name::parse(&raw);
             let materialize = materialize::parse(&raw);
             let appendix = appendix_line(&raw);
+            let editable = editable_line(&raw);
             let notes = notes_lines(&raw);
             let slide = slide_line(&raw);
             let clean = strip_comments(&raw);
@@ -457,6 +469,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     name,
                     materialize,
                     appendix,
+                    editable,
                     notes: notes.clone(),
                     slide: slide.clone(),
                     tab_requires: Vec::new(),
@@ -480,6 +493,7 @@ fn plan_statements(script: &str) -> Vec<Panel> {
                     name,
                     materialize,
                     appendix,
+                    editable,
                     notes: notes.clone(),
                     slide: slide.clone(),
                     tab_requires: Vec::new(),

@@ -77,6 +77,13 @@ enum Item {
         /// its box's number on the slide
         sid: String,
     },
+    /// A native chart (#1604): its chunk, its description.
+    Chart {
+        rect: (f64, f64, f64, f64),
+        sql: String,
+        alt: String,
+        caption: Option<String>,
+    },
     Table {
         rect: (f64, f64, f64, f64),
         md: String,
@@ -126,6 +133,7 @@ impl Item {
             | Item::Picture { rect, .. }
             | Item::Card { rect, .. }
             | Item::Table { rect, .. }
+            | Item::Chart { rect, .. }
             | Item::Box { rect } => *rect,
         }
     }
@@ -492,7 +500,7 @@ fn import_from(
             report.insert(
                 0,
                 format!(
-                    "{} {}: new or changed in PowerPoint — read from the slide, a chart as a picture; the report as it was is in source.md",
+                    "{} {}: new or changed in PowerPoint — read from the slide, a chart as a picture or, an editable one, with its numbers; the report as it was is in source.md",
                     if read.len() == 1 { "slide" } else { "slides" },
                     slides.join(", ")
                 ),
@@ -556,6 +564,38 @@ impl Deck {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The chunk of a graphic frame's native chart (#1606); what can't come
+    /// back is reported.
+    fn chart(&mut self, el: &str, part: &str, n: usize) -> Option<String> {
+        let id = start_tag(el, "c:chart").and_then(|t| attr(t, "r:id"))?;
+        let file = self.rels(part).into_iter().find(|r| r.0 == id)?.1;
+        let Some(xml) = self.text(&file) else {
+            self.report.push(format!(
+                "slide {n}: a chart — left out: its part is missing"
+            ));
+            return None;
+        };
+        let colours = self.theme(part);
+        let accent = |s: &str| colours.iter().find(|c| c.0 == s).map(|c| c.1.clone());
+        match crate::native_chart::from_xml(&xml, &accent) {
+            Ok(c) => {
+                if !c.lost.is_empty() {
+                    self.report.push(format!(
+                        "slide {n}: a chart came back without {}",
+                        c.lost.join(", ")
+                    ));
+                }
+                Some(c.sql)
+            }
+            Err(why) => {
+                self.report.push(format!(
+                    "slide {n}: {why} — left out; make it a chart from data"
+                ));
+                None
+            }
+        }
     }
 
     /// Notes that slide `n` lost `count` of `kind`.
@@ -1025,7 +1065,18 @@ impl Deck {
                             rect,
                             md: table_md(el),
                         });
-                    } else {
+                    } else if let Some(c) = self.chart(el, part, n) {
+                        let alt = start_tag(el, "p:cNvPr")
+                            .and_then(|t| attr(t, "descr"))
+                            .map(unescape)
+                            .unwrap_or_default();
+                        out.push(Item::Chart {
+                            rect,
+                            sql: c,
+                            alt,
+                            caption: None,
+                        });
+                    } else if !el.contains("<c:chart ") {
                         self.report.push(format!(
                             "slide {n}: a chart or diagram (graphic frame) — left out; make it a chart from data"
                         ));
@@ -1622,6 +1673,7 @@ impl Deck {
                     }
                     Item::Picture { .. } => "a picture".into(),
                     Item::Table { .. } => "a table".into(),
+                    Item::Chart { .. } => "a chart".into(),
                     Item::Card { .. } => "a card".into(),
                     Item::Box { .. } => "a filled box".into(),
                 };
@@ -1889,6 +1941,14 @@ impl Deck {
                         body.push(paras_md_at(paras, body_pt));
                     }
                 }
+                Item::Chart { sql, caption, .. } => {
+                    flush_pictures(&mut body, &mut pictures_in_text);
+                    let cap = caption
+                        .as_ref()
+                        .map(|c| format!("#| fig-cap: {c}\n"))
+                        .unwrap_or_default();
+                    body.push(format!("```{{sql}}\n#| editable: true\n{cap}{sql}\n```"));
+                }
                 Item::Table { md, .. } => {
                     flush_pictures(&mut body, &mut pictures_in_text);
                     body.push(md.clone());
@@ -2034,7 +2094,7 @@ fn without_captions(items: Vec<Item>) -> Vec<Item> {
             return false;
         };
         items.iter().any(|p| {
-            matches!(p, Item::Picture { rect, alt, .. }
+            matches!(p, Item::Picture { rect, alt, .. } | Item::Chart { rect, alt, .. }
                 if alt.trim() == line
                     && (r.1 - rect.1 - rect.3).abs() < 0.3
                     && r.0 < rect.0 + rect.2
@@ -2042,10 +2102,32 @@ fn without_captions(items: Vec<Item>) -> Vec<Item> {
         })
     };
     let keep: Vec<bool> = items.iter().map(|i| !same(i)).collect();
+    // (a chart's caption is no alt text: its chunk says it)
+    let said: Vec<String> = items
+        .iter()
+        .zip(&keep)
+        .filter(|(_, k)| !**k)
+        .filter_map(|(i, _)| match i {
+            Item::Text { paras, .. } => {
+                paras.iter().map(|p| p.plain.trim()).find(|t| !t.is_empty())
+            }
+            _ => None,
+        })
+        .map(str::to_string)
+        .collect();
     let mut keep = keep.into_iter();
     items
         .into_iter()
         .filter(|_| keep.next().unwrap_or(true))
+        .map(|i| match i {
+            Item::Chart { rect, sql, alt, .. } => Item::Chart {
+                caption: said.contains(&alt.trim().to_string()).then(|| alt.clone()),
+                rect,
+                sql,
+                alt,
+            },
+            i => i,
+        })
         .collect()
 }
 
@@ -2354,9 +2436,12 @@ fn card_of(el: &str, children: &[Item], rect: (f64, f64, f64, f64)) -> Option<It
     if !boxed
         || small
         || texts.is_empty()
-        || children
-            .iter()
-            .any(|c| matches!(c, Item::Card { .. } | Item::Table { .. }))
+        || children.iter().any(|c| {
+            matches!(
+                c,
+                Item::Card { .. } | Item::Table { .. } | Item::Chart { .. }
+            )
+        })
     {
         return None;
     }

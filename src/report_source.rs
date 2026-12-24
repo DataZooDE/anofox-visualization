@@ -137,6 +137,13 @@ pub(crate) fn fingerprint(parts: &Parts, part: &str) -> String {
                 h = hash(h, crate::report_import::unescape(&xml[end..to]).as_bytes());
                 at = to;
             }
+            // a chart is its part, and what its data says (#1604)
+            "c:chart" => {
+                let to = attr(tag, "r:id").and_then(|id| rels.iter().find(|r| r.0 == id));
+                if let Some(xml) = to.and_then(|(_, to)| text(parts, to)) {
+                    h = hash(h, crate::native_chart::print(&xml).as_bytes());
+                }
+            }
             "a:blip" | "a:hlinkClick" => {
                 let id = attr(tag, "r:embed").or_else(|| attr(tag, "r:id"));
                 let to = id.and_then(|id| rels.iter().find(|r| r.0 == id));
