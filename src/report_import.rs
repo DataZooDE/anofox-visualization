@@ -48,8 +48,10 @@ enum Item {
         ph: Option<String>,
         idx: Option<String>,
         paras: Vec<Para>,
-        /// on a drawn shape (a box), not in a bare text box
-        boxed: bool,
+        /// the shape it is drawn on (a box), not a bare text box
+        look: Option<BoxLook>,
+        /// its number on the slide, for the connectors glued to it
+        sid: String,
     },
     Picture {
         rect: (f64, f64, f64, f64),
@@ -64,6 +66,9 @@ enum Item {
         text: Vec<Para>,
         picture: Option<String>,
         title_color: Option<String>,
+        icon: Option<String>,
+        /// its box's number on the slide
+        sid: String,
     },
     Table {
         rect: (f64, f64, f64, f64),
@@ -71,6 +76,40 @@ enum Item {
     },
     /// a filled shape without text: a box drawn behind text boxes (a callout)
     Box { rect: (f64, f64, f64, f64) },
+}
+
+/// A drawn shape's look, in the words of a `::: {.box}` (#1597).
+#[derive(Clone, Debug, Default)]
+struct BoxLook {
+    /// its name, when it can be the box's id
+    name: Option<String>,
+    kind: &'static str,
+    /// a colour, or `none`
+    fill: String,
+    line: Option<String>,
+    color: Option<String>,
+    align: &'static str,
+    icon: Option<String>,
+    /// its place in the drawing order
+    z: usize,
+    /// a callout of ours, by its bar: `note`, `warning`, `tip`
+    callout: Option<&'static str>,
+}
+
+/// A shape an arrow can join: its number on the slide, its id, its place.
+type Known = (String, String, (f64, f64, f64, f64));
+
+/// A connector: the shapes it is glued to (their numbers), else its ends.
+#[derive(Clone, Debug)]
+struct Connector {
+    from: Option<String>,
+    to: Option<String>,
+    start: (f64, f64),
+    end: (f64, f64),
+    color: Option<String>,
+    dashed: bool,
+    /// a head at its start, at its end
+    heads: (bool, bool),
 }
 
 impl Item {
@@ -93,6 +132,11 @@ struct Deck {
     report: Vec<String>,
     /// what was left out (#1597): kind, slide, how often
     lost: Vec<(Loss, usize, usize)>,
+    /// the current slide's connectors, and its shapes so far
+    connectors: Vec<Connector>,
+    drawn: usize,
+    /// the box ids given so far (one deck, one name each)
+    ids: Vec<String>,
 }
 
 /// Something a slide has that the Markdown deck does not (#1597): one, many,
@@ -101,7 +145,22 @@ type Loss = (&'static str, &'static str, &'static str);
 const LINE: Loss = (
     "line or arrow",
     "lines or arrows",
-    "left out; join boxes with []{.arrow from=a to=b}",
+    "left out (joined to no box); join boxes with []{.arrow from=a to=b}",
+);
+const HEADS: Loss = (
+    "line without one arrow head",
+    "lines without one arrow head",
+    "drawn as an arrow from its start to its end",
+);
+const FORM: Loss = (
+    "shape of another form",
+    "shapes of another form",
+    "drawn as the nearest of rect, round, ellipse and diamond",
+);
+const PAINT: Loss = (
+    "gradient, pattern or picture fill",
+    "gradient, pattern or picture fills",
+    "one colour instead",
 );
 const SHAPE: Loss = (
     "shape without text",
@@ -109,9 +168,14 @@ const SHAPE: Loss = (
     "left out; draw it as a ::: {.box}, or put it in the layout",
 );
 const BOX: Loss = (
-    "box",
-    "boxes",
-    "the text is kept, not the shape, colour or place; make it a ::: {.box}",
+    "box as large as the slide",
+    "boxes as large as the slide",
+    "the text is kept, not the shape or colour",
+);
+const CARD: Loss = (
+    "group of a box and text",
+    "groups of a box and text",
+    "a card, in the template's look",
 );
 const PLACE: Loss = (
     "text box with its own place",
@@ -258,6 +322,9 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
         assets: Vec::new(),
         report: Vec::new(),
         lost: Vec::new(),
+        connectors: Vec::new(),
+        drawn: 0,
+        ids: Vec::new(),
     };
     let mut md = String::new();
     let mut front: Option<String> = None;
@@ -276,6 +343,8 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
             .find(|(from, _)| from.trim().eq_ignore_ascii_case(layout.trim()))
             .map_or(layout, |(_, to)| to.trim().to_string());
         d.slide_losses(&xml, part, n);
+        d.connectors.clear();
+        d.drawn = 0;
         let items = d.items(&xml, part, n);
         // #1537: a large title alone (and a lead line) is a section slide
         // a slide named in the map (`#3 = Section Header`, as `--lift`
@@ -451,6 +520,182 @@ impl Deck {
         out
     }
 
+    /// The theme's colours by name (`accent1` → RRGGBB), of the slide's
+    /// master.
+    fn theme(&self, slide: &str) -> Vec<(String, String)> {
+        let of = |part: &str, dir: &str| {
+            self.rels(part)
+                .into_iter()
+                .map(|(_, p)| p)
+                .find(|p| p.contains(dir))
+        };
+        let xml = of(slide, "slideLayouts/")
+            .and_then(|l| of(&l, "slideMasters/"))
+            .and_then(|m| of(&m, "theme/"))
+            .and_then(|t| self.text(&t))
+            .unwrap_or_default();
+        let scheme = element_at(&xml, "a:clrScheme", 0).map_or("", |(a, b)| &xml[a..b]);
+        // this program's own look: its other names, too
+        let ours = scheme.starts_with("<a:clrScheme name=\"Report\"");
+        let own = [("card", "lt2"), ("muted", "accent2"), ("heading", "dk2")];
+        [
+            ("tx1", "dk1"),
+            ("bg1", "lt1"),
+            ("tx2", "dk2"),
+            ("bg2", "lt2"),
+            ("accent1", "accent1"),
+            ("accent2", "accent2"),
+            ("accent3", "accent3"),
+            ("accent4", "accent4"),
+            ("accent5", "accent5"),
+            ("accent6", "accent6"),
+        ]
+        .iter()
+        .chain(own.iter().filter(|_| ours))
+        .filter_map(|(name, tag)| {
+            let (a, b) = element_at(scheme, &format!("a:{tag}"), 0)?;
+            let el = &scheme[a..b];
+            let v = start_tag(el, "a:srgbClr")
+                .and_then(|t| attr(t, "val"))
+                .or_else(|| start_tag(el, "a:sysClr").and_then(|t| attr(t, "lastClr")))?;
+            Some((name.to_string(), v.to_ascii_uppercase()))
+        })
+        .collect()
+    }
+
+    /// The look of a shape with text, `None` for a bare text box.
+    fn box_look(
+        &mut self,
+        el: &str,
+        sp_pr: &str,
+        theme: &[(String, String)],
+        n: usize,
+    ) -> Option<BoxLook> {
+        let ln = element_at(sp_pr, "a:ln", 0);
+        let own = ln.map_or(sp_pr, |(a, _)| &sp_pr[..a]);
+        let ln = ln.map_or("", |(a, b)| &sp_pr[a..b]);
+        let style = element_at(el, "p:style", 0).map_or("", |(a, b)| &el[a..b]);
+        // a style's part, when it is on (idx 0 is none)
+        let styled = |tag: &str| {
+            let (a, b) = element_at(style, tag, 0)?;
+            let x = &style[a..b];
+            (attr(start_tag(x, tag)?, "idx") != Some("0"))
+                .then(|| colour_of(x, theme))
+                .flatten()
+        };
+        let solid = |x: &str| {
+            let (a, b) = element_at(x, "a:solidFill", 0)?;
+            colour_of(&x[a..b], theme)
+        };
+        let paint = ["<a:gradFill", "<a:blipFill", "<a:pattFill"]
+            .iter()
+            .find_map(|t| own.find(t));
+        let fill = if own.contains("<a:noFill") {
+            None
+        } else if let Some(at) = paint {
+            self.lose(PAINT, n, 1);
+            colour_of(&own[at..], theme).or_else(|| Some("card".into()))
+        } else {
+            solid(own).or_else(|| styled("a:fillRef"))
+        };
+        let line = if ln.contains("<a:noFill") {
+            None
+        } else {
+            solid(ln).or_else(|| styled("a:lnRef"))
+        };
+        let geom = start_tag(sp_pr, "a:prstGeom")
+            .and_then(|t| attr(t, "prst"))
+            .unwrap_or(if sp_pr.contains("<a:custGeom") {
+                "custom"
+            } else {
+                "rect"
+            });
+        let kind = match geom {
+            "rect" | "flowChartProcess" => "rect",
+            "roundRect" | "flowChartAlternateProcess" | "flowChartTerminator" => "round",
+            "ellipse" | "flowChartConnector" => "ellipse",
+            "diamond" | "flowChartDecision" => "diamond",
+            _ => "",
+        };
+        if fill.is_none() && line.is_none() {
+            // without a paint its form can't be seen
+            return None;
+        }
+        if kind.is_empty() {
+            self.lose(FORM, n, 1);
+        }
+        let kind = match kind {
+            "" if geom.starts_with("round") || geom.starts_with("snip") => "round",
+            "" => "rect",
+            k => k,
+        };
+        let run = element_at(el, "a:rPr", 0).map_or("", |(a, b)| &el[a..b]);
+        let name = start_tag(el, "p:cNvPr")
+            .and_then(|t| attr(t, "name"))
+            .filter(|n| {
+                n.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                    && n.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+            })
+            .map(str::to_string);
+        Some(BoxLook {
+            name,
+            kind,
+            fill: fill.unwrap_or_else(|| "none".into()),
+            line,
+            color: solid(run).or_else(|| {
+                let (a, b) = element_at(style, "a:fontRef", 0)?;
+                colour_of(&style[a..b], theme)
+            }),
+            align: align_of(el),
+            icon: None,
+            z: self.drawn,
+            callout: None,
+        })
+    }
+
+    /// A connector's ends, colour, dash and heads.
+    fn connector(el: &str, rect: (f64, f64, f64, f64), theme: &[(String, String)]) -> Connector {
+        let glued = |tag: &str| {
+            start_tag(el, tag)
+                .and_then(|t| attr(t, "id"))
+                .map(str::to_string)
+        };
+        let flip = |k: &str| {
+            start_tag(el, "a:xfrm")
+                .and_then(|t| attr(t, k))
+                .is_some_and(|v| v == "1" || v == "true")
+        };
+        let (x, y, w, h) = rect;
+        let xs = if flip("flipH") {
+            (x + w, x)
+        } else {
+            (x, x + w)
+        };
+        let ys = if flip("flipV") {
+            (y + h, y)
+        } else {
+            (y, y + h)
+        };
+        let ln = element_at(el, "a:ln", 0).map_or("", |(a, b)| &el[a..b]);
+        let head = |tag: &str| {
+            start_tag(ln, tag)
+                .and_then(|t| attr(t, "type"))
+                .is_some_and(|t| t != "none")
+        };
+        Connector {
+            from: glued("a:stCxn"),
+            to: glued("a:endCxn"),
+            start: (xs.0, ys.0),
+            end: (xs.1, ys.1),
+            color: element_at(ln, "a:solidFill", 0).and_then(|(a, b)| colour_of(&ln[a..b], theme)),
+            dashed: start_tag(ln, "a:prstDash")
+                .and_then(|t| attr(t, "val"))
+                .is_some_and(|v| v != "solid"),
+            heads: (head("a:headEnd"), head("a:tailEnd")),
+        }
+    }
+
     fn layout_name(&self, slide: &str) -> String {
         self.rels(slide)
             .into_iter()
@@ -486,6 +731,7 @@ impl Deck {
     fn tree_items(&mut self, tree: &str, part: &str, n: usize, map: Option<GroupMap>) -> Vec<Item> {
         let mut out = Vec::new();
         let mut from = 0;
+        let theme = self.theme(part);
         loop {
             // the next direct child: sp, pic, grpSp or graphicFrame
             let next = ["p:sp", "p:pic", "p:grpSp", "p:graphicFrame", "p:cxnSp"]
@@ -495,6 +741,7 @@ impl Deck {
             let Some((a, b, tag)) = next else { break };
             from = b;
             let el = &tree[a..b];
+            self.drawn += 1;
             let ph = (tag == "p:sp" || tag == "p:pic")
                 .then(|| start_tag(el, "p:ph"))
                 .flatten();
@@ -551,16 +798,31 @@ impl Deck {
                     if is_page_number(&plain) {
                         continue;
                     }
-                    // text on a shape: the text comes over, not the look
-                    let look = ["<a:solidFill>", "<a:gradFill", "<a:blipFill", "<a:pattFill"]
-                        .iter()
-                        .any(|f| sp_pr.contains(f))
-                        || start_tag(sp_pr, "a:prstGeom")
-                            .and_then(|t| attr(t, "prst"))
-                            .is_some_and(|g| g != "rect")
-                        || sp_pr.contains("<a:custGeom");
-                    if ph.is_none() && look {
+                    // text on a shape: a box
+                    let mut look = match ph {
+                        None => self.box_look(el, sp_pr, &theme, n),
+                        Some(_) => None,
+                    };
+                    if look.is_some() && rect.2 * rect.3 > self.w * self.h * 0.7 {
                         self.lose(BOX, n, 1);
+                        look = None;
+                    }
+                    // a callout of ours: a tinted text box, then its bar
+                    if let Some(l) = look.as_mut().filter(|_| el.contains("txBox=\"1\"")) {
+                        let next = nested_at(tree, "p:sp", from).map(|(a, b)| &tree[a..b]);
+                        if let Some(bar) = next.filter(|x| {
+                            start_tag(x, "p:cNvPr")
+                                .and_then(|t| attr(t, "name"))
+                                .is_some_and(|t| t.starts_with("Bar ") && is_our_rule(x))
+                        }) {
+                            l.callout = Some(if bar.contains("\"B45309\"") {
+                                "warning"
+                            } else if bar.contains("\"15803D\"") {
+                                "tip"
+                            } else {
+                                "note"
+                            });
+                        }
                     }
                     let rpr = |k: &str| el.matches(k).count();
                     self.lose(
@@ -599,7 +861,8 @@ impl Deck {
                         ph: kind,
                         idx: ph.and_then(|t| attr(t, "idx")).map(str::to_string),
                         paras,
-                        boxed: ph.is_none() && look,
+                        look,
+                        sid: shape_id(el),
                     });
                 }
                 "p:pic" => {
@@ -646,18 +909,209 @@ impl Deck {
                         None => g,
                     });
                     let Some(inner) = inner else { continue };
-                    let children = self.tree_items(inner, part, n, gm.or(map));
+                    let before = self.lost.len();
+                    let mut children = self.tree_items(inner, part, n, gm.or(map));
                     let card_rect = rect.unwrap_or((0.0, 0.0, 0.0, 0.0));
+                    // an icon of ours: its name says which
+                    let icon = elements(inner, "p:cNvPr")
+                        .filter_map(|t| attr(t, "name")?.strip_prefix("Icon "))
+                        .filter_map(|t| t.split(' ').next())
+                        .find(|t| crate::icons::path(t).is_some())
+                        .map(str::to_string);
                     match card_of(el, &children, card_rect) {
-                        Some(card) => out.push(card),
-                        None => out.extend(children),
+                        Some(mut card) => {
+                            // its box, rule and badge are the card's look
+                            let mut k = 0;
+                            self.lost.retain(|(l, ..)| {
+                                k += 1;
+                                k <= before || !(*l == SHAPE || *l == HEADS)
+                            });
+                            let ours = start_tag(el, "p:cNvPr")
+                                .and_then(|t| attr(t, "name"))
+                                .is_some_and(|t| t.starts_with("Card "));
+                            if !ours {
+                                self.lose(CARD, n, 1);
+                            }
+                            if let Item::Card { icon: i, .. } = &mut card {
+                                *i = icon;
+                            }
+                            out.push(card);
+                        }
+                        None => {
+                            if let (Some(i), [Item::Text { look: Some(l), .. }]) =
+                                (icon, children.as_mut_slice())
+                            {
+                                l.icon = Some(i);
+                                if let Some(at) = self.lost.iter().rposition(|(l, ..)| *l == SHAPE)
+                                {
+                                    self.lost.remove(at);
+                                }
+                            }
+                            out.extend(children);
+                        }
                     }
                 }
                 // a connector
-                _ => self.lose(LINE, n, 1),
+                _ => {
+                    let r = rect.unwrap_or((0.0, 0.0, 0.0, 0.0));
+                    self.connectors.push(Self::connector(el, r, &theme));
+                }
             }
         }
         out
+    }
+
+    /// The slide's boxes and arrows as Markdown (#1597): the texts `at` on
+    /// drawn shapes, then an arrow for each connector that joins two of them
+    /// (or a card), with the short text at its middle as its label. `texts`
+    /// are the bare ones left, for the labels; returns those used so.
+    fn boxes_md(
+        &mut self,
+        n: usize,
+        items: &[Item],
+        at: &[usize],
+        cards: &[Known],
+        texts: &[usize],
+    ) -> (String, Vec<usize>) {
+        let (w, h) = (self.w, self.h);
+        let mut out: Vec<String> = Vec::new();
+        // (shape number, id, place)
+        let mut known: Vec<Known> = cards.to_vec();
+        let mut order: Vec<usize> = at.to_vec();
+        order.sort_by_key(|i| match &items[*i] {
+            Item::Text { look: Some(l), .. } => l.z,
+            _ => 0,
+        });
+        for i in order {
+            let Item::Text {
+                rect,
+                paras,
+                look: Some(l),
+                sid,
+                ..
+            } = &items[i]
+            else {
+                continue;
+            };
+            let id = self.box_id(n, l.name.as_deref(), sid);
+            // inches on the 13.333 × 7.5 slide the format measures on
+            let len = |v: f64, of: f64, full: f64| {
+                let t = format!("{:.2}", v / of * full);
+                format!("{}in", t.trim_end_matches('0').trim_end_matches('.'))
+            };
+            let mut a = format!(
+                "#{id} .box left={} top={} width={} height={}",
+                len(rect.0, w, crate::shapes::SLIDE_W),
+                len(rect.1, h, crate::shapes::SLIDE_H),
+                len(rect.2, w, crate::shapes::SLIDE_W),
+                len(rect.3, h, crate::shapes::SLIDE_H),
+            );
+            if l.kind != "rect" {
+                a.push_str(&format!(" shape={}", l.kind));
+            }
+            a.push_str(&format!(" fill={}", l.fill));
+            if let Some(c) = &l.line {
+                a.push_str(&format!(" line={c}"));
+            }
+            if let Some(c) = l.color.as_ref().filter(|c| *c != "ink") {
+                a.push_str(&format!(" color={c}"));
+            }
+            let size = paras.iter().map(|p| p.size).fold(0.0, f64::max);
+            if (size - 16.0).abs() > 0.05 {
+                a.push_str(&format!(" size={size}"));
+            }
+            if l.align != "center" {
+                a.push_str(&format!(" align={}", l.align));
+            }
+            if let Some(i) = &l.icon {
+                a.push_str(&format!(" icon={i}"));
+            }
+            out.push(format!("::: {{{a}}}\n{}\n:::", paras_md(paras)));
+            known.push((sid.clone(), id, *rect));
+        }
+        let mut used = Vec::new();
+        for c in std::mem::take(&mut self.connectors) {
+            // glued to a shape, else ending at one's edge
+            let find = |glue: &Option<String>, p: (f64, f64)| {
+                glue.as_ref()
+                    .and_then(|g| known.iter().find(|k| k.0 == *g))
+                    .or_else(|| {
+                        known
+                            .iter()
+                            .map(|k| (edge_distance(k.2, p), k))
+                            .filter(|(d, _)| *d < 0.15)
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                            .map(|(_, k)| k)
+                    })
+            };
+            let (Some(from), Some(to)) = (find(&c.from, c.start), find(&c.to, c.end)) else {
+                self.lose(LINE, n, 1);
+                continue;
+            };
+            if from.1 == to.1 {
+                self.lose(LINE, n, 1);
+                continue;
+            }
+            let (mut from, mut to) = (from.1.clone(), to.1.clone());
+            match c.heads {
+                (false, true) => {}
+                (true, false) => std::mem::swap(&mut from, &mut to),
+                _ => self.lose(HEADS, n, 1),
+            }
+            let mid = ((c.start.0 + c.end.0) / 2.0, (c.start.1 + c.end.1) / 2.0);
+            let label = texts
+                .iter()
+                .filter(|i| !used.contains(*i))
+                .filter_map(|i| match &items[*i] {
+                    Item::Text {
+                        rect,
+                        paras,
+                        ph: None,
+                        look: None,
+                        ..
+                    } => {
+                        let t: Vec<&str> = paras
+                            .iter()
+                            .map(|p| p.plain.trim())
+                            .filter(|t| !t.is_empty())
+                            .collect();
+                        let (dx, dy) =
+                            (rect.0 + rect.2 / 2.0 - mid.0, rect.1 + rect.3 / 2.0 - mid.1);
+                        let d = dx.hypot(dy);
+                        (t.len() == 1 && t[0].chars().count() <= 40 && d < 0.45)
+                            .then(|| (d, *i, t[0].to_string()))
+                    }
+                    _ => None,
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let text = label.map_or(String::new(), |(_, i, t)| {
+                used.push(i);
+                t.replace(['[', ']'], " ")
+            });
+            let mut a = format!(".arrow from={from} to={to}");
+            if c.dashed {
+                a.push_str(" .dashed");
+            }
+            if let Some(col) = c.color.filter(|c| c != "muted") {
+                a.push_str(&format!(" color={col}"));
+            }
+            out.push(format!("[{text}]{{{a}}}"));
+        }
+        (out.join("\n"), used)
+    }
+
+    /// A box's id: its name when it has one of its own, else the slide's and
+    /// the shape's number.
+    fn box_id(&mut self, n: usize, name: Option<&str>, sid: &str) -> String {
+        let mut id = name.map_or_else(|| format!("s{n}-{sid}"), str::to_string);
+        if self.ids.contains(&id) {
+            id = format!("s{n}-{id}");
+        }
+        while self.ids.contains(&id) {
+            id.push('x');
+        }
+        self.ids.push(id.clone());
+        id
     }
 
     /// A picture's file as an asset, cropped as on the slide; small ones at
@@ -844,10 +1298,10 @@ impl Deck {
                 let tsize = tp.iter().map(|p| p.size).fold(0.0, f64::max);
                 let below = items.iter().enumerate().find_map(|(i, it)| match it {
                     Item::Text {
-                        rect, paras, boxed, ..
+                        rect, paras, look, ..
                     } if !used.contains(&i)
                             // (a subtitle is plain text, of one weight)
-                            && !boxed
+                            && look.is_none()
                             && !paras.iter().any(|p| {
                                 p.marked || p.bullet || (!p.bold && p.md.contains("**"))
                             })
@@ -946,7 +1400,8 @@ impl Deck {
         for (i, it) in items.iter().enumerate() {
             if let Item::Text { ph, paras, .. } = it {
                 let date = ph.as_deref() == Some("dt");
-                if used.contains(&i) || !(is_number(paras) || date) {
+                let boxed = matches!(it, Item::Text { look: Some(_), .. });
+                if used.contains(&i) || boxed || !(is_number(paras) || date) {
                     continue;
                 }
                 used.push(i);
@@ -1049,6 +1504,75 @@ impl Deck {
             }
             by.into_iter().max_by_key(|x| x.1).map_or(0.0, |x| x.0)
         };
+        // #1597: text on drawn shapes, joined by the slide's connectors; a
+        // bare text beside them keeps its place as a box without a look
+        let mut boxes: Vec<usize> = Vec::new();
+        for (i, it) in items.iter().enumerate() {
+            if let Item::Text { look: Some(l), .. } = it {
+                if !used.contains(&i) && l.callout.is_none() {
+                    boxes.push(i);
+                }
+            }
+        }
+        let mut items = items;
+        let mut cards: Vec<Known> = Vec::new();
+        for it in &items {
+            if let Item::Card { sid, rect, .. } = it {
+                let joined = self
+                    .connectors
+                    .iter()
+                    .any(|c| [&c.from, &c.to].contains(&&Some(sid.clone())));
+                if joined {
+                    cards.push((sid.clone(), self.box_id(n, None, sid), *rect));
+                }
+            }
+        }
+        let free: Vec<usize> = (0..items.len())
+            .filter(|i| {
+                !used.contains(i)
+                    && matches!(
+                        &items[*i],
+                        Item::Text {
+                            ph: None,
+                            look: None,
+                            ..
+                        }
+                    )
+            })
+            .collect();
+        let mut drawing = String::new();
+        if !boxes.is_empty() || !cards.is_empty() {
+            // the labels first: the other bare texts are placed
+            let kept = self.connectors.clone();
+            let (ids, lost) = (self.ids.clone(), self.lost.len());
+            let (_, labels) = self.boxes_md(n, &items, &boxes, &cards, &free);
+            self.connectors = kept;
+            self.ids = ids;
+            self.lost.truncate(lost);
+            for i in free.iter().filter(|i| !labels.contains(i)) {
+                if let Item::Text { rect, look, .. } = &mut items[*i] {
+                    if !boxes.is_empty() && rect.2 < w * 0.7 {
+                        *look = Some(BoxLook {
+                            kind: "rect",
+                            fill: "none".into(),
+                            line: None,
+                            align: "left",
+                            z: usize::MAX,
+                            ..Default::default()
+                        });
+                        boxes.push(*i);
+                    }
+                }
+            }
+            let (md, _) = self.boxes_md(n, &items, &boxes, &cards, &labels);
+            drawing = md;
+            used.extend(&boxes);
+            used.extend(labels);
+        } else {
+            let lines = std::mem::take(&mut self.connectors).len();
+            self.lose(LINE, n, lines);
+        }
+        let items = items;
         // a filled box with text on it: a callout, its short first line the title
         let mut callouts: std::collections::HashMap<usize, String> =
             std::collections::HashMap::new();
@@ -1064,7 +1588,8 @@ impl Deck {
                 .iter()
                 .enumerate()
                 .filter(|(i, t)| {
-                    !used.contains(i) && matches!(t, Item::Text { rect, .. } if inside(rect))
+                    !used.contains(i)
+                        && matches!(t, Item::Text { rect, look: None, .. } if inside(rect))
                 })
                 .map(|(i, _)| i)
                 .collect();
@@ -1170,6 +1695,33 @@ impl Deck {
                     }
                 }
                 Item::Text {
+                    paras,
+                    look:
+                        Some(BoxLook {
+                            callout: Some(kind),
+                            ..
+                        }),
+                    ..
+                } => {
+                    flush_pictures(&mut body, &mut pictures_in_text);
+                    let mut rest: Vec<Para> = paras
+                        .iter()
+                        .filter(|p| !p.plain.trim().is_empty())
+                        .cloned()
+                        .collect();
+                    let titled = rest.len() > 1 && rest[0].bold;
+                    let head = if titled {
+                        let t = rest.remove(0);
+                        format!(" title=\"{}\"", attr_text(t.plain.trim()))
+                    } else {
+                        String::new()
+                    };
+                    body.push(format!(
+                        "::: {{.callout-{kind}{head}}}\n{}\n:::",
+                        paras_md(&rest)
+                    ));
+                }
+                Item::Text {
                     paras, rect, ph, ..
                 } => {
                     if ph.is_none() && rect.2 < w * 0.45 && !col_of.contains_key(&i) {
@@ -1202,11 +1754,20 @@ impl Deck {
                     picture,
                     rect,
                     title_color,
+                    icon,
+                    sid,
                 } => {
                     flush_pictures(&mut body, &mut pictures_in_text);
                     // its height as on the slide (box lengths are measured on
                     // a 13.333-inch slide)
-                    let mut a = format!(".card height={:.2}in", rect.3 * 13.333 / w);
+                    let id = cards
+                        .iter()
+                        .find(|c| c.0 == *sid)
+                        .map_or(String::new(), |c| format!("#{} ", c.1));
+                    let mut a = format!("{id}.card height={:.2}in", rect.3 * 13.333 / w);
+                    if let Some(i) = icon {
+                        a.push_str(&format!(" icon={i}"));
+                    }
                     if let Some(nb) = number {
                         a.push_str(&format!(" number={nb}"));
                     }
@@ -1242,6 +1803,9 @@ impl Deck {
                 at.min(body.len()),
                 format!(":::: {{.columns}}\n{block}\n::::"),
             );
+        }
+        if !drawing.is_empty() {
+            body.push(drawing);
         }
         let heading = if title.is_empty() {
             self.report
@@ -1290,6 +1854,132 @@ fn continued(md: &str, next: &str) -> Option<String> {
         "\n\n"
     };
     Some(format!("{so_far}{gap}{body}\n"))
+}
+
+/// A shape's number on its slide.
+fn shape_id(el: &str) -> String {
+    start_tag(el, "p:cNvPr")
+        .and_then(|t| attr(t, "id"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A shape's text alignment: its first paragraph's.
+fn align_of(el: &str) -> &'static str {
+    match start_tag(el, "a:pPr").and_then(|t| attr(t, "algn")) {
+        Some("ctr") => "center",
+        Some("r") => "right",
+        _ => "left",
+    }
+}
+
+/// How far a point is from a rectangle's outline.
+fn edge_distance(r: (f64, f64, f64, f64), p: (f64, f64)) -> f64 {
+    let out = |v: f64, a: f64, b: f64| (a - v).max(v - b).max(0.0);
+    let (dx, dy) = (out(p.0, r.0, r.0 + r.2), out(p.1, r.1, r.1 + r.3));
+    if dx > 0.0 || dy > 0.0 {
+        return dx.hypot(dy);
+    }
+    (p.0 - r.0)
+        .min(r.0 + r.2 - p.0)
+        .min(p.1 - r.1)
+        .min(r.1 + r.3 - p.1)
+}
+
+/// The first colour in `x` as a box names it: a theme name where the deck
+/// uses the theme (so it follows the template), else `#RRGGBB`.
+fn colour_of(x: &str, theme: &[(String, String)]) -> Option<String> {
+    let at = |t: &str| x.find(&format!("<a:{t} "));
+    let direct = match (at("srgbClr"), at("schemeClr")) {
+        (Some(a), Some(b)) => a < b,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => {
+            let v = start_tag(x, "a:sysClr").and_then(|t| attr(t, "lastClr"))?;
+            return Some(format!("#{}", v.to_ascii_uppercase()));
+        }
+    };
+    if direct {
+        let v = attr(start_tag(x, "a:srgbClr")?, "val")?.to_ascii_uppercase();
+        let name = [
+            ("accent1", "accent"),
+            ("tx1", "ink"),
+            ("bg1", "bg"),
+            ("card", "card"),
+            ("muted", "muted"),
+            ("heading", "heading"),
+        ]
+        .iter()
+        .find(|(k, _)| theme.iter().any(|(n, c)| n == k && *c == v))
+        .map(|(_, n)| n.to_string());
+        return Some(name.unwrap_or(format!("#{v}")));
+    }
+    let (a, b) = element_at(x, "a:schemeClr", 0)?;
+    let el = &x[a..b];
+    let name = match attr(start_tag(el, "a:schemeClr")?, "val")? {
+        "dk1" => "tx1",
+        "lt1" => "bg1",
+        "dk2" => "tx2",
+        "lt2" => "bg2",
+        n => n,
+    };
+    let part = |t: &str| {
+        start_tag(el, t)
+            .and_then(|t| attr(t, "val"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100_000.0)
+    };
+    let (lum, off) = (part("a:lumMod"), part("a:lumOff"));
+    let (shade, tint) = (part("a:shade"), part("a:tint"));
+    let pct = |v: Option<f64>| v.map(|v| (v * 100.0).round() as i64);
+    // the names a box has for theme colours (as the export writes them)
+    if shade.is_none() && tint.is_none() {
+        let known = match (name, pct(lum), pct(off)) {
+            ("accent1", None, None) => "accent",
+            ("tx1", None, None) => "ink",
+            ("bg1", None, None) => "bg",
+            ("tx2", None, None) => "heading",
+            ("accent1", Some(15), Some(85)) => "card",
+            ("tx1", Some(65), Some(35)) => "muted",
+            ("tx1", Some(25), Some(75)) => "line",
+            _ => "",
+        };
+        if !known.is_empty() {
+            return Some(known.into());
+        }
+    }
+    let hex = &theme.iter().find(|(n, _)| n == name)?.1;
+    let ch = |k: usize| {
+        u8::from_str_radix(hex.get(k..k + 2)?, 16)
+            .ok()
+            .map(f64::from)
+    };
+    let mut rgb = [ch(0)? / 255.0, ch(2)? / 255.0, ch(4)? / 255.0];
+    // lighter or darker: the lightness scaled and moved (HSL, the hue and
+    // saturation kept); shade towards black, tint towards white
+    if lum.is_some() || off.is_some() {
+        let (hi, lo) = (
+            rgb.iter().copied().fold(0.0, f64::max),
+            rgb.iter().copied().fold(1.0, f64::min),
+        );
+        let l = (hi + lo) / 2.0;
+        let l2 = (l * lum.unwrap_or(1.0) + off.unwrap_or(0.0)).clamp(0.0, 1.0);
+        let room = |l: f64| 1.0 - (2.0 * l - 1.0).abs();
+        let k = if room(l) > 1e-6 {
+            room(l2) / room(l)
+        } else {
+            0.0
+        };
+        rgb = rgb.map(|c| ((c - l) * k + l2).clamp(0.0, 1.0));
+    }
+    if let Some(s) = shade {
+        rgb = rgb.map(|c| c * s);
+    }
+    if let Some(t) = tint {
+        rgb = rgb.map(|c| c * t + 1.0 - t);
+    }
+    let b = rgb.map(|c| (c * 255.0).round() as u8);
+    Some(format!("#{:02X}{:02X}{:02X}", b[0], b[1], b[2]))
 }
 
 /// A line or bar this program draws itself (the rule under a title, a
@@ -1408,8 +2098,12 @@ pub(crate) fn nested_at(xml: &str, tag: &str, from: usize) -> Option<(usize, usi
 /// picture.
 fn card_of(el: &str, children: &[Item], rect: (f64, f64, f64, f64)) -> Option<Item> {
     // a filled shape (box) without text among the group's own shapes
+    // (an icon is a filled shape too, but no box)
     let boxed = elements(el, "p:sp").any(|sp| {
-        paras_of(sp).iter().all(|p| p.plain.trim().is_empty())
+        !start_tag(sp, "p:cNvPr")
+            .and_then(|t| attr(t, "name"))
+            .is_some_and(|n| n.starts_with("Icon "))
+            && paras_of(sp).iter().all(|p| p.plain.trim().is_empty())
             && (sp.contains("<a:solidFill>") && sp.contains("<p:spPr>")
                 || sp.contains("prst=\"roundRect\""))
     });
@@ -1477,7 +2171,14 @@ fn card_of(el: &str, children: &[Item], rect: (f64, f64, f64, f64)) -> Option<It
         })
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(_, f)| f);
+    // the box's own number (what a connector is glued to)
+    let sid = elements(el, "p:sp")
+        .find(|sp| paras_of(sp).iter().all(|p| p.plain.trim().is_empty()))
+        .map(shape_id)
+        .unwrap_or_default();
     Some(Item::Card {
+        icon: None,
+        sid,
         title_color,
         rect,
         number,
@@ -2245,8 +2946,10 @@ mod tests {
             ("levels", body(&["", " lvl=\"1\"", " lvl=\"2\"", ""].iter().map(|l| format!("<a:p><a:pPr{l}><a:buChar char=\"•\"/></a:pPr>{}</a:p>", r("", "", "item"))).collect::<String>()), "", "- item\n    - item\n        - item\n- item"),
             ("numbers", body(&(1..=2).map(|k| format!("<a:p><a:pPr><a:buAutoNum type=\"arabicPeriod\"/></a:pPr>{}</a:p>", r("", "", &format!("step {k}")))).collect::<String>()), "", "1. step 1\n2. step 2"),
             ("layout bullets", "<p:sp><p:nvSpPr><p:cNvPr id=\"8\" name=\"t\"/><p:cNvSpPr/><p:nvPr><p:ph idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>left</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"9\" name=\"t\"/><p:cNvSpPr/><p:nvPr><p:ph idx=\"2\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>right</a:t></a:r></a:p></p:txBody></p:sp>".into(), "", "::: {.column}\n- left\n:::\n::: {.column}\nright\n:::"),
-            ("connector", format!("<p:cxnSp><p:nvCxnSpPr/><p:spPr>{}</p:spPr></p:cxnSp>", xf(1.0, 1.0, 2.0, 0.0)), "", "1 line or arrow"),
-            ("shape look", shape("<a:prstGeom prst=\"ellipse\"/>", &r("", "", "round"), ""), "", "1 box — the text is kept"),
+            ("loose connector", format!("<p:cxnSp><p:nvCxnSpPr/><p:spPr>{}</p:spPr></p:cxnSp>", xf(1.0, 1.0, 2.0, 0.0)), "", "1 line or arrow"),
+            ("box", shape("<a:prstGeom prst=\"ellipse\"/><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>", &r("", "", "round"), ""), "", " .box left=1in top=2in width=2in height=1in shape=ellipse fill=#FF0000 align=left}\nround\n:::"),
+            ("other form", shape("<a:prstGeom prst=\"hexagon\"/><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>", &r("", "", "six"), ""), "", "1 shape of another form"),
+            ("gradient", shape("<a:prstGeom prst=\"rect\"/><a:gradFill><a:gsLst><a:gs pos=\"0\"><a:srgbClr val=\"00FF00\"/></a:gs></a:gsLst></a:gradFill>", &r("", "", "g"), ""), "", "1 gradient, pattern or picture fill"),
             ("shape text", shape("<a:prstGeom prst=\"ellipse\"/>", &r("", "", "round"), ""), "", "round"),
             ("place", shape("", &r("", "", "off here"), ""), "", "1 text box with its own place"),
             ("empty shape", shape("<a:prstGeom prst=\"star5\"/>", "", ""), "", "1 shape without text"),
@@ -2340,7 +3043,8 @@ mod tests_1537 {
             rect: (0.0, 0.0, 1.0, 1.0),
             ph: None,
             idx: None,
-            boxed: false,
+            look: None,
+            sid: String::new(),
             paras: vec![Para {
                 md: t.into(),
                 plain: t.into(),

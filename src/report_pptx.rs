@@ -865,6 +865,18 @@ struct Deck {
 impl Deck {
     fn new(look: Look, tpl: Option<Template>) -> Self {
         let f = tpl.as_ref().map_or(BUILT_IN, |t| t.frame);
+        // a template that is a deck of ours has pictures named as ours: the
+        // new ones count on from them, two files of one name break the
+        // package (#1597)
+        let pics = tpl
+            .iter()
+            .flat_map(|t| &t.parts)
+            .filter_map(|(n, _)| {
+                let n = n.strip_prefix("ppt/media/anofox-image")?;
+                n.split('.').next()?.parse::<u32>().ok()
+            })
+            .max()
+            .unwrap_or(0);
         Deck {
             look,
             tpl,
@@ -874,7 +886,7 @@ impl Deck {
             title: String::new(),
             fresh: true,
             ids: 1,
-            pics: 0,
+            pics,
             item: String::new(),
             shrunk: Vec::new(),
             next_slide: None,
@@ -961,14 +973,16 @@ impl Deck {
                     };
                     let runs: Vec<Run> = r
                         .iter()
-                        .map(|(t, _, i, c, x)| {
-                            let t = if *lvl == LABEL { t.to_uppercase() } else { t.clone() };
-                            (t, true, *i, *c, x.clone())
-                        })
+                        .map(|(t, _, i, c, x)| (t.clone(), true, *i, *c, x.clone()))
                         .collect();
+                    // capitals as a format: the words stay as written (#1597)
+                    let mut runs = self.runs_xml_in(&runs, size, &color, &self.head_font());
+                    if *lvl == LABEL {
+                        runs = runs.replace(" dirty=\"0\">", " cap=\"all\" dirty=\"0\">");
+                    }
                     return format!(
                         "<a:p><a:pPr marL=\"0\" indent=\"0\"><a:spcBef><a:spcPts val=\"{before}\"/></a:spcBef><a:spcAft><a:spcPts val=\"300\"/></a:spcAft><a:buNone/></a:pPr>{}<a:endParaRPr lang=\"en-US\" sz=\"{}\"/></a:p>",
-                        self.runs_xml_in(&runs, size, &color, &self.head_font()),
+                        runs,
                         (size * 100.0) as u32
                     );
                 }
@@ -3398,6 +3412,28 @@ impl Deck {
                 esc(fam)
             ));
         }
+        // pictures only the template's own slides show go with them (#1597)
+        let media_of = |slides: bool| -> Vec<String> {
+            t.parts
+                .iter()
+                .filter(|(n, _)| {
+                    n.ends_with(".rels")
+                        && (n.starts_with("ppt/slides/") || n.starts_with("ppt/notesSlides/"))
+                            == slides
+                })
+                .flat_map(|(n, d)| {
+                    let dir = n.split("/_rels/").next().unwrap_or("").to_string();
+                    let x = String::from_utf8_lossy(d).into_owned();
+                    elements(&x, "Relationship")
+                        .filter_map(|el| attr(el, "Target").map(|t| resolve_part(&dir, t)))
+                        .filter(|p| p.starts_with("ppt/media/"))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let kept = media_of(false);
+        let mut replaced_files = replaced_files;
+        replaced_files.extend(media_of(true).into_iter().filter(|p| !kept.contains(p)));
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         let mut have_core = false;
         for (name, data) in t.parts {
@@ -3410,7 +3446,11 @@ impl Deck {
                 "[Content_Types].xml" => {
                     let mut ct = retain(&text(), "Override", |el| {
                         let part = attr(el, "PartName").unwrap_or("");
-                        !(part.starts_with("/ppt/slides/") || part.starts_with("/ppt/notesSlides/"))
+                        !(part.starts_with("/ppt/slides/")
+                            || part.starts_with("/ppt/notesSlides/")
+                            || part
+                                .strip_prefix('/')
+                                .is_some_and(|p| replaced_files.iter().any(|r| r == p)))
                     })
                     .replace(
                         "presentationml.template.main+xml",
@@ -5016,6 +5056,28 @@ mod tests {
         }
     }
 
+    /// #1597: a deck of ours as the template of the next (as `import` sets
+    /// it up): no two parts of one name, and the old slides' pictures gone.
+    #[test]
+    fn a_deck_of_ours_is_a_template() {
+        let mut deck = include_bytes!("../tests/fixtures/report/brand.potx").to_vec();
+        let mut count = Vec::new();
+        for _ in 0..3 {
+            deck = pptx_with(&sample_doc(), Some(&deck)).expect("a deck");
+            let mut names: Vec<String> = unzip(&deck)
+                .expect("a zip")
+                .into_iter()
+                .map(|f| f.0)
+                .collect();
+            count.push(names.len());
+            names.sort();
+            let all = names.len();
+            names.dedup();
+            assert_eq!(all, names.len(), "two parts of one name");
+        }
+        assert_eq!(count[1], count[2], "it does not grow: {count:?}");
+    }
+
     #[test]
     fn builds_on_a_company_template() {
         let tpl = include_bytes!("../tests/fixtures/report/brand.potx");
@@ -5130,7 +5192,9 @@ mod tests {
             "{s2}"
         );
         assert!(
-            s2.contains("<a:t>STRENGTH<") && s2.contains("<a:t>WHAT IT MEANS<"),
+            s2.contains("<a:t>Strength<")
+                && s2.contains("<a:t>What it means<")
+                && s2.matches(" cap=\"all\"").count() == 2,
             "{s2}"
         );
         assert!(
