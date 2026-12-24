@@ -100,6 +100,7 @@ dashboard --check my_dashboard.sql      # lint it
 - **[Website](https://datazoode.github.io/anofox-visualization/)**: getting started, the chart catalogue, the gallery, deployment guides.
 - **[docs/DOCS.md](docs/DOCS.md)**: the full reference (every role, the CLI, serving, telemetry of the anofox extensions).
 - **[Dashboard design](docs/dashboard-design.md)**: what `--check` enforces, and why.
+- **[In an MCP host](docs/flapi.md)**: a dashboard inside Claude or ChatGPT, served by flAPI.
 - **[Secure serving](docs/secure-serving.md)** and **[deployment](docs/deployment.md)**: the trust model, logins, Docker, reverse proxies.
 - **[Python & R](docs/python-r.md)**: plot statsmodels, scikit-learn or broom results.
 - **[Integration CI](docs/integrations.md)**: how every anofox extension's output is rendered on every push.

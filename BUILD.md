@@ -156,6 +156,8 @@ scripts/release/build-extension.sh   # web/pkg + extension + smoke test
 #   → dist/anofox_visualization.v<version>.duckdb-v1.5.6.<platform>.duckdb_extension
 scripts/release/package-cli.sh       # dashboard + serve, smoke test, archive
 #   → dist/anofox-visualization-cli-v<version>-<rust target>.tar.gz (.zip on Windows)
+scripts/release/build-flapi.sh       # the renderer bundle for flAPI (docs/flapi.md)
+#   → dist/anofox-visualization-flapi-v<version>.tar.gz
 DRY_RUN=1 scripts/release/upload-release.sh v<version> dist   # SHA256SUMS only
 scripts/release/extension-repo.sh dist /tmp/repo   # → /tmp/repo/v1.5.6/<platform>/anofox_visualization.duckdb_extension.gz
 scripts/release/test-extension-repo.sh             # its tests (stub gh): an incomplete release fails, #1008
