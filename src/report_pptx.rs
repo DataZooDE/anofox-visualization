@@ -158,7 +158,10 @@ fn ends_slide(blocks: &[Block], i: usize) -> bool {
 
 /// The deck, built; [`Deck::finish`] writes it.
 fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
+    let ours = template.and_then(our_look);
     let mut d = match template {
+        // a deck in the built-in look: that look again, not a template's
+        _ if ours.is_some() => Deck::new(with_defaults(&ours.unwrap_or_default()), None),
         Some(b) => Deck::new(template_look(), Some(Template::read(b)?)),
         None => Deck::new(with_defaults(&doc.look), None),
     };
@@ -355,6 +358,100 @@ fn with_defaults(l: &Look) -> Look {
         card: or(&l.card, "F3F4F6"),
         font: or(&l.font, "Calibri"),
     }
+}
+
+/// The look of a deck this program wrote without a template (as `import`
+/// sets one up as the `reference-doc`, #1597): its theme's colours and font.
+/// `None` for any other file, and for one of ours whose master or layouts
+/// were changed (a logo, moved placeholders): that is a template.
+fn our_look(b: &[u8]) -> Option<Look> {
+    let parts = unzip(b).ok()?;
+    let text = |name: &str| {
+        parts
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+    };
+    let of = |dir: &str| -> Vec<String> {
+        parts
+            .iter()
+            .filter(|(n, _)| n.starts_with(dir) && n.ends_with(".xml"))
+            .map(|(n, _)| n.clone())
+            .collect()
+    };
+    let (masters, layouts) = (of("ppt/slideMasters/"), of("ppt/slideLayouts/"));
+    let ([master], 2) = (&masters[..], layouts.len()) else {
+        return None;
+    };
+    // only placeholders, the master's where they were put
+    let plain = |xml: &str| {
+        !["<p:pic>", "<p:grpSp>", "<p:cxnSp>", "<p:graphicFrame"]
+            .iter()
+            .any(|t| xml.contains(t))
+            && elements(xml, "p:sp").all(|sp| start_tag(sp, "p:ph").is_some())
+    };
+    let places = |xml: &str| -> Vec<[Option<String>; 4]> {
+        elements(xml, "p:sp")
+            .map(|sp| {
+                let at = |t: &str, k: &str| {
+                    start_tag(sp, t)
+                        .and_then(|t| attr(t, k))
+                        .map(str::to_string)
+                };
+                [
+                    at("a:off", "x"),
+                    at("a:off", "y"),
+                    at("a:ext", "cx"),
+                    at("a:ext", "cy"),
+                ]
+            })
+            .collect()
+    };
+    let m = text(master)?;
+    if !plain(&m)
+        || places(&m) != places(&content_phs())
+        || !layouts.iter().all(|l| text(l).is_some_and(|x| plain(&x)))
+    {
+        return None;
+    }
+    let pres = text("ppt/presentation.xml")?;
+    let size = start_tag(&pres, "p:sldSz")?;
+    if attr(size, "cx") != Some(e(W).to_string().as_str())
+        || attr(size, "cy") != Some(e(H).to_string().as_str())
+    {
+        return None;
+    }
+    let rels = text(&(master.replace("slideMasters/", "slideMasters/_rels/") + ".rels"))?;
+    let theme = elements(&rels, "Relationship")
+        .filter_map(|r| attr(r, "Target"))
+        .map(|t| resolve_part("ppt/slideMasters", t))
+        .find(|t| t.starts_with("ppt/theme/"))
+        .and_then(|t| text(&t))?;
+    let named = |t: &str| start_tag(&theme, t).and_then(|t| attr(t, "name")) == Some("Report");
+    if !named("a:clrScheme") || !named("a:fontScheme") {
+        return None;
+    }
+    let colour = |t: &str| {
+        let (a, b) = element_at(&theme, t, 0)?;
+        let el = &theme[a..b];
+        start_tag(el, "a:srgbClr")
+            .and_then(|t| attr(t, "val"))
+            .or_else(|| start_tag(el, "a:sysClr").and_then(|t| attr(t, "lastClr")))
+            .map(str::to_string)
+    };
+    let (a, b) = element_at(&theme, "a:minorFont", 0)?;
+    Some(Look {
+        bg: colour("a:lt1")?,
+        ink: colour("a:dk1")?,
+        muted: colour("a:accent2")?,
+        line: String::new(),
+        heading: colour("a:dk2")?,
+        accent: colour("a:accent1")?,
+        card: colour("a:lt2")?,
+        font: start_tag(&theme[a..b], "a:latin")
+            .and_then(|t| attr(t, "typeface"))
+            .map(crate::report_import::unescape)?,
+    })
 }
 
 /// A template's look: its theme's colours by their scheme names (so a dark
@@ -5079,6 +5176,49 @@ mod tests {
                 },
             ],
             ..Default::default()
+        }
+    }
+
+    /// #1597: a deck in the built-in look as the template of the next keeps
+    /// that look, in its own colours; with a logo on its master it is a
+    /// template like any other.
+    #[test]
+    fn the_built_in_look_comes_back() {
+        let mut doc = sample_doc();
+        doc.look.accent = "AA3377".into();
+        doc.look.font = "Georgia".into();
+        let one = pptx(&doc).unwrap();
+        let l = our_look(&one).expect("our look");
+        assert_eq!((l.accent.as_str(), l.font.as_str()), ("AA3377", "Georgia"));
+        doc.look = Look::default();
+        let two = pptx_with(&doc, Some(&one)).unwrap();
+        let slides = |b: &[u8]| -> Vec<(String, Vec<u8>)> {
+            unzip(b)
+                .unwrap()
+                .into_iter()
+                .filter(|p| p.0.starts_with("ppt/slides/") || p.0.starts_with("ppt/theme/"))
+                .collect()
+        };
+        assert!(slides(&one) == slides(&two), "the same slides");
+        let with = |part: &str, a: &str, b: &str| {
+            let mut parts = unzip(&one).unwrap();
+            let p = parts.iter_mut().find(|p| p.0 == part).unwrap();
+            let x = String::from_utf8(p.1.clone()).unwrap();
+            assert!(x.contains(a));
+            p.1 = x.replacen(a, b, 1).into_bytes();
+            zip(&parts).unwrap()
+        };
+        let master = "ppt/slideMasters/slideMaster1.xml";
+        // (the first placeholder's place, not the slide's group's)
+        let moved = start_tag(&content_phs(), "a:off").unwrap().to_string();
+        assert!(!moved.contains("x=\"0\""), "{moved}");
+        for other in [
+            with(master, "</p:spTree>", "<p:pic></p:pic></p:spTree>"),
+            with(master, &moved, &moved.replace("x=\"", "x=\"9")),
+            with("ppt/presentation.xml", "<p:sldSz cx=\"", "<p:sldSz cx=\"9"),
+            include_bytes!("../tests/fixtures/report/brand.potx").to_vec(),
+        ] {
+            assert!(our_look(&other).is_none());
         }
     }
 
