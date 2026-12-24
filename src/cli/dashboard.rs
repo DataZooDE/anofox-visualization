@@ -54,7 +54,7 @@ const USAGE: &str = "usage:\n  \
      dashboard <file.sql|report.md> out.pdf [--paper P] [--theme T] [--data <dir>] [-P name=value]\n  \
                                              a story or report as a paginated PDF, typeset\n  \
                                              in-process (P: a4, us-letter, a5, …; default a4)\n  \
-     dashboard <file.sql|report.md> deck.pptx [-P name=value]\n  \
+     dashboard <file.sql|report.md> deck.pptx [-P name=value] [--embed-source]\n  \
                                              the same document as PowerPoint slides\n  \
      dashboard edit <report.md> [--port N] [--no-open]\n  \
                                              edit a report together: the Reports page on\n  \
@@ -727,11 +727,14 @@ fn cmd_render(args: &[String]) {
     let mut chosen: Vec<(String, String)> = Vec::new();
     // #1507: `--layout [--json]` — where the blocks landed, as text
     let (mut layout, mut json_out) = (false, false);
+    // #1597: the report's Markdown and SQL stored in the .pptx
+    let mut embed = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--paper" => paper = it.next().cloned().unwrap_or_default(),
             "--layout" => layout = true,
+            "--embed-source" => embed = true,
             "--json" => json_out = true,
             "-P" | "--param" => {
                 let v = it.next().cloned().unwrap_or_default();
@@ -774,6 +777,10 @@ fn cmd_render(args: &[String]) {
     // `out.docx` writes the same document for Word
     let lower = out.to_ascii_lowercase();
     let is_doc = lower.ends_with(".pdf") || lower.ends_with(".docx") || lower.ends_with(".pptx");
+    if embed && !(lower.ends_with(".pptx") && crate::report::is_report_path(&path)) {
+        eprintln!("--embed-source stores a report (.md) in a PowerPoint deck: dashboard report.md deck.pptx --embed-source");
+        std::process::exit(2);
+    }
     if layout && out_given && !(lower.ends_with(".pdf") || lower.ends_with(".pptx")) {
         eprintln!("--layout reports a PDF's pages or a PowerPoint deck's slides: give out.pdf, deck.pptx or no output file");
         std::process::exit(2);
@@ -816,7 +823,10 @@ fn cmd_render(args: &[String]) {
                 }
             }
             let wrote = if is_doc {
-                Some(write_doc(&doc, &out, Path::new(&path)).map(|size| (doc.blocks.len(), size))?)
+                Some(
+                    write_doc(&doc, &out, Path::new(&path), embed)
+                        .map(|size| (doc.blocks.len(), size))?,
+                )
             } else {
                 None
             };
@@ -834,7 +844,10 @@ fn cmd_render(args: &[String]) {
         match done {
             Ok((wrote, lay, dropped)) => {
                 if let Some((n, size)) = wrote {
-                    let line = format!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024));
+                    let mut line = format!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024));
+                    if embed {
+                        line.push_str("\n  - the report's Markdown, SQL and pictures are in the file: whoever has it can read them");
+                    }
                     // stdout stays JSON for --layout --json
                     if json_out && layout {
                         eprintln!("{line}");
@@ -1094,7 +1107,14 @@ fn cmd_import(args: &[String]) {
                     .map(|(n, name)| (format!("#{n}"), name.clone())),
             );
         }
-        let imp = crate::report_import::import(&bytes, &map, &tpl_name).unwrap_or_else(|e| {
+        // a new look asked for: the slides are read, not their stored source
+        let restyle = template.is_some() || lifted.is_some() || !map.is_empty();
+        let imp = if restyle {
+            crate::report_import::import(&bytes, &map, &tpl_name)
+        } else {
+            crate::report_import::import_with_source(&bytes, &tpl_name)
+        }
+        .unwrap_or_else(|e| {
             eprintln!("error: {e}");
             std::process::exit(1)
         });
@@ -1123,20 +1143,43 @@ fn cmd_import(args: &[String]) {
                 });
                 write(&dir.join(&tpl_name), &b);
             }
-            (None, None) => write(&dir.join(&tpl_name), &bytes),
+            // the deck itself, under the name the report has for it (a plain
+            // file name; a stored report without one has the built-in look)
+            (None, None) => {
+                if let Some(t) = imp.template.as_deref().filter(|t| {
+                    Path::new(t).components().count() == 1
+                        && Path::new(t).file_name().is_some()
+                        && matches!(t.rsplit('.').next(), Some("pptx" | "potx"))
+                }) {
+                    write(&dir.join(t), &bytes);
+                }
+            }
+        }
+        if let Some(s) = &imp.source {
+            write(&dir.join("source.md"), s.as_bytes());
         }
         for (name, b) in &imp.assets {
             write(&dir.join(name), b);
         }
         let slides = imp.md.matches("\n# ").count();
+        let tpl_name = imp.template.clone().unwrap_or_default();
         println!(
-            "wrote {} ({slides} slides), {} pictures in {}, {tpl_name}",
+            "wrote {} ({slides} slides), {} pictures in {}{}{tpl_name}",
             md_path.display(),
             imp.assets.len(),
-            dir.join("assets").display()
+            dir.join("assets").display(),
+            if tpl_name.is_empty() { "" } else { ", " }
         );
         for r in &imp.report {
             println!("  - {r}");
+        }
+        if imp.stored {
+            println!(
+                "  - the SQL is the deck's: read it before you run it, if the deck isn't yours"
+            );
+        }
+        if tpl_name.is_empty() {
+            return;
         }
         println!(
             "next: dashboard template check {}",
@@ -1276,9 +1319,44 @@ fn layout_doc(
 /// (#1468 R7), PowerPoint for `.pptx` (#1506; its `reference-doc` read
 /// from the folder of `source`); its size in bytes.
 #[cfg(feature = "pdf")]
-fn write_doc(doc: &crate::report_pdf::Doc, out: &str, source: &Path) -> Result<usize, String> {
+fn write_doc(
+    doc: &crate::report_pdf::Doc,
+    out: &str,
+    source: &Path,
+    embed: bool,
+) -> Result<usize, String> {
     let lower = out.to_ascii_lowercase();
-    let bytes = if lower.ends_with(".pptx") {
+    let bytes = if embed {
+        use crate::report_pdf::Block;
+        let (deck, starts) =
+            crate::report_pptx::pptx_with_heads(doc, template_of(doc, source)?.as_deref())?;
+        let md = std::fs::read_to_string(source).map_err(|e| e.to_string())?;
+        let dir = source
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let heads: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Part(t) | Block::Section(t) | Block::Appendix(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        let known = crate::report_source::same_heads(&crate::report_source::pieces(&md).1, &heads);
+        let n = crate::report_source::pieces(&md).1.len();
+        // (slides the compiler adds, as the notes, go with the last piece)
+        let starts: Vec<usize> = starts.into_iter().map(|h| h.min(n)).collect();
+        if !known {
+            eprintln!("warning: the report's slides could not be matched to its headings: with a slide changed in PowerPoint, dashboard import reads them all from the deck");
+        }
+        crate::report_source::embed(
+            &deck,
+            &md,
+            &crate::report_source::files_of(&md, dir),
+            known.then_some(&starts[..]),
+        )?
+    } else if lower.ends_with(".pptx") {
         crate::report_pptx::pptx_with(doc, template_of(doc, source)?.as_deref())?
     } else if lower.ends_with(".docx") {
         crate::report_docx::docx(doc)?
@@ -1290,7 +1368,7 @@ fn write_doc(doc: &crate::report_pdf::Doc, out: &str, source: &Path) -> Result<u
 }
 
 #[cfg(not(feature = "pdf"))]
-fn write_doc(_: &crate::report_pdf::Doc, _: &str, _: &Path) -> Result<usize, String> {
+fn write_doc(_: &crate::report_pdf::Doc, _: &str, _: &Path, _: bool) -> Result<usize, String> {
     Err("this build has no PDF or Word output (build with `--features pdf`)".into())
 }
 

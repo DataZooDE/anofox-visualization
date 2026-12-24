@@ -16,6 +16,13 @@ pub struct Import {
     pub md: String,
     pub assets: Vec<(String, Vec<u8>)>,
     pub report: Vec<String>,
+    /// the template its front matter names, `None` for the built-in look
+    pub template: Option<String>,
+    /// the source stored in the deck (`--embed-source`), when not every
+    /// slide could take it: for `source.md`
+    pub source: Option<String>,
+    /// whether any of it is from a stored source
+    pub stored: bool,
 }
 
 /// A paragraph: its text as Markdown (bold kept), whether it is a bullet,
@@ -134,6 +141,8 @@ struct Deck {
     lost: Vec<(Loss, usize, usize)>,
     /// the current slide's connectors, and its shapes so far
     connectors: Vec<Connector>,
+    /// asset names a stored source has
+    taken: Vec<String>,
     drawn: usize,
     /// the box ids given so far (one deck, one name each)
     ids: Vec<String>,
@@ -288,7 +297,55 @@ fn loss_lines(lost: &[(Loss, usize, usize)]) -> Vec<String> {
 /// line — the layouts of another template); `template` the file name the
 /// deck names as its `reference-doc`.
 pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<Import, String> {
+    import_from(unzip(pptx)?, map, template, None)
+}
+
+/// [`import`], but a slide unchanged since `--embed-source` stored its source
+/// comes back as it was written (#1597).
+pub fn import_with_source(pptx: &[u8], template: &str) -> Result<Import, String> {
     let parts = unzip(pptx)?;
+    let src = crate::report_source::find(&parts);
+    let Some(src) = src else {
+        return import_from(parts, &[], template, None);
+    };
+    let now: Vec<String> = crate::report_source::slide_order(&parts)
+        .iter()
+        .map(|p| crate::report_source::fingerprint(&parts, p))
+        .collect();
+    if now.iter().eq(src.slides.iter().map(|s| &s.0)) {
+        return Ok(Import {
+            template: crate::report_source::reference_doc(
+                &crate::report_source::pieces(&src.md).0[0],
+            ),
+            md: src.md,
+            assets: src.files,
+            report: vec!["no slide has changed: the report as it was written".into()],
+            source: None,
+            stored: true,
+        });
+    }
+    import_from(parts, &[], template, Some((src, now)))
+}
+
+/// A slide's Markdown without its heading's `layout=`: the built-in look has
+/// no layouts to choose from.
+fn without_layout(b: &str) -> String {
+    let (head, rest) = b.split_once('\n').unwrap_or((b, ""));
+    let Some(a) = head.find("layout=\"") else {
+        return b.to_string();
+    };
+    let end = head[a + 8..].find('"').map_or(head.len(), |e| a + 9 + e);
+    let head = format!("{}{}", &head[..a], head[end..].trim_start());
+    let head = head.replace(" {}", "");
+    format!("{head}\n{rest}")
+}
+
+fn import_from(
+    parts: Vec<(String, Vec<u8>)>,
+    map: &[(String, String)],
+    template: &str,
+    src: Option<(crate::report_source::Source, Vec<String>)>,
+) -> Result<Import, String> {
     let text = |name: &str| {
         parts
             .iter()
@@ -317,6 +374,10 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
         .collect();
     let mut d = Deck {
         parts: parts.clone(),
+        taken: src
+            .iter()
+            .flat_map(|(s, _)| s.files.iter().map(|f| f.0.clone()))
+            .collect(),
         w,
         h,
         assets: Vec::new(),
@@ -329,7 +390,35 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
     let mut md = String::new();
     let mut front: Option<String> = None;
     let mut n_shown = 0;
+    // the slides that take their stored source, and the pieces of it
+    let runs = src.as_ref().map_or(Vec::new(), |(s, now)| {
+        crate::report_source::unchanged(s, now)
+    });
+    let pieces = src
+        .as_ref()
+        .map_or(Vec::new(), |(s, _)| crate::report_source::pieces(&s.md).0);
+    let kept_look = pieces
+        .first()
+        .map(|p| crate::report_source::reference_doc(p));
+    let mut read: Vec<usize> = Vec::new();
+    let mut skip = 0;
     for (k, part) in order.iter().enumerate() {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        if let Some((_, len, piece)) = runs.iter().find(|r| r.0 == k) {
+            n_shown += len;
+            skip = len - 1;
+            if let Some(p) = pieces.get(*piece).filter(|_| *piece > 0) {
+                md.push_str(p.trim_end());
+                md.push_str("\n\n");
+            }
+            continue;
+        }
+        if src.is_some() {
+            read.push(k + 1);
+        }
         let Some(xml) = text(part) else { continue };
         let n = k + 1;
         if start_tag(&xml, "p:sld").and_then(|t| attr(t, "show")) == Some("0") {
@@ -367,6 +456,16 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
         let slide = d.slide_md(n, n_shown == 1, &layout, items);
         match slide {
             SlideMd::Front(f) => front = Some(f),
+            SlideMd::Body(b) if kept_look == Some(None) => {
+                let b = without_layout(&b);
+                match continued(&md, &b) {
+                    Some(joined) => md = joined,
+                    None => {
+                        md.push_str(&b);
+                        md.push('\n');
+                    }
+                }
+            }
             SlideMd::Body(b) => match continued(&md, &b) {
                 // a slide this program split goes back in one piece
                 Some(joined) => {
@@ -383,8 +482,39 @@ pub fn import(pptx: &[u8], map: &[(String, String)], template: &str) -> Result<I
             md.push_str(&format!("::: notes\n{t}\n:::\n\n"));
         }
     }
+    if let (Some((src, _)), Some(first)) = (src, pieces.first()) {
+        let first = front.map_or(first.clone(), |f| {
+            crate::report_source::new_front(first, &f)
+        });
+        let slides: Vec<String> = read.iter().map(usize::to_string).collect();
+        let mut report = d.report;
+        if !read.is_empty() {
+            report.insert(
+                0,
+                format!(
+                    "{} {}: new or changed in PowerPoint — read from the slide, a chart as a picture; the report as it was is in source.md",
+                    if read.len() == 1 { "slide" } else { "slides" },
+                    slides.join(", ")
+                ),
+            );
+        }
+        report.extend(loss_lines(&d.lost));
+        let mut assets = src.files;
+        assets.extend(d.assets);
+        return Ok(Import {
+            md: format!("{}\n\n{md}", first.trim_end()),
+            assets,
+            report,
+            template: kept_look.flatten(),
+            source: Some(src.md),
+            stored: true,
+        });
+    }
     let front = front.unwrap_or_else(|| "title: Imported deck\n".into());
     Ok(Import {
+        template: Some(template.to_string()),
+        source: None,
+        stored: false,
         md: format!("---\n{front}format: slides\nreference-doc: {template}\n---\n\n{md}"),
         assets: d.assets,
         report: d.report.into_iter().chain(loss_lines(&d.lost)).collect(),
@@ -1148,11 +1278,14 @@ impl Deck {
         if let Some((name, _)) = self.assets.iter().find(|(_, b)| *b == bytes) {
             return Some(name.clone());
         }
+        let of = |stem: &str| format!("assets/{stem}{n}-");
+        let theirs = self.taken.iter().any(|a| a.starts_with(&of("s")));
+        let stem = of(if theirs { "new-s" } else { "s" });
         let name = format!(
-            "assets/s{n}-{}.{ext}",
+            "{stem}{}.{ext}",
             self.assets
                 .iter()
-                .filter(|(a, _)| a.starts_with(&format!("assets/s{n}-")))
+                .filter(|(a, _)| a.starts_with(&stem))
                 .count()
                 + 1
         );

@@ -511,7 +511,8 @@ fn from_layouts(target: &str) -> String {
 
 /// Build the template (see the module docs).
 pub fn template_from(pptx: &[u8]) -> Result<FromTemplate, String> {
-    let parts = unzip(pptx)?;
+    // (a source stored in the deck stays there, #1597)
+    let parts = crate::report_source::strip(unzip(pptx)?);
     let mut pkg = Pkg {
         parts,
         w: 10.0,
