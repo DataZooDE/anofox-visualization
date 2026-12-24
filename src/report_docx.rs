@@ -286,6 +286,38 @@ impl Writer {
         }
     }
 
+    /// A list's items at `level` (0 the outermost), the lists in an item
+    /// one level deeper (#1597).
+    fn list(&mut self, items: &[Value], ordered: bool, level: usize, ppr: &str) {
+        self.nums.push(ordered);
+        // 1 is the shared bullet list
+        let num = if ordered { self.nums.len() + 1 } else { 1 };
+        for li in items.iter().filter(|x| x.is_object()) {
+            let lc: &[Value] = li.get("c").and_then(Value::as_array).map_or(&[], |a| a);
+            let kind = |x: &Value| {
+                x.get("t")
+                    .and_then(Value::as_str)
+                    .filter(|t| matches!(*t, "ul" | "ol"))
+                    .map(|t| t == "ol")
+            };
+            let text: Vec<Value> = lc.iter().filter(|x| kind(x).is_none()).cloned().collect();
+            let r = self.inline_all(&text, Fmt::default());
+            self.para(
+                "ListParagraph",
+                &format!(
+                    "<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{num}\"/></w:numPr>{ppr}"
+                ),
+                &r,
+            );
+            for x in lc {
+                if let Some(ordered) = kind(x) {
+                    let c: &[Value] = x.get("c").and_then(Value::as_array).map_or(&[], |a| a);
+                    self.list(c, ordered, (level + 1).min(8), ppr);
+                }
+            }
+        }
+    }
+
     /// Inline nodes as runs.
     fn inline(&mut self, nodes: &[Value], f: Fmt) -> String {
         let mut out = String::new();
@@ -376,18 +408,7 @@ impl Writer {
                     self.para("Heading3", ppr, &r);
                 }
                 t @ ("ul" | "ol") => {
-                    self.nums.push(t == "ol");
-                    let num = self.nums.len() + 1; // 1 is the shared bullet list
-                    let num = if t == "ul" { 1 } else { num };
-                    for li in c.iter().filter(|x| x.is_object()) {
-                        let lc: &[Value] = li.get("c").and_then(Value::as_array).map_or(&[], |a| a);
-                        let r = self.inline_all(lc, Fmt::default());
-                        self.para(
-                            "ListParagraph",
-                            &format!("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num}\"/></w:numPr>{ppr}"),
-                            &r,
-                        );
-                    }
+                    self.list(c, t == "ol", 0, ppr);
                 }
                 "blockquote" => {
                     let r = self.inline_all(c, Fmt::default());
@@ -803,24 +824,33 @@ fn settings(update_fields: bool) -> String {
 
 /// Bullets (numId 1) and one restarting decimal list per `ol` (numId 2…).
 fn numbering(nums: &[bool]) -> String {
-    let lvl = |fmt: &str, text: &str| {
-        format!(
-            "<w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/><w:lvlText w:val=\"{text}\"/><w:lvlJc w:val=\"left\"/>\
-<w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl>"
-        )
+    // nine levels, each a step further in (#1597)
+    let levels = |f: &dyn Fn(usize) -> String| (0..9).map(f).collect::<String>();
+    let lvl = |fmt: &str, text: &dyn Fn(usize) -> String| {
+        levels(&|k| {
+            format!(
+                "<w:lvl w:ilvl=\"{k}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/><w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"left\"/>\
+<w:pPr><w:ind w:left=\"{}\" w:hanging=\"360\"/></w:pPr></w:lvl>",
+                text(k),
+                720 * (k + 1)
+            )
+        })
     };
     let mut x = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-<w:abstractNum w:abstractNumId=\"0\"><w:multiLevelType w:val=\"singleLevel\"/>{}</w:abstractNum>\
-<w:abstractNum w:abstractNumId=\"1\"><w:multiLevelType w:val=\"singleLevel\"/>{}</w:abstractNum>\
+<w:abstractNum w:abstractNumId=\"0\"><w:multiLevelType w:val=\"multilevel\"/>{}</w:abstractNum>\
+<w:abstractNum w:abstractNumId=\"1\"><w:multiLevelType w:val=\"multilevel\"/>{}</w:abstractNum>\
 <w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>",
-        lvl("bullet", "•"),
-        lvl("decimal", "%1.")
+        lvl("bullet", &|_| "•".into()),
+        lvl("decimal", &|k| format!("%{}.", k + 1))
     );
+    let restart = levels(&|k| {
+        format!("<w:lvlOverride w:ilvl=\"{k}\"><w:startOverride w:val=\"1\"/></w:lvlOverride>")
+    });
     for (k, _) in nums.iter().enumerate() {
         x.push_str(&format!(
-            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"1\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num>",
+            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"1\"/>{restart}</w:num>",
             k + 2
         ));
     }

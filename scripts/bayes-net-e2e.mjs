@@ -391,10 +391,11 @@ await clickAt(await rowAt(0, "discount", "yes"));
 let seen = await state(0);
 await clickAt(await rowAt(0, "discount", "yes"), { alt: true });
 // any summary change ends clickAt's wait, a render still on the seen evidence
-// too (flaked on #1448 and #1455): wait for the hand itself
-await page.waitForFunction(() => !!document.querySelectorAll("svg[data-diagram]")[0].querySelector(".dp-node-icon"), null, { timeout: 30000 }).catch(() => {});
+// too (flaked on #1448, #1455 and #1598): wait for the cut arc. Not for the
+// icon: the X and Y letters of this view are icons too
+await page.waitForFunction(() => !!document.querySelectorAll("svg[data-diagram]")[0].querySelector('polyline[data-cut="1"]'), null, { timeout: 30000 }).catch(() => {});
 let done = await state(0);
-check(seen.vals["stay.yes"] && done.vals["stay.yes"] && seen.vals["stay.yes"] !== done.vals["stay.yes"] && done.hand, "seeing then doing: renewal differs, a hand on the discount", [seen.vals, done.vals]);
+check(seen.vals["stay.yes"] && done.vals["stay.yes"] && seen.vals["stay.yes"] !== done.vals["stay.yes"] && done.cut.length > 0, "seeing then doing: renewal differs, the discount's arcs cut", [seen.vals, done.vals, done.cut]);
 await page.getByText("What if", { exact: true }).first().click();
 await page.waitForFunction(() => [...document.querySelectorAll("svg[data-diagram]")].some((s) => s.querySelector('[data-lane="Counterfactual world"]')), null, { timeout: 60000 }).catch(() => {});
 const twin = await page.evaluate(() => {

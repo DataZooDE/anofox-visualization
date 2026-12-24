@@ -180,6 +180,26 @@
   {
    "md": "Text\n\n```{=shapes}\n{\"shapes\":[{\"id\":\"a\",\"text\":\"<b>\"}],\"arrows\":[]}\n```\n",
    "html": "<p>Text</p><pre class=\"md-raw\" data-raw=\"shapes\" hidden><code>{&quot;shapes&quot;:[{&quot;id&quot;:&quot;a&quot;,&quot;text&quot;:&quot;&lt;b&gt;&quot;}],&quot;arrows&quot;:[]}\n</code></pre>"
+  },
+  {
+   "md": "- one\n    - one a\n        - deep\n    - one b\n- two",
+   "html": "<ul><li>one<ul><li>one a<ul><li>deep</li></ul></li><li>one b</li></ul></li><li>two</li></ul>"
+  },
+  {
+   "md": "1. first\n   - a\n   - b\n2. second\n\t1. tab",
+   "html": "<ol><li>first<ul><li>a</li><li>b</li></ul></li><li>second<ol><li>tab</li></ol></li></ol>"
+  },
+  {
+   "md": "- a\n    - b\n  - c\n- d\n    1. e\n    - f",
+   "html": "<ul><li>a<ul><li>b</li></ul><ul><li>c</li></ul></li><li>d<ol><li>e</li></ol><ul><li>f</li></ul></li></ul>"
+  },
+  {
+   "md": "  - indented\n  - list\n\ntext",
+   "html": "<ul><li>indented</li><li>list</li></ul><p>text</p>"
+  },
+  {
+   "md": "~~old~~ new, ~one~ and **~~both~~**",
+   "html": "<p><del>old</del> new, ~one~ and <strong><del>both</del></strong></p>"
   }
  ]
 }

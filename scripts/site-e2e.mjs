@@ -235,9 +235,15 @@ try {
 
   // ── 2. an in-place nav-link click: a window marker survives it, the URL changes ──
   await p.evaluate(() => (window.__e2eMarker = "still-here"));
+  // the new page's address and data, not "a panel": the page left behind has
+  // panels too, and a busy runner takes more than a moment to switch (#1598)
+  const landed = async (url, text) => {
+    await p.waitForURL(url, { timeout: 30000 }).catch(() => {});
+    await p.waitForFunction((t) => t.every((x) => (document.querySelector(".dash")?.textContent || "").includes(x)), text, { timeout: 30000 }).catch(() => {});
+    await sleep(500);
+  };
   await p.click('.served-nav a[data-nav-id="by-product"]');
-  await p.waitForSelector(".dash .panel", { timeout: 60000 });
-  await sleep(500);
+  await landed(BASE + "d/by-product/", ["150", "north"]);
   const markerSurvived = await p.evaluate(() => window.__e2eMarker);
   check(markerSurvived === "still-here", "in-place nav switch: no full reload (a window marker survives)");
   check(p.url() === BASE + "d/by-product/", `in-place nav switch: URL is now ${p.url()}`);
@@ -250,10 +256,10 @@ try {
 
   // ── 3. back/forward ──
   await p.goBack({ waitUntil: "networkidle" });
-  await sleep(500);
+  await landed(BASE, []);
   check(p.url() === BASE, `back: URL is ${p.url()}`);
   await p.goForward({ waitUntil: "networkidle" });
-  await sleep(500);
+  await landed(BASE + "d/by-product/", ["150", "north"]);
   check(p.url() === BASE + "d/by-product/", `forward: URL is ${p.url()}`);
 
   // ── 3b. #836: dashboards switch on one shared page — a dashboard's TEMP
@@ -289,7 +295,9 @@ try {
   // ── 5. S2: a `../x` path_vars value is dropped, never applied ──
   const p3 = await openPage(BASE + "d/by-product/?v.region=..%2Fetc");
   await p3.waitForSelector(".dash .panel", { timeout: 60000 });
-  await sleep(500);
+  // (as above: the panel is there before its rows; a value that got through
+  // would never show all three)
+  await p3.waitForFunction(() => ["north", "south", "east"].every((r) => (document.querySelector(".dash")?.textContent || "").includes(r)), null, { timeout: 30000 }).catch(() => {});
   const text3 = await p3.evaluate(() => document.querySelector(".dash")?.textContent || "");
   // unfiltered (the bad value dropped, `region` stays unset): every region's
   // rows still show, not just one — the same proof a server's 400 gives.

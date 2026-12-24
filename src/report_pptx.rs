@@ -377,13 +377,20 @@ fn clr(v: &str) -> String {
     }
 }
 
-/// A run of text: (text, bold, italic, code).
-type Run = (String, bool, bool, bool);
+/// What else a run of text may be: struck through, a link (#1597).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Extra {
+    strike: bool,
+    link: Option<String>,
+}
+
+/// A run of text: (text, bold, italic, code, struck or a link).
+type Run = (String, bool, bool, bool, Extra);
 /// A paragraph: its runs and its list level (0 none, 1 a bullet).
 type Para = (Vec<Run>, u8);
 
 fn run(t: &str, b: bool, i: bool, code: bool) -> Run {
-    (t.to_string(), b, i, code)
+    (t.to_string(), b, i, code, Extra::default())
 }
 fn para(runs: Vec<Run>, level: u8) -> Para {
     (runs, level)
@@ -401,17 +408,42 @@ fn text_of(n: &Value) -> String {
     }
 }
 
-/// Inline nodes as runs (bold, italic, code kept).
+/// Inline nodes as runs (bold, italic, code, struck and links kept).
 fn runs_of(nodes: &[Value], b: bool, i: bool, code: bool, out: &mut Vec<Run>) {
+    runs_in(nodes, (b, i, code), &Extra::default(), out);
+}
+
+fn runs_in(nodes: &[Value], marks: (bool, bool, bool), x: &Extra, out: &mut Vec<Run>) {
+    let (b, i, code) = marks;
     for n in nodes {
         match n {
-            Value::String(s) => out.push(run(s, b, i, code)),
+            Value::String(s) => out.push((s.clone(), b, i, code, x.clone())),
             Value::Object(m) => {
                 let c: &[Value] = m.get("c").and_then(Value::as_array).map_or(&[], |a| a);
                 match m.get("t").and_then(Value::as_str).unwrap_or("") {
-                    "b" => runs_of(c, true, i, code, out),
-                    "i" => runs_of(c, b, true, code, out),
-                    "code" => runs_of(c, b, i, true, out),
+                    "b" => runs_in(c, (true, i, code), x, out),
+                    "i" => runs_in(c, (b, true, code), x, out),
+                    "code" => runs_in(c, (b, i, true), x, out),
+                    "del" => {
+                        let x = Extra {
+                            strike: true,
+                            ..x.clone()
+                        };
+                        runs_in(c, marks, &x, out)
+                    }
+                    // a web or mail address; one inside the report is text
+                    "a" => {
+                        let link = m
+                            .get("href")
+                            .and_then(Value::as_str)
+                            .filter(|h| {
+                                ["http://", "https://", "mailto:"]
+                                    .iter()
+                                    .any(|s| h.starts_with(s))
+                            })
+                            .map(str::to_string);
+                        runs_in(c, marks, &Extra { link, ..x.clone() }, out)
+                    }
                     "br" => out.push(run("\n", b, i, code)),
                     "img" => out.push(run(
                         m.get("alt").and_then(Value::as_str).unwrap_or(""),
@@ -419,11 +451,45 @@ fn runs_of(nodes: &[Value], b: bool, i: bool, code: bool, out: &mut Vec<Run>) {
                         true,
                         code,
                     )),
-                    _ => runs_of(c, b, i, code, out),
+                    _ => runs_in(c, marks, x, out),
                 }
             }
             _ => {}
         }
+    }
+}
+
+/// A list's items as paragraphs at `depth` (1 the outermost), the lists in
+/// an item one level deeper (#1597).
+fn list_paras(items: &[Value], ordered: bool, depth: u8, out: &mut Vec<Para>) {
+    let lvl = if ordered { NUMBERED + depth - 1 } else { depth };
+    for li in items.iter().filter(|x| x.is_object()) {
+        let lc: &[Value] = li.get("c").and_then(Value::as_array).map_or(&[], |a| a);
+        let kind = |x: &Value| {
+            x.get("t")
+                .and_then(Value::as_str)
+                .filter(|t| matches!(*t, "ul" | "ol"))
+                .map(|t| t == "ol")
+        };
+        let text: Vec<Value> = lc.iter().filter(|x| kind(x).is_none()).cloned().collect();
+        let mut r = Vec::new();
+        runs_of(&text, false, false, false, &mut r);
+        out.push(para(r, lvl));
+        for x in lc {
+            if let Some(ordered) = kind(x) {
+                let c: &[Value] = x.get("c").and_then(Value::as_array).map_or(&[], |a| a);
+                list_paras(c, ordered, (depth + 1).min(9), out);
+            }
+        }
+    }
+}
+
+/// A list paragraph's depth (1 the outermost) and whether it is numbered.
+fn list_level(lvl: u8) -> Option<(u8, bool)> {
+    match lvl {
+        1..=9 => Some((lvl, false)),
+        NUMBERED..=41 => Some((lvl - NUMBERED + 1, true)),
+        _ => None,
     }
 }
 
@@ -455,19 +521,7 @@ fn paras_of(nodes: &[Value]) -> Vec<Para> {
         };
         let c: &[Value] = m.get("c").and_then(Value::as_array).map_or(&[], |a| a);
         match m.get("t").and_then(Value::as_str).unwrap_or("") {
-            "ul" | "ol" => {
-                let lvl = if m.get("t").and_then(Value::as_str) == Some("ol") {
-                    NUMBERED
-                } else {
-                    1
-                };
-                for li in c.iter().filter(|x| x.is_object()) {
-                    let lc: &[Value] = li.get("c").and_then(Value::as_array).map_or(&[], |a| a);
-                    let mut r = Vec::new();
-                    runs_of(lc, false, false, false, &mut r);
-                    out.push(para(r, lvl));
-                }
-            }
+            t @ ("ul" | "ol") => list_paras(c, t == "ol", 1, &mut out),
             "pre" => {
                 // raw Typst is the PDF's; shapes are drawn by Deck::shapes
                 if m.get("raw").is_some() {
@@ -514,7 +568,10 @@ fn text_height(paras: &[Para], pt: f64, width: f64) -> f64 {
                 BLOCK_HEAD => (n as f64 * 1.4 / per_line).ceil().max(1.0) * 1.4 + 0.4,
                 LABEL => (n as f64 * 0.8 / per_line).ceil().max(1.0) * 0.8 + 0.4,
                 TAGLINE => (n as f64 / per_line).ceil().max(1.0),
-                l => ((n as f64 + 4.0 * l as f64) / per_line).ceil().max(1.0),
+                l => {
+                    let depth = list_level(l).map_or(0, |x| x.0);
+                    ((n as f64 + 4.0 * depth as f64) / per_line).ceil().max(1.0)
+                }
             }
         })
         .sum();
@@ -541,6 +598,8 @@ fn text_height_spaced(paras: &[Para], pt: f64, width: f64, pct: f64) -> f64 {
                 0 | TAGLINE => (1.0, body, 0.0, 6.0),
                 _ => (1.0, body, 0.0, 4.0),
             };
+            let deeper = list_level(*lvl).map_or(0, |x| x.0.saturating_sub(1));
+            let n = n + 4.0 * f64::from(deeper);
             let lines = (n * size / per_line).ceil().max(1.0);
             // no space before the first paragraph, none after the last
             let before = if k == 0 { 0.0 } else { before };
@@ -557,7 +616,7 @@ const BLOCK_HEAD: u8 = 30;
 const LABEL: u8 = 31;
 /// A paragraph all in italics on a template's slide: a tagline, in grey.
 const TAGLINE: u8 = 32;
-/// An item of a numbered list (1., 2., …).
+/// An item of a numbered list (1., 2., …); one deeper, one more, to 41.
 const NUMBERED: u8 = 33;
 
 /// A box drawn on a slide (#1516): its id, the shape's id in the slide,
@@ -680,7 +739,8 @@ fn numbered_items(n: &Value) -> Option<Vec<(String, String)>> {
             .filter(|x| !x.as_str().is_some_and(|s| s.trim().is_empty()))
             .collect();
         let first = c.first()?;
-        if first.get("t").and_then(Value::as_str) != Some("b") {
+        let nested = |x: &&Value| matches!(x.get("t").and_then(Value::as_str), Some("ul" | "ol"));
+        if first.get("t").and_then(Value::as_str) != Some("b") || c.iter().any(nested) {
             return None;
         }
         let rest: String = c[1..]
@@ -796,6 +856,10 @@ struct Deck {
     card_share: Option<f64>,
     /// where the texts of that row start, from a card's top
     card_text_y: Option<f64>,
+    /// the number a list's next part starts at (#1597); 0: from one
+    num_start: usize,
+    /// arrows not drawn: (slide, from, to) (#1597)
+    lost_arrows: Vec<(usize, String, String)>,
 }
 
 impl Deck {
@@ -821,6 +885,8 @@ impl Deck {
             reserve: 0.0,
             card_share: None,
             card_text_y: None,
+            num_start: 0,
+            lost_arrows: Vec::new(),
         }
     }
 
@@ -844,7 +910,7 @@ impl Deck {
 
     fn runs_xml_in(&self, runs: &[Run], pt: f64, color: &str, font: &str) -> String {
         let mut x = String::new();
-        for (t, b, i, code) in runs {
+        for (t, b, i, code, extra) in runs {
             for (k, part) in t.split('\n').enumerate() {
                 if k > 0 {
                     x.push_str("<a:br/>");
@@ -853,8 +919,17 @@ impl Deck {
                     continue;
                 }
                 let face = if *code { "Consolas" } else { font };
+                let strike = if extra.strike {
+                    " strike=\"sngStrike\""
+                } else {
+                    ""
+                };
+                // (its relationship is made when the slide is written)
+                let link = extra.link.as_ref().map_or(String::new(), |u| {
+                    format!("<a:hlinkClick {LINK_MARK}{}\"/>", esc(u))
+                });
                 x.push_str(&format!(
-                    "<a:r><a:rPr lang=\"en-US\" sz=\"{}\" b=\"{}\" i=\"{}\" dirty=\"0\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"{}\"/></a:rPr><a:t>{}</a:t></a:r>",
+                    "<a:r><a:rPr lang=\"en-US\" sz=\"{}\" b=\"{}\" i=\"{}\"{strike} dirty=\"0\"><a:solidFill>{}</a:solidFill><a:latin typeface=\"{}\"/>{link}</a:rPr><a:t>{}</a:t></a:r>",
                     (pt * 100.0) as u32,
                     u8::from(*b),
                     u8::from(*i),
@@ -868,6 +943,8 @@ impl Deck {
     }
 
     fn paras_xml(&self, paras: &[Para], pt: f64, color: &str) -> String {
+        // a list split over slides counts on (#1597)
+        let mut start = self.num_start;
         paras
             .iter()
             .enumerate()
@@ -884,9 +961,9 @@ impl Deck {
                     };
                     let runs: Vec<Run> = r
                         .iter()
-                        .map(|(t, _, i, c)| {
+                        .map(|(t, _, i, c, x)| {
                             let t = if *lvl == LABEL { t.to_uppercase() } else { t.clone() };
-                            (t, true, *i, *c)
+                            (t, true, *i, *c, x.clone())
                         })
                         .collect();
                     return format!(
@@ -909,10 +986,26 @@ impl Deck {
                     color.to_string()
                 };
                 let color = color.as_str();
-                let ppr = if *lvl == NUMBERED {
-                    format!("<a:pPr marL=\"285750\" indent=\"-285750\">{ln}<a:spcAft><a:spcPts val=\"400\"/></a:spcAft><a:buFont typeface=\"+mn-lt\"/><a:buAutoNum type=\"arabicPeriod\"/></a:pPr>")
-                } else if *lvl > 0 && *lvl != TAGLINE {
-                    format!("<a:pPr marL=\"285750\" indent=\"-285750\">{ln}<a:spcAft><a:spcPts val=\"400\"/></a:spcAft><a:buFont typeface=\"Arial\"/><a:buChar char=\"•\"/></a:pPr>")
+                if !matches!(list_level(*lvl), Some((d, n)) if n || d > 1) {
+                    start = 0;
+                }
+                let ppr = if let Some((depth, numbered)) = list_level(*lvl) {
+                    let mark = if numbered {
+                        let at = if start > 1 && depth == 1 {
+                            format!(" startAt=\"{start}\"")
+                        } else {
+                            String::new()
+                        };
+                        format!("<a:buFont typeface=\"+mn-lt\"/><a:buAutoNum type=\"arabicPeriod\"{at}/>")
+                    } else {
+                        "<a:buFont typeface=\"Arial\"/><a:buChar char=\"•\"/>".to_string()
+                    };
+                    let nth = if depth > 1 {
+                        format!(" lvl=\"{}\"", depth - 1)
+                    } else {
+                        String::new()
+                    };
+                    format!("<a:pPr marL=\"{}\"{nth} indent=\"-285750\">{ln}<a:spcAft><a:spcPts val=\"400\"/></a:spcAft>{mark}</a:pPr>", 285_750 * u32::from(depth))
                 } else {
                     format!("<a:pPr marL=\"0\" indent=\"0\">{ln}<a:spcAft><a:spcPts val=\"600\"/></a:spcAft><a:buNone/></a:pPr>")
                 };
@@ -1042,12 +1135,18 @@ impl Deck {
             let n = self.slides.len() + 1;
             self.placeholder_fitted(n, "<p:ph type=\"title\"/>", d.as_ref(), title, "the title")
         } else {
+            let (share, cut) = fit_share(title, 30.0, true, W - 2.0 * MX - 0.2, 0.85);
+            if share < 0.8 || cut {
+                let n = self.slides.len() + 1;
+                self.fitted.push((n, "the title".into(), share, cut));
+            }
             let body = self.paras_xml(
                 &[para(vec![run(title, true, false, false)], 0)],
-                30.0,
+                30.0 * share,
                 &self.look.heading.clone(),
             );
-            let mut s = self.text_shape(MX, 0.4, W - 2.0 * MX, 0.9, &body, None, None);
+            let s = self.text_shape(MX, 0.4, W - 2.0 * MX, 0.9, &body, None, None);
+            let mut s = as_placeholder(&s, "Title", "<p:ph type=\"title\"/>");
             let accent = clr(&self.look.accent);
             let id = self.id();
             s.push_str(&format!(
@@ -1879,8 +1978,28 @@ impl Deck {
                 Some("right") => "r",
                 _ => "ctr",
             };
+            // text taller than its box: smaller, and said so (#1597)
+            let (paras, size) = (box_paras(&s.text), s.size.unwrap_or(16.0));
+            let has_icon = s.icon.is_some();
+            let room = r.3
+                - if has_icon {
+                    0.15 + (r.3 * 0.32).clamp(0.25, 0.5)
+                } else {
+                    0.0
+                };
+            let tall = |pt: f64| self.text_h(&paras, pt, r.2) - 0.15 > room.max(0.2);
+            let mut pt = size;
+            while pt > size * 0.6 + 1e-9 && tall(pt) {
+                pt -= 0.5;
+            }
+            let (share, cut) = (pt / size, tall(pt));
+            if share < 0.8 || cut {
+                let slide = self.slides.len();
+                self.fitted
+                    .push((slide, format!("the text of box #{id}"), share, cut));
+            }
             let body = self
-                .paras_xml(&box_paras(&s.text), s.size.unwrap_or(16.0), &ink)
+                .paras_xml(&paras, pt, &ink)
                 .replace("<a:pPr ", &format!("<a:pPr algn=\"{algn}\" "));
             let body = if body.is_empty() {
                 "<a:p><a:endParaRPr lang=\"en-US\"/></a:p>".to_string()
@@ -1927,6 +2046,8 @@ impl Deck {
                     .and_then(|sl| sl.boxes.iter().find(|b| b.0 == k).cloned())
             };
             let (Some(from), Some(to)) = (find(&a.from), find(&a.to)) else {
+                let slide = self.slides.len();
+                self.lost_arrows.push((slide, a.from.clone(), a.to.clone()));
                 continue;
             };
             let (p, q) = crate::shapes::arrow_ends(from.2, to.2);
@@ -2093,6 +2214,15 @@ impl Deck {
                 }
             });
         }
+        for (n, from, to) in &self.lost_arrows {
+            lay.warnings.push(crate::report_pdf::LayoutWarning {
+                code: "slide/arrow".into(),
+                page: *n,
+                message: format!(
+                    "the arrow from #{from} to #{to} isn't drawn: both boxes must be on its slide"
+                ),
+            });
+        }
         for (n, item, share) in &self.shrunk {
             lay.warnings.push(crate::report_pdf::LayoutWarning {
                 code: "slide/shrunk".into(),
@@ -2107,10 +2237,64 @@ impl Deck {
         lay
     }
 
+    /// Text on the slide; more than one slide holds goes on over the next
+    /// ones, between paragraphs (#1597).
     fn text_block(&mut self, paras: &[Para], pt: f64, bar: Option<&str>) {
+        let (w, full) = (self.f.bw, self.f.bottom - self.f.top);
+        let mut rest = paras;
+        while rest.len() > 1 && self.text_h(rest, pt, w) > full {
+            let started = self.slides.last().is_some_and(|s| !s.title_slide) && !self.fresh;
+            let left = self.f.bottom - self.y;
+            let avail = if !started {
+                (self.f.bottom - self.y.max(self.f.top)).min(full)
+            } else if left >= full * 0.4 {
+                left
+            } else {
+                self.room(f64::MAX / 4.0);
+                continue;
+            };
+            let mut k = (1..rest.len())
+                .take_while(|k| self.text_h(&rest[..*k], pt, w) <= avail)
+                .last()
+                .unwrap_or(1);
+            // a heading stays with the text under it
+            while k > 1 && matches!(rest[k - 1].1, BLOCK_HEAD | LABEL) {
+                k -= 1;
+            }
+            self.text_part(&rest[..k], pt, bar);
+            rest = &rest[k..];
+            // the numbered items before the cut, back to the list's start
+            let done = paras.len() - rest.len();
+            let items = paras[..done]
+                .iter()
+                .rev()
+                .take_while(|p| matches!(list_level(p.1), Some((d, n)) if n || d > 1))
+                .filter(|p| p.1 == NUMBERED)
+                .count();
+            self.num_start = if items > 0 { items + 1 } else { 0 };
+            self.room(f64::MAX / 4.0);
+        }
+        self.text_part(rest, pt, bar);
+        self.num_start = 0;
+    }
+
+    fn text_part(&mut self, paras: &[Para], pt: f64, bar: Option<&str>) {
         let w = self.f.bw;
         let mut pt = pt;
-        let mut h = self.text_h(paras, pt, w).min(self.f.bottom - self.f.top);
+        let full = self.f.bottom - self.f.top;
+        // one paragraph longer than a slide: smaller, and said so
+        if self.text_h(paras, pt, w) > full {
+            let mut p = pt;
+            while p > pt * 0.6 + 1e-9 && self.text_h(paras, p, w) > full {
+                p -= 0.5;
+            }
+            self.room(full);
+            let cut = self.text_h(paras, p, w) > full;
+            let slide = self.slides.len();
+            self.fitted.push((slide, "text".into(), p / pt, cut));
+            pt = p;
+        }
+        let mut h = self.text_h(paras, pt, w).min(full);
         // a block that nearly fits the room left: a little smaller, not on
         // a slide of its own
         let avail = self.f.bottom - self.y;
@@ -2137,9 +2321,71 @@ impl Deck {
         let ink = self.look.ink.clone();
         let body = self.paras_xml(paras, pt, &ink);
         let fill = bar.map(|_| self.look.card.clone());
-        let sh = self.text_shape(self.f.x, self.y, w, h, &body, fill.as_deref(), bar);
+        let mut sh = self.text_shape(self.f.x, self.y, w, h, &body, fill.as_deref(), bar);
+        if bar.is_none() {
+            sh = self.in_body(sh);
+        }
         self.note_pt(pt);
         self.push(sh, h + 0.12);
+    }
+
+    /// A slide's first text goes into its layout's body placeholder, so
+    /// PowerPoint's outline and screen readers have it (#1597); it keeps its
+    /// own place, spacing and type.
+    fn in_body(&mut self, sh: String) -> String {
+        let ph = match &self.tpl {
+            None => "<p:ph type=\"body\" idx=\"1\"/>".to_string(),
+            Some(t) => {
+                let d = t
+                    .layouts
+                    .iter()
+                    .find(|l| l.file == t.content_layout)
+                    .and_then(|l| {
+                        ph_details(&l.xml).into_iter().find(|p| {
+                            !p.number && matches!(p.kind.as_deref(), None | Some("body" | "obj"))
+                        })
+                    });
+                match d {
+                    Some(d) => match &d.kind {
+                        Some(k) => format!("<p:ph type=\"{}\" idx=\"{}\"/>", esc(k), esc(&d.idx)),
+                        None => format!("<p:ph idx=\"{}\"/>", esc(&d.idx)),
+                    },
+                    None => return sh,
+                }
+            }
+        };
+        let Some(s) = self.slides.last_mut() else {
+            return sh;
+        };
+        if s.title_slide || s.layout.is_some() || s.shapes.contains(&ph) {
+            return sh;
+        }
+        // what the layout would add: its line spacing, its space above
+        let mut out = String::new();
+        for (k, p) in sh.split("<a:pPr ").enumerate() {
+            if k == 0 {
+                out.push_str(p);
+                continue;
+            }
+            let (tag, more) = p.split_once('>').unwrap_or((p, ""));
+            let (own, after) = more.split_once("</a:pPr>").unwrap_or((more, ""));
+            let ln = if own.contains("<a:lnSpc>") {
+                ""
+            } else {
+                "<a:lnSpc><a:spcPct val=\"100000\"/></a:lnSpc>"
+            };
+            let own = if own.contains("<a:spcBef>") {
+                own.to_string()
+            } else {
+                own.replacen(
+                    "<a:spcAft>",
+                    "<a:spcBef><a:spcPts val=\"0\"/></a:spcBef><a:spcAft>",
+                    1,
+                )
+            };
+            out.push_str(&format!("<a:pPr {tag}>{ln}{own}</a:pPr>{after}"));
+        }
+        as_placeholder(&out, "Text", &ph)
     }
 
     fn image_xml(&mut self, png: Vec<u8>, x: f64, y: f64, w: f64, h: f64, alt: &str) -> String {
@@ -2513,15 +2759,15 @@ impl Deck {
     }
 
     fn table(&mut self, t: &crate::dashboard::TableText) {
-        self.table_with(t, &[], 13.0, false);
+        self.table_with(t, &[], &[], 13.0, false);
     }
 
     /// A Markdown table on a slide: a native table at the text size, the
     /// header row filled in the accent colour; cells set in bold stay bold.
     fn md_table(&mut self, node: &Value) {
-        let mut rows: Vec<Vec<(String, bool)>> = Vec::new();
-        // a column's alignment (`|---:|` is right) from its cells
-        let mut right: Vec<bool> = Vec::new();
+        let mut rows: Vec<Vec<(String, Vec<Run>)>> = Vec::new();
+        // a column's alignment (`|---:|`, `|:---:|`) from its cells
+        let mut align: Vec<&'static str> = Vec::new();
         let mut collect = |r: &Value| {
             for (k, c) in r
                 .get("c")
@@ -2531,22 +2777,24 @@ impl Deck {
                 .filter(|c| matches!(c.get("t").and_then(Value::as_str), Some("th" | "td")))
                 .enumerate()
             {
-                if right.len() <= k {
-                    right.push(false);
+                if align.len() <= k {
+                    align.push("l");
                 }
-                right[k] |= c.get("align").and_then(Value::as_str) == Some("right");
+                match c.get("align").and_then(Value::as_str) {
+                    Some("right") => align[k] = "r",
+                    Some("center") => align[k] = "ctr",
+                    _ => {}
+                }
             }
             let cells = r.get("c").and_then(Value::as_array).into_iter().flatten();
-            let row: Vec<(String, bool)> = cells
+            let row: Vec<(String, Vec<Run>)> = cells
                 .filter(|c| matches!(c.get("t").and_then(Value::as_str), Some("th" | "td")))
                 .map(|c| {
                     let cc: &[Value] = c.get("c").and_then(Value::as_array).map_or(&[], |a| a);
                     let mut r = Vec::new();
                     runs_of(cc, false, false, false, &mut r);
                     let text: String = r.iter().map(|x| x.0.as_str()).collect();
-                    let bold = r.iter().any(|x| !x.0.trim().is_empty())
-                        && r.iter().all(|x| x.1 || x.0.trim().is_empty());
-                    (text.trim().to_string(), bold)
+                    (text.trim().to_string(), r)
                 })
                 .collect();
             if !row.is_empty() {
@@ -2575,7 +2823,7 @@ impl Deck {
         let t = crate::dashboard::TableText {
             heads: head.iter().map(|c| c.0.clone()).collect(),
             numeric: (0..head.len())
-                .map(|k| right.get(k) == Some(&true))
+                .map(|k| align.get(k) == Some(&"r"))
                 .collect(),
             rows: rows
                 .iter()
@@ -2583,20 +2831,22 @@ impl Deck {
                 .collect(),
             totals: None,
         };
-        let bold: Vec<Vec<bool>> = rows
+        let rich: Vec<Vec<Vec<Run>>> = rows
             .iter()
-            .map(|r| r.iter().map(|c| c.1).collect())
+            .map(|r| r.iter().map(|c| c.1.clone()).collect())
             .collect();
         let pt = self.text_pt();
-        self.table_with(&t, &bold, pt, true);
+        self.table_with(&t, &rich, &align, pt, true);
     }
 
-    /// A table (rows that don't fit continue on a new slide); `bold[r][k]`
-    /// sets a body cell in bold, `filled` fills the header row.
+    /// A table (rows that don't fit continue on a new slide); `rich[r][k]`
+    /// is a body cell's runs, `align[k]` a column's alignment (else a number
+    /// column right), `filled` fills the header row.
     fn table_with(
         &mut self,
         t: &crate::dashboard::TableText,
-        bold_cells: &[Vec<bool>],
+        rich: &[Vec<Vec<Run>>],
+        align: &[&str],
         pt: f64,
         filled: bool,
     ) {
@@ -2653,8 +2903,15 @@ impl Deck {
                 used += height_of(&rows[end].0);
                 end += 1;
             }
-            let cell = |deck: &Deck, v: &str, k: usize, head: bool, bold: bool, band: bool| {
-                let right = t.numeric.get(k) == Some(&true);
+            let cell = |deck: &Deck, v: &[Run], k: usize, head: bool, band: bool| {
+                let al = align
+                    .get(k)
+                    .copied()
+                    .unwrap_or(if t.numeric.get(k) == Some(&true) {
+                        "r"
+                    } else {
+                        "l"
+                    });
                 let color = if head && filled {
                     deck.look.bg.clone()
                 } else if head {
@@ -2687,8 +2944,8 @@ impl Deck {
                 };
                 format!(
                     "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn=\"{}\"/>{}</a:p></a:txBody><a:tcPr marL=\"{m}\" marR=\"{m}\" marT=\"{mv}\" marB=\"{mv}\" anchor=\"ctr\">{no_lines}{border}{fill}</a:tcPr></a:tc>",
-                    if right { "r" } else { "l" },
-                    deck.runs_xml(&[run(v, head || bold, false, false)], pt, &color),
+                    al,
+                    deck.runs_xml(v, pt, &color),
                     m = if filled { 114300 } else { 64008 },
                     mv = if filled { 45720 } else { 27432 },
                 )
@@ -2696,25 +2953,23 @@ impl Deck {
             let mut x = String::new();
             x.push_str(&format!("<a:tr h=\"{}\">", e(head_h)));
             for (k, h) in t.heads.iter().enumerate() {
-                x.push_str(&cell(self, h, k, true, false, false));
+                x.push_str(&cell(self, &[run(h, true, false, false)], k, true, false));
             }
             x.push_str("</a:tr>");
             for (ri, (r, bold)) in rows[start..end].iter().enumerate() {
                 x.push_str(&format!("<a:tr h=\"{}\">", e(height_of(r))));
                 for k in 0..ncol {
-                    let b = bold_cells
+                    let plain = [run(
+                        r.get(k).map(String::as_str).unwrap_or(""),
+                        *bold,
+                        false,
+                        false,
+                    )];
+                    let v = rich
                         .get(start + ri)
                         .and_then(|r| r.get(k))
-                        .copied()
-                        .unwrap_or(false);
-                    x.push_str(&cell(
-                        self,
-                        r.get(k).map(String::as_str).unwrap_or(""),
-                        k,
-                        false,
-                        *bold || b,
-                        ri % 2 == 1,
-                    ));
+                        .map_or(&plain[..], |c| c);
+                    x.push_str(&cell(self, v, k, false, ri % 2 == 1));
                 }
                 x.push_str("</a:tr>");
             }
@@ -2824,27 +3079,17 @@ impl Deck {
                     40.0,
                     &heading,
                 );
-                shapes.push_str(&self.text_shape(
-                    MX + 0.2,
-                    2.2,
-                    W - 2.0 * MX - 0.4,
-                    1.6,
-                    &t,
-                    None,
-                    None,
-                ));
+                let sh = self.text_shape(MX + 0.2, 2.2, W - 2.0 * MX - 0.4, 1.6, &t, None, None);
+                shapes.push_str(&as_placeholder(&sh, "Title", "<p:ph type=\"ctrTitle\"/>"));
                 let mut y = 3.85;
                 if let Some(d) = desc {
                     let b =
                         self.paras_xml(&[para(vec![run(d, false, false, false)], 0)], 20.0, &muted);
-                    shapes.push_str(&self.text_shape(
-                        MX + 0.2,
-                        y,
-                        W - 2.0 * MX - 0.4,
-                        0.7,
-                        &b,
-                        None,
-                        None,
+                    let sh = self.text_shape(MX + 0.2, y, W - 2.0 * MX - 0.4, 0.7, &b, None, None);
+                    shapes.push_str(&as_placeholder(
+                        &sh,
+                        "Subtitle",
+                        "<p:ph type=\"subTitle\" idx=\"1\"/>",
                     ));
                     y += 0.75;
                 }
@@ -2930,9 +3175,25 @@ impl Deck {
                 j + 1
             ));
         }
+        // the links (#1597), an address once
+        let mut shapes = s.shapes.clone();
+        let mut j = 0;
+        while let Some(at) = shapes.find(LINK_MARK) {
+            let from = at + LINK_MARK.len();
+            let end = shapes[from..].find('"').map_or(shapes.len(), |e| from + e);
+            let url = shapes[from..end].to_string();
+            j += 1;
+            shapes = shapes.replace(
+                &format!("{LINK_MARK}{url}\""),
+                &format!("r:id=\"rIdLink{j}\""),
+            );
+            rels.push_str(&format!(
+                "<Relationship Id=\"rIdLink{j}\" Type=\"{REL}/hyperlink\" Target=\"{url}\" TargetMode=\"External\"/>"
+            ));
+        }
         rels.push_str("</Relationships>");
         out.push((format!("ppt/slides/slide{k}.xml"), format!(
-            "{HEAD}<p:sld {NS}><p:cSld><p:spTree>{GROUP}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", s.shapes).into_bytes()));
+            "{HEAD}<p:sld {NS}><p:cSld><p:spTree>{GROUP}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>", shapes).into_bytes()));
         out.push((
             format!("ppt/slides/_rels/slide{k}.xml.rels"),
             rels.into_bytes(),
@@ -2962,6 +3223,7 @@ impl Deck {
 <Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>\
 <Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>\
 <Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>\
+<Override PartName=\"/ppt/slideLayouts/slideLayout2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>\
 <Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>\
 <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>"
         );
@@ -2992,16 +3254,25 @@ impl Deck {
             files.extend(notes_master_parts("../theme/theme2.xml"));
             files.push(("ppt/theme/theme2.xml".into(), theme_xml(l).into_bytes()));
         }
-        files.push(("ppt/slideMasters/slideMaster1.xml".into(), format!("{HEAD}<p:sldMaster {NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rIdL\"/></p:sldLayoutIdLst></p:sldMaster>", l.bg).into_bytes()));
-        files.push(("ppt/slideMasters/_rels/slideMaster1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rIdL\" Type=\"{REL}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"../theme/theme1.xml\"/></Relationships>").into_bytes()));
-        files.push(("ppt/slideLayouts/slideLayout1.xml".into(), format!("{HEAD}<p:sldLayout {NS} type=\"blank\" preserve=\"1\"><p:cSld name=\"Blank\"><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>").into_bytes()));
-        files.push(("ppt/slideLayouts/_rels/slideLayout1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>").into_bytes()));
+        files.push(("ppt/slideMasters/slideMaster1.xml".into(), format!("{HEAD}<p:sldMaster {NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree>{GROUP}{}</p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rIdL\"/><p:sldLayoutId id=\"2147483650\" r:id=\"rIdL2\"/></p:sldLayoutIdLst></p:sldMaster>", l.bg, content_phs()).into_bytes()));
+        files.push(("ppt/slideMasters/_rels/slideMaster1.xml.rels".into(), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rIdL\" Type=\"{REL}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rIdL2\" Type=\"{REL}/slideLayout\" Target=\"../slideLayouts/slideLayout2.xml\"/><Relationship Id=\"rIdT\" Type=\"{REL}/theme\" Target=\"../theme/theme1.xml\"/></Relationships>").into_bytes()));
+        for (k, kind, name, phs) in [
+            (1, "title", "Title Slide", title_phs()),
+            (2, "obj", "Title and Content", content_phs()),
+        ] {
+            files.push((format!("ppt/slideLayouts/slideLayout{k}.xml"), format!("{HEAD}<p:sldLayout {NS} type=\"{kind}\" preserve=\"1\"><p:cSld name=\"{name}\"><p:spTree>{GROUP}{phs}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>").into_bytes()));
+            files.push((format!("ppt/slideLayouts/_rels/slideLayout{k}.xml.rels"), format!("{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>").into_bytes()));
+        }
         files.push(("ppt/theme/theme1.xml".into(), theme_xml(l).into_bytes()));
         for (k, s) in self.slides.into_iter().enumerate() {
             files.extend(Self::slide_parts(
                 k + 1,
                 &s,
-                "../slideLayouts/slideLayout1.xml",
+                if s.title_slide {
+                    "../slideLayouts/slideLayout1.xml"
+                } else {
+                    "../slideLayouts/slideLayout2.xml"
+                },
                 notes.as_ref(),
             ));
             for (name, png) in s.images {
@@ -3267,6 +3538,74 @@ impl Deck {
         }
         zip(&files)
     }
+}
+
+/// A placeholder of the built-in look's layouts: `ph` its `<p:ph …/>`, its
+/// place in inches, its prompt and its first level's style.
+fn layout_ph(id: u32, name: &str, ph: &str, r: Rect, prompt: &str, style: &str) -> String {
+    format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr>{ph}</p:nvPr></p:nvSpPr>\
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>\
+<p:txBody><a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle>{style}</a:lstStyle><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>{prompt}</a:t></a:r></a:p></p:txBody></p:sp>",
+        e(r.0), e(r.1), e(r.2), e(r.3)
+    )
+}
+
+/// A list style's first level: size (points), bold, a theme colour.
+fn lvl1(pt: u32, bold: bool, color: &str, bullet: bool) -> String {
+    let (margin, mark) = if bullet {
+        (
+            "marL=\"285750\" indent=\"-285750\"",
+            "<a:buFont typeface=\"Arial\"/><a:buChar char=\"•\"/>",
+        )
+    } else {
+        ("marL=\"0\" indent=\"0\"", "<a:buNone/>")
+    };
+    format!(
+        "<a:lvl1pPr {margin}>{mark}<a:defRPr sz=\"{}\" b=\"{}\"><a:solidFill><a:schemeClr val=\"{color}\"/></a:solidFill><a:latin typeface=\"+mn-lt\"/></a:defRPr></a:lvl1pPr>",
+        pt * 100,
+        u8::from(bold)
+    )
+}
+
+/// The built-in *Title and Content* layout's placeholders (its master's too).
+fn content_phs() -> String {
+    let w = W - 2.0 * MX;
+    layout_ph(
+        2,
+        "Title",
+        "<p:ph type=\"title\"/>",
+        (MX, 0.4, w, 0.9),
+        "Title",
+        &lvl1(30, true, "tx2", false),
+    ) + &layout_ph(
+        3,
+        "Text",
+        "<p:ph type=\"body\" idx=\"1\"/>",
+        (MX, BODY_TOP, w, BODY_BOTTOM - BODY_TOP),
+        "Text",
+        &lvl1(16, false, "tx1", true),
+    )
+}
+
+/// The built-in *Title Slide* layout's placeholders.
+fn title_phs() -> String {
+    let (x, w) = (MX + 0.2, W - 2.0 * MX - 0.4);
+    layout_ph(
+        2,
+        "Title",
+        "<p:ph type=\"ctrTitle\"/>",
+        (x, 2.2, w, 1.6),
+        "Title",
+        &lvl1(40, true, "tx2", false),
+    ) + &layout_ph(
+        3,
+        "Subtitle",
+        "<p:ph type=\"subTitle\" idx=\"1\"/>",
+        (x, 3.85, w, 0.7),
+        "Subtitle",
+        &lvl1(20, false, "tx1", false),
+    )
 }
 
 const NS: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"";
@@ -3819,6 +4158,19 @@ fn fit_share(text: &str, pt: f64, bold: bool, w: f64, h: f64) -> (f64, bool) {
         }
     }
     (0.6, true)
+}
+
+/// What stands for a link's relationship until its slide is written.
+const LINK_MARK: &str = "r:id=\"link:";
+
+/// A text box as the layout placeholder `ph`.
+fn as_placeholder(sh: &str, name: &str, ph: &str) -> String {
+    sh.replacen(
+        "<p:cNvSpPr txBox=\"1\"/><p:nvPr/>",
+        &format!("<p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr>{ph}</p:nvPr>"),
+        1,
+    )
+    .replacen("name=\"Text ", &format!("name=\"{name} "), 1)
 }
 
 /// `<a:bodyPr …>` with PowerPoint's shrink-on-overflow at `f` of the size.
