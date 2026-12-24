@@ -112,8 +112,64 @@ fn slides_reach_powerpoint_and_come_back() {
         assert!(deck.contains(want), "{want:?} is not in\n{deck}");
     }
     assert!(
-        out.contains("1 line or arrow") && out.contains("2 boxes"),
-        "{out}"
+        deck.contains("::: {#a .box left=") && deck.contains("[]{.arrow from=a to=b}"),
+        "{deck}"
     );
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// Boxes, arrows and a callout to PowerPoint and back, twice: the second
+/// deck says what the first one said.
+#[test]
+fn boxes_and_arrows_come_back() {
+    if Command::new("duckdb").arg("-v").output().is_err() {
+        common::skip_without("duckdb", "boxes_and_arrows_come_back");
+        return;
+    }
+    let d = std::env::temp_dir().join(format!("anofox-1597-boxes-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let round = |md: &Path, name: &str| -> (String, String) {
+        let pptx = d.join(format!("{name}.pptx"));
+        let o = dashboard(&[md, &pptx], &[]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let back = d.join(name);
+        let o = dashboard(&[&pptx], &["import", "-o", back.to_str().unwrap()]);
+        assert!(o.status.success());
+        (
+            std::fs::read_to_string(back.join("deck.md")).unwrap(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
+    };
+    let md = d.join("deck.md");
+    std::fs::write(
+        &md,
+        "---\ntitle: Boxes\nformat: slides\n---\n\n# Flow\n\n\
+::: {#call .box .absolute left=1in top=2in width=3in height=1in fill=accent color=bg}\nCustomers **call** us\n:::\n\
+::: {#fix .box .absolute left=7in top=2in width=3in height=1in shape=ellipse fill=none line=#FF0000}\nWe fix it\n:::\n\
+::: {#dec .box .absolute left=4in top=4.5in width=2.5in height=1.5in shape=diamond fill=#FDE68A size=14}\nCheck?\n:::\n\
+[]{.arrow from=call to=fix label=\"2 h\"}\n[]{.arrow from=fix to=dec .dashed color=#00AA00}\n\n\
+# Icon\n\n::: {#ic .box icon=show_chart}\nAlpha\n:::\n::: {#pl .box}\nBeta\n:::\n[]{.arrow from=ic to=pl}\n\n\
+# Told\n\n::: {.callout-warning title=\"Mind\"}\nThe gap.\n:::\n\n::: {.callout-tip}\nA hint.\n:::\n",
+    )
+    .unwrap();
+    let (one, said) = round(&md, "one");
+    for want in [
+        "::: {#call .box left=1in top=2in width=3in height=1in fill=accent",
+        "Customers **call** us",
+        "::: {#fix .box left=7in top=2in width=3in height=1in shape=ellipse fill=none line=#FF0000",
+        "::: {#dec .box left=4in top=4.5in width=2.5in height=1.5in shape=diamond fill=#FDE68A size=14}",
+        "[2 h]{.arrow from=call to=fix}",
+        " fill=card line=accent icon=show_chart}\nAlpha\n:::",
+        "[]{.arrow from=ic to=pl}",
+        "[]{.arrow from=fix to=dec .dashed color=#00AA00}",
+        "::: {.callout-warning title=\"Mind\"}\nThe gap.\n:::",
+        "::: {.callout-tip}\nA hint.\n:::",
+    ] {
+        assert!(one.contains(want), "{want:?} is not in\n{one}");
+    }
+    assert!(!said.contains("left out"), "{said}");
+    let (two, _) = round(&d.join("one/deck.md"), "two");
+    let body = |s: &str| s[s.find("# Flow").unwrap()..].to_string();
+    assert_eq!(body(&one), body(&two));
     std::fs::remove_dir_all(&d).ok();
 }

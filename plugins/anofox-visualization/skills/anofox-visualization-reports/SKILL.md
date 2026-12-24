@@ -135,7 +135,7 @@ How the table was built.
 | `echo: true` | shows its SQL above its output, as a code block (a document default: `echo: true` or `execute: {echo: true}` in the front matter; a chunk's `echo: false` wins) |
 | `lst-label: lst-x` / `lst-cap:` | with `echo`: numbers the code block ("Listing 1") with its caption; `@lst-x` refers to it |
 
-A Markdown table's caption goes on the line under it: `: Caption {#tbl-x}` (numbered, `@tbl-x` refers to it). Nest lists with four spaces a level; `~~struck~~` works. On slides, a list longer than a slide goes on over *(cont.)* slides: split it with `##` instead. `slide/arrow` in `--layout` means an arrow's boxes are not both on its slide. `dashboard import` prints a line for each kind of thing it left out of a PowerPoint deck: read them and redraw what matters (boxes as `::: {.box}`, connectors as `[]{.arrow from=a to=b}`).
+A Markdown table's caption goes on the line under it: `: Caption {#tbl-x}` (numbered, `@tbl-x` refers to it). Nest lists with four spaces a level; `~~struck~~` works. On slides, a list longer than a slide goes on over *(cont.)* slides: split it with `##` instead. `slide/arrow` in `--layout` means an arrow's boxes are not both on its slide. `dashboard import` prints a line for each kind of thing it left out of a PowerPoint deck: read them and redraw what matters. Drawn shapes with text come back as `::: {.box}` and the connectors between them as `[]{.arrow from=a to=b}`; rename generated ids such as `s3-12` when you edit them.
 
 ### In the prose
 
