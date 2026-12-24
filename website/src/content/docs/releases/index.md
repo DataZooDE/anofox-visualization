@@ -9,6 +9,7 @@ Releases are on [GitHub](https://github.com/DataZooDE/anofox-visualization/relea
 
 | From | Change |
 |---|---|
+| **v2026.12.24** | Lists indented by two or more spaces are nested, and `~~text~~` is struck through, in all Markdown text (dashboards, reports, slides). Lists that used to show flat may now show nested. |
 | **v2026.12.16** | `dashboard` exports (HTML, SVG, PDF, Word, PowerPoint) exit 1 when a statement failed, and name it on stderr; the file is still written. They used to exit 0. A missing optional input (`-- @requires`) is no failure. |
 | **v2026.11.9** | The website is the main page; the builder moved to `/app/` (old builder links forward there). In the browser, `current_date` is run as `today()`. |
 | **v2026.11.7** | Agent mode: an agent config needs `agent.bundle` and `agent.digest` (from `dashboard --publish`). |
