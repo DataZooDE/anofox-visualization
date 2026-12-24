@@ -239,10 +239,10 @@ async function carrierDecision(browser) {
 async function probe(browser) {
   const app = await open(browser, "probe");
   await app.expect("Bars for one of acme", "a title from an input and a @param");
-  const text = await app.text();
   // (beyond 2^53 a host's JSON.parse rounds the number before the page sees it)
-  check(/9.?007.?199.?254.?740.?991/.test(text), "probe: a 16-digit number keeps its digits", text);
-  check(/2026-03-01|Mar 1, 2026|1 Mar 2026|01\/03\/2026|3\/1\/2026/.test(text), "probe: a date is a date", text);
+  await app.expect(/9.?007.?199.?254.?740.?991/, "a 16-digit number keeps its digits");
+  await app.expect(/2026-03-01|Mar 1, 2026|1 Mar 2026|01\/03\/2026|3\/1\/2026/, "a date is a date");
+  const text = await app.text();
   check(!/undefined|\bNaN\b|\[object/.test(text), "probe: NULL is empty", text);
   await app.click("two");
   await app.expect("Bars for two of acme", "the other panels work beside a broken one");
