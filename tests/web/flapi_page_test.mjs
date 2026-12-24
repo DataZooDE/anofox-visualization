@@ -161,7 +161,7 @@ const ask = (page, panel, vars = {}, signal) => page.fetch("/api/panel", { metho
   assert.equal(event().stopped, true);
   assert.equal(page.search, "?tab=Second&v.region=A%26B&v.late=true", "only what differs from the defaults");
   const links = [];
-  page.onReady({ follow: (u) => links.push(u) });
+  page.onReady({ follow: (u) => links.push(u), forget: () => {} });
   assert.deepEqual(links, [], "the page started with it");
   event({ data: { jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { view: { tab: "first", vars: { region: "EU", top: 9, share: 0.5, late: false } } } } } });
   assert.deepEqual(links, ["#First%20%26%20best?v.region=EU&v.top=9&v.share=0.5&v.late=false"]);
@@ -206,7 +206,7 @@ const ask = (page, panel, vars = {}, signal) => page.fetch("/api/panel", { metho
   void page.search; // the page reads its start
   app.state.view = { tab: "second", vars: { region: "US", top: 5, share: 0.5, late: false }, selection: {} };
   const links = [];
-  page.onReady({ follow: (u) => links.push(u) });
+  page.onReady({ follow: (u) => links.push(u), forget: () => {} });
   assert.equal(links.length, 1);
 }
 

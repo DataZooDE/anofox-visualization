@@ -3421,7 +3421,7 @@ async function boot() {
     };
     const up = () => {
       $("splitter").classList.remove("dragging");
-      localStorage.setItem("dp_editor_w", ew);
+      lsSafe.setItem("dp_editor_w", ew);
       document.removeEventListener("mousemove", move);
       document.removeEventListener("mouseup", up);
     };
@@ -26479,5 +26479,5 @@ initHeaderMenu();
 sitePrepare()
   .catch((e) => status("site boot failed: " + e))
   .then(() => boot())
-  .then(() => window.__served?.onReady?.({ follow: followLink })) // #1579
+  .then(() => window.__served?.onReady?.({ follow: followLink, forget: () => servedCache.clear() })) // #1579
   .catch((e) => status("boot failed: " + e));

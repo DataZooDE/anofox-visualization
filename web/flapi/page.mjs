@@ -55,7 +55,9 @@ export function serve(app, { note = () => {} } = {}) {
   const plan = clientPlan(spec);
   const panels = new Map(spec.tabs.flatMap((t) => t.panels || []).map((p) => [p.name, p]));
   const cut = new Map(); // panel -> what is missing
-  let follow = null; // app.js's followLink, once the page is up
+  let hooks = null; // app.js's followLink and "forget the answers", once the page is up
+  let applying = false;
+  let own = new Set(); // the variables the page knows, in lower case
   let shown = null; // the view the page and the chat both have
   let start = null; // `search`, once read
 
@@ -112,6 +114,8 @@ export function serve(app, { note = () => {} } = {}) {
 
     /** The page shows this now: tell the chat. */
     onView({ tab, vars }) {
+      if (applying) return; // still the view before
+      own = new Set(Object.keys(vars).map((k) => k.toLowerCase()));
       const id = plan.tabs.find((t) => t.title === tab)?.id ?? state.view.tab;
       const view = { tab: id, vars: { ...viewVars(spec.vars, state.view.vars), ...viewVars(spec.vars, vars) }, selection: state.view.selection || {} };
       if (sign(view) === shown) return;
@@ -123,17 +127,26 @@ export function serve(app, { note = () => {} } = {}) {
 
     /** The chat shows this now: show it here. */
     applyView(view) {
+      const before = viewVars(spec.vars, state.view.vars);
+      const now = viewVars(spec.vars, view.vars);
       state.view = view;
-      if (!follow || sign(view) === shown) return;
+      if (!hooks || sign(view) === shown) return;
       shown = sign(view);
+      // the page keeps answers by its own variables: a `-- @param` isn't one
+      if (spec.vars.some(({ name }) => !own.has(name.toLowerCase()) && before[name] !== now[name])) hooks.forget();
       const tab = tabTitle(view.tab);
       const hash = plan.tabs.length > 1 && tab ? "#" + encodeURIComponent(tab) : "";
-      follow(`${hash}?${query(viewVars(spec.vars, view.vars)).join("&")}`);
+      applying = true;
+      try {
+        hooks.follow(`${hash}?${query(now).join("&")}`);
+      } finally {
+        applying = false;
+      }
     },
 
     /** app.js is up. */
-    onReady(hooks) {
-      follow = hooks.follow;
+    onReady(h) {
+      hooks = h;
       page.applyView(state.view); // one that came while it started
     },
   };

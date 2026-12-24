@@ -5,7 +5,7 @@
 //! the order flAPI runs a panel in: the plan's setup, the view's variables,
 //! the queries.
 
-use super::{build, plan_dashboard};
+use super::planned;
 use crate::dashboard::{render_dashboard, DashboardOptions, DataProvider};
 use crate::host::serving::{set_variable, sql_string_literal};
 use crate::roles::is_directive_panel;
@@ -36,8 +36,7 @@ pub fn render_dashboard_svg(
     let view: Json =
         serde_json::from_str(view).map_err(|e| format!("the view is not valid JSON: {e}"))?;
     let redact = redacted(&view)?;
-    plan_dashboard(script)?;
-    let built = build(script);
+    let built = planned(script)?;
     let sets = view_variables(&view, &built.plan)?;
     let panels = sql::plan(script);
     let only = drawn_statements(tab, &panels, &built.plan, &built.names)?;

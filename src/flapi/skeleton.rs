@@ -15,6 +15,11 @@ use crate::Role;
 /// Header and comment lines the page itself reads (`web/app.js`).
 const LINES: &[&str] = &[
     "title",
+    "group",
+    "description",
+    "author",
+    "date",
+    "abstract",
     "name",
     "inputs",
     "layout",
@@ -47,12 +52,34 @@ pub fn script(script: &str) -> String {
     out
 }
 
+/// `script` with an `x` for all that is not a line comment, line by line: a
+/// `-- @title` inside a value is data, not a header.
+pub(super) fn comments(script: &str) -> String {
+    let mut out = String::new();
+    for t in lex::tokenize(script) {
+        let text = t.text(script);
+        if t.kind == lex::TokKind::LineComment {
+            out.push_str(text);
+            continue;
+        }
+        for part in text.split_inclusive('\n') {
+            if !part.trim().is_empty() {
+                out.push('x');
+            }
+            if part.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
 /// The comment lines of a statement that the page reads. A `-- @tour` block
 /// is its line and the ones after it up to a line that isn't a comment.
 fn lines(raw: &str) -> String {
     let mut out = String::new();
     let mut in_tour = false;
-    for l in raw.lines().map(str::trim) {
+    for l in comments(raw).lines().map(str::trim) {
         let Some(c) = l.strip_prefix("--") else {
             in_tour = false;
             continue;

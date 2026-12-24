@@ -27,7 +27,7 @@ pub mod svg;
 
 use crate::host::serving::{parse_dashboard_meta, quote_ident, set_variable, sql_string_literal};
 use crate::sql::deps::{self, Deps};
-use crate::sql::{self, vars, Panel};
+use crate::sql::{self, lex, vars, Panel};
 use crate::{inputs, lint, InputKind, Role};
 use serde_json::{json, Map, Value as Json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -56,6 +56,10 @@ const VARIABLE_NAME: &str = "flapi/variable-name";
 /// The contract-v1 plan of `script`, or what keeps flAPI from serving it (the
 /// errors of [`lint_dashboard`], one per line).
 pub fn plan_dashboard(script: &str) -> Result<String, String> {
+    planned(script).map(|built| built.plan.to_string())
+}
+
+fn planned(script: &str) -> Result<Built, String> {
     let built = build(script);
     let errors: Vec<String> = all_findings(script, &built)
         .iter()
@@ -63,7 +67,7 @@ pub fn plan_dashboard(script: &str) -> Result<String, String> {
         .map(|f| format!("{}: {}", built.place(f), f.message))
         .collect();
     if errors.is_empty() {
-        Ok(built.plan.to_string())
+        Ok(built)
     } else {
         Err(errors.join("\n"))
     }
@@ -214,7 +218,7 @@ impl Vars {
 }
 
 fn build(script: &str) -> Built {
-    let meta = parse_dashboard_meta("", script);
+    let meta = parse_dashboard_meta("", &skeleton::comments(script));
     let panels = sql::plan(script);
     let sources = sql::source_statements(script);
     let deps = reads(&panels);
@@ -265,6 +269,10 @@ fn build(script: &str) -> Built {
     // setup that reads its sources at once, for the check below
     let mut now: Vec<(usize, String)> = Vec::new();
     for (i, p) in panels.iter().enumerate() {
+        if let Err(e) = setup::no_nested_write(&p.sql) {
+            error(i, ("flapi/setup", e));
+            continue;
+        }
         if p.setup {
             if !p.roles.is_empty() {
                 continue; // a ::MONEY_SCALE of the next panel, already in it
@@ -286,6 +294,15 @@ fn build(script: &str) -> Built {
             let message =
                 format!("{what} needs anofox's own server (`serve`): flAPI has no such service");
             error(i, (SERVER_ONLY, message));
+            continue;
+        }
+        if let Some(item) = many_columns(sources.get(i).map_or("", String::as_str)) {
+            let message = format!(
+                "`{}` can become several columns, which moves the names of those after it: read it in a \
+                 subquery or view and select its columns by name",
+                setup::head(&item)
+            );
+            error(i, ("flapi/many-columns", message));
             continue;
         }
         if let Err(e) = variables(&panels, i, rows[i].as_deref(), &mut vars) {
@@ -464,6 +481,32 @@ fn unreadable(name: &str, vars: &Vars) -> Option<Refusal> {
         "flapi/unknown-variable",
         format!("getvariable('{name}'): {why}"),
     ))
+}
+
+/// The first item of `source`'s select list that DuckDB may turn into several
+/// columns although it isn't a plain `*`: the plan names columns by position.
+/// (With a `*` in the list, they keep DuckDB's names.)
+fn many_columns(source: &str) -> Option<String> {
+    let items = sql::select_items(source);
+    if items.iter().any(sql::SelectItem::is_star) {
+        return None;
+    }
+    let several = |expr: &str| {
+        let toks: Vec<lex::Token> = lex::tokenize(expr)
+            .into_iter()
+            .filter(|t| !t.is_trivia())
+            .collect();
+        toks.windows(2).any(|w| {
+            let called = w[1].is_punct(expr, '(')
+                && lex::simple_ident(w[0].text(expr)).is_some_and(|n| {
+                    ["unnest", "unlist", "columns"]
+                        .iter()
+                        .any(|f| n.eq_ignore_ascii_case(f))
+                });
+            called || (w[0].is_punct(expr, '.') && w[1].is_punct(expr, '*'))
+        })
+    };
+    items.into_iter().map(|it| it.expr).find(|e| several(e))
 }
 
 /// What is worth a look on panel `p`; `renamed`: its columns that got another

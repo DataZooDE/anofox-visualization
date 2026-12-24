@@ -6,8 +6,9 @@
 //   node scripts/flapi-e2e.mjs --flapi <binary> --extension <anofox_visualization.duckdb_extension>
 //        --bundle <anofox-visualization-flapi-….tar.gz> [--svg draws|refuses] [--shots <dir>]
 //
-// The extension must be the C++ build for flAPI's DuckDB. `--svg refuses`: a
-// flAPI from before it sent the view's `redact` list. NODE_PATH: Playwright.
+// `--svg draws` needs the C++ build for flAPI's DuckDB and a flAPI that sends
+// the view's `redact` list. `--svg refuses`: one of them is missing (the C-API
+// toolkit has no SVG function), and there is no picture.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -59,6 +60,10 @@ SELECT area AS "Area" ::TABLE, big AS "Big", day AS "Day", maybe AS "Maybe", sec
 SELECT area::XAXIS, amount::BARCHART, 'Broken'::TITLE FROM read_csv('/marker/path.csv');
 -- @name secrets
 SELECT secret::XAXIS, dec::BARCHART, 'By secret'::TITLE FROM marker_table;
+`;
+const SLOW = `
+-- @name slow
+SELECT a.i % 3 ::XAXIS, sum(sqrt(a.i * b.i))::BARCHART FROM range(10000000) a(i), range(10000000) b(i) GROUP BY 1;
 `;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flapi-e2e-"));
 const carrier = fs.readFileSync(path.join(root, "tests/fixtures/flapi/carrier-decision.sql"), "utf8");
@@ -241,6 +246,8 @@ async function probe(browser) {
   check(!/undefined|\bNaN\b|\[object/.test(text), "probe: NULL is empty", text);
   await app.click("two");
   await app.expect("Bars for two of acme", "the other panels work beside a broken one");
+  await app.chat({ tab: "main", vars: { tenant: "globex", mode: "two" } });
+  await app.expect("Bars for two of globex", "the chat changes a @param, which has no input");
   await app.shot("probe");
   leaks(app, await app.frame().evaluate(() => document.documentElement.outerHTML));
   // (the broken panel's error is flAPI's answer, not a failed request)
@@ -263,7 +270,7 @@ async function fallback(browser) {
     if (!svgDraws) {
       check(await app.shows(/Decision|main|Probe/i), `${id}: fallback controls are there`);
       await sleep(500);
-      check(!(await app.frame().evaluate(() => !!document.querySelector("#flapi-fallback-svg svg"))), `${id}: an old flAPI gets no picture`);
+      check(!(await app.frame().evaluate(() => !!document.querySelector("#flapi-fallback-svg svg"))), `${id}: no picture without the SVG function and the redaction list`);
     } else if (id === "probe") {
       await app.expect("Bars for one of acme", "the picture has the chart");
       await app.expect("not shown to you", "the redacted column's chart is hidden");
@@ -285,13 +292,30 @@ async function fallback(browser) {
   }
 }
 
+// The picture's queries run on connections of the extension's own: viewers
+// don't see each other's choices, and flAPI's timeout reaches them.
+async function pictures() {
+  const draw = (dashboard, view) => rpc("tools/call", { name: "render_dashboard_view", arguments: { dashboard, view } });
+  const routes = ["EU0002", "DE0001", "EU0003", "DE0001", "EU0002", "EU0003", "EU0002", "DE0001"];
+  const drawn = await Promise.all(routes.map((route) => draw("carrier-decision", { tab: "forecast", vars: { route } })));
+  const wrong = drawn.map((r, i) => [routes[i], r.result?.structuredContent?.svg?.match(/Route (\w+):/)?.[1] ?? JSON.stringify(r).slice(0, 300)]).filter(([a, b]) => a !== b);
+  check(wrong.length === 0, "eight pictures at once show each viewer's own route", wrong.join("\n     "));
+
+  const from = Date.now();
+  const slow = JSON.stringify(await draw("slow", { tab: "main" }));
+  const took = Date.now() - from;
+  check(/timed out/i.test(slow) && took < 8000, "flAPI's timeout stops a slow picture", `${took} ms ${slow}`);
+  const after = await draw("carrier-decision", { tab: "forecast", vars: { route: "DE0001" } });
+  check(after.result?.structuredContent?.svg?.includes("Route DE0001"), "and the next one is drawn", JSON.stringify(after));
+}
+
 let flapi, browser, host;
 let log = "";
 try {
   fs.mkdirSync(path.join(dir, "ui-assets"));
   execFileSync("tar", ["-xzf", bundle, "--strip-components=1", "-C", path.join(dir, "ui-assets")]);
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const good = project("good", { "carrier-decision": { sql: carrier }, probe: { sql: PROBE, yaml: "  redact-columns: [secret]\n" } });
+  const good = project("good", { "carrier-decision": { sql: carrier }, probe: { sql: PROBE, yaml: "  redact-columns: [secret]\n" }, slow: { sql: SLOW, yaml: "  timeout-s: 1\n" } });
   const ok = validate(good);
   check(ok.code === 0, "flapi --validate-config accepts the dashboards", ok.text);
   const values = "FROM (VALUES ('EU0002'), ('DE0001'), ('EU0003')) t(route)";
@@ -312,6 +336,7 @@ try {
   host = http.createServer((_, res) => res.setHeader("Content-Type", "text/html").end("<body style='margin:0'></body>")).listen(HOST_PORT, "127.0.0.1");
   browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
   await Promise.all([carrierDecision(browser), probe(browser), fallback(browser)]);
+  if (svgDraws) await pictures();
 } catch (e) {
   check(false, "the run", `${e.stack}\n${log.slice(-3000)}`);
 } finally {

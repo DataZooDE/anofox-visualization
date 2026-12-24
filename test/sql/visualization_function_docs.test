@@ -29,7 +29,7 @@ WHERE function_name LIKE 'anofox_%'
 ORDER BY ALL;
 ----
 
-# Five scalars (anofox_render, anofox_contract_version, and flAPI's
+# Six scalars (anofox_render, anofox_contract_version, and flAPI's
 # anofox_plan_dashboard, anofox_lint_dashboard and anofox_visualization_version),
 # six column macros and twenty-two contract plot macros (factor graphs are a
 # plugin, #1218).

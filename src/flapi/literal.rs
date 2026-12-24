@@ -119,7 +119,7 @@ impl Table {
             .cols
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.to_lowercase() == name.to_lowercase());
+            .filter(|(_, c)| c.eq_ignore_ascii_case(name));
         let (i, _) = hits.next()?;
         hits.next().is_none().then_some(i)
     }
@@ -149,7 +149,7 @@ fn sort(rows: &mut [Row], items: &[Item], table: &Table, keys: &[(Key, bool)]) -
                 // a select-list alias comes before a source column
                 Key::Column(t, name) => match items
                     .iter()
-                    .position(|i| t.is_none() && i.name.to_lowercase() == name.to_lowercase())
+                    .position(|i| t.is_none() && i.name.eq_ignore_ascii_case(name))
                 {
                     Some(i) => cells[i].clone(),
                     None => table.rows[*n].get(table.column(t, name)?)?.clone(),

@@ -6,7 +6,7 @@
 //! What would change the shared database, or needs a right the connection
 //! doesn't have, is refused.
 
-use crate::sql::lex::{tokenize, TokKind, Token};
+use crate::sql::lex::{self, tokenize, TokKind, Token};
 
 /// What a setup statement does, for the caller's checks.
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +43,10 @@ pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
         return as_is();
     }
     if crate::sql::is_query_statement(stmt) {
+        // `WITH … INSERT INTO t …`
+        if lex::find_top_level_any(stmt, &["INSERT", "UPDATE", "DELETE", "MERGE"], 0).is_some() {
+            return Err(shared(stmt));
+        }
         // rows of a query without a role go nowhere; one run for its effect
         // (`SELECT setseed(0.5)`) stays
         return if crate::sql::is_undrawn_query(stmt) {
@@ -62,10 +66,7 @@ pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
     if let Some(i) = target {
         return match object(stmt, &toks, i) {
             Some((name, _)) if created.contains(&name.to_lowercase()) => as_is(),
-            _ => Err(format!(
-                "`{}` changes a table that this script did not create: flAPI's database is shared by all viewers",
-                head(stmt)
-            )),
+            _ => Err(shared(stmt)),
         };
     }
     if word(0, "load") || word(0, "install") || word(0, "attach") || word(0, "use") {
@@ -78,6 +79,37 @@ pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
         "`{}` can't be part of a dashboard that flAPI serves: setup may create tables, views and macros and set variables",
         head(stmt)
     ))
+}
+
+fn shared(stmt: &str) -> String {
+    format!(
+        "`{}` changes a table that this script did not create: flAPI's database is shared by all viewers",
+        head(stmt)
+    )
+}
+
+/// Refuses a write in brackets, as in `WITH w AS (INSERT INTO t …) SELECT …`.
+pub fn no_nested_write(stmt: &str) -> Result<(), String> {
+    let toks: Vec<Token> = tokenize(stmt)
+        .into_iter()
+        .filter(|t| !t.is_trivia())
+        .collect();
+    let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(stmt, w));
+    let writes = (0..toks.len()).any(|i| {
+        toks[i].is_punct(stmt, '(')
+            && ((word(i + 1, "insert") && (word(i + 2, "into") || word(i + 2, "or")))
+                || (word(i + 1, "delete") && word(i + 2, "from"))
+                || (word(i + 1, "merge") && word(i + 2, "into"))
+                || (word(i + 1, "update")
+                    && toks
+                        .get(i + 2)
+                        .is_some_and(|t| matches!(t.kind, TokKind::Word | TokKind::QuotedIdent))))
+    });
+    if writes {
+        Err(shared(stmt))
+    } else {
+        Ok(())
+    }
 }
 
 /// `CREATE [OR REPLACE] [TEMP] TABLE|VIEW|MACRO|FUNCTION [IF NOT EXISTS] name …`

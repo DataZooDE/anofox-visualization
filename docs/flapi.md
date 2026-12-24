@@ -61,7 +61,8 @@ session: first the setup, then the viewer's choices, then the panel. It knows va
 | `flapi/load` | `-- @load <ext>` | `LOAD <ext>` in the connection's `init` |
 | `flapi/requires` | `-- @requires` | leave it out |
 | `flapi/server-only` | what needs anofox's own server: `::SUBMIT`, `viewer_state`, … | [the locked server](secure-serving.md) |
-| `flapi/setup` | setup that can't run once per session | the message says what |
+| `flapi/setup` | setup that can't run once per session, or writes to a table the script did not create | the message says what |
+| `flapi/many-columns` | an item that can become several columns, next to others: `unnest(s)`, `COLUMNS(…)`, `(s).*` | select them by name from a subquery or view |
 | `flapi/tab` | a tab whose title comes from data | a constant title |
 
 Errors of `dashboard --check` that show without the data are reported too. Warnings don't stop flAPI:
@@ -73,8 +74,9 @@ Errors of `dashboard --check` that show without the data are reported too. Warni
 - **Never the SQL.** The page gets the layout, the constant texts and the rows flAPI answers with; not a query, a table
   name or a path. Tab titles, option lists and other constants are in the page for everyone who may open the dashboard.
 - **`redact-columns`** match a column by the name in your `SELECT` (its alias). A title or text built from a redacted
-  column shows it: flAPI replaces whole columns, not parts of a text.
-- **Row limit.** flAPI cuts a panel at `max-rows` (default 1000); the page says so on the panel.
+  column shows it: flAPI replaces whole columns, not parts of a text. A constant you write into the `SELECT`
+  is layout, not data, and stays in the page under any name.
+- **Row limit.** flAPI cuts a panel at `max-rows` (default 1000); a line under the page names the panels.
 - **Whole numbers beyond 2^53** lose their last digits, as everywhere in JSON: cast them to `VARCHAR`.
 - **Maps** load their boundaries from the bundle; tile backgrounds are off.
 
