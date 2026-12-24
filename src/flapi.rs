@@ -542,3 +542,9 @@ fn own_columns(p: &Panel, items: &[sql::SelectItem]) -> Option<Vec<String>> {
             .collect(),
     )
 }
+
+/// What keeps flAPI from serving `script`, and what is worth a look, as the
+/// contract's JSON array; `None` when there is nothing.
+pub fn lint_dashboard(_script: &str) -> Option<String> {
+    None
+}

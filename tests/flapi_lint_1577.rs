@@ -1,0 +1,210 @@
+//! #1577: `anofox_lint_dashboard(script)`: what flAPI logs, or refuses to load.
+
+use anofox_visualization::flapi::{lint_dashboard, plan_dashboard};
+use serde_json::Value as Json;
+
+const CARRIER: &str = include_str!("fixtures/flapi/carrier-decision.sql");
+
+fn lint(script: &str) -> Vec<Json> {
+    lint_dashboard(script).map_or_else(Vec::new, |j| serde_json::from_str(&j).unwrap())
+}
+
+fn errors(script: &str) -> Vec<Json> {
+    lint(script)
+        .into_iter()
+        .filter(|f| f["severity"] == "error")
+        .collect()
+}
+
+/// A script per finding: `(code, the statement or panel it is on, what the
+/// message must name, script)`.
+const REFUSED: &[(&str, &str, &str, &str)] = &[
+    ("flapi/input-from-data", "statement 2", "region",
+     "CREATE TABLE t AS SELECT 'a' AS region; SELECT DISTINCT region ::DROPDOWN FROM t;"),
+    ("flapi/variable-name", "statement 1", "my region", "SELECT 'a' AS \"my region\" ::TEXT;"),
+    ("flapi/one-value", "statement 1", "::MULTISELECT", "SELECT v AS k ::MULTISELECT FROM (VALUES ('a'), ('b')) t(v);"),
+    ("flapi/one-value", "statement 1", "::DATERANGE", "SELECT DATE '2026-01-01' AS a ::DATERANGE, DATE '2026-02-01' AS b;"),
+    ("flapi/one-value", "statement 1", "::PERIOD", "SELECT 'last_30d' AS p ::PERIOD;"),
+    ("flapi/one-value", "statement 1", "multi", "SELECT 'region multi'::SELECT_AS; SELECT 'a'::XAXIS, 1::BARCHART;"),
+    ("flapi/one-value", "statement 1", "::DRILL", "SELECT 'a > b'::DRILL; SELECT 'a'::XAXIS, 1::BARCHART;"),
+    ("flapi/one-value", "statement 1", "::ROWSELECT", "SELECT 'multi'::ROWSELECT; SELECT 1 AS a ::TABLE;"),
+    ("flapi/one-value", "panel_2", "week_from",
+     "SELECT 'week'::SELECT_AS; SELECT 1::XAXIS, 1::LINECHART; SELECT 1::METRIC WHERE getvariable('week_from') IS NULL;"),
+    ("flapi/server-only", "statement 1", "::FORM",
+     "SELECT 'a' AS f ::FORM, 'text' AS type;"),
+    ("flapi/server-only", "panel_1", "::SUBMIT", "SELECT id::SUBMIT, 'a'::SUBMIT_VARS FROM (SELECT 1 AS id);"),
+    ("flapi/server-only", "statement 1", "::SAVE", "SELECT 'Save'::SAVE, 'g'::SAVE_FORM;"),
+    ("flapi/server-only", "panel_1", "::PAGED", "SELECT i AS a ::PAGED FROM range(3) t(i);"),
+    ("flapi/server-only", "statement 1", "::SCENARIO", "SELECT 'base' AS s ::SCENARIO;"),
+    ("flapi/server-only", "statement 1", "::MAPTILES", "SELECT 'on'::MAPTILES; SELECT 'POINT(1 1)'::MAP;"),
+    ("flapi/server-only", "panel_1", "viewer_state", "SELECT count(*)::METRIC FROM viewer_state;"),
+    ("flapi/requires", "panel_1", "@requires", "-- @requires data/x.csv\nSELECT count(*)::METRIC FROM 'data/x.csv';"),
+    ("flapi/unknown-variable", "panel_1", "anofox_data", "SELECT getvariable('anofox_data')::METRIC;"),
+    ("flapi/unknown-variable", "statement 1", "anofox_data",
+     "CREATE TABLE t AS SELECT * FROM read_csv(getvariable('anofox_data') || '/a.csv');"),
+    ("flapi/unknown-variable", "panel_1", "__claim_user", "SELECT getvariable('__claim_user')::LABEL, 1::METRIC;"),
+    ("flapi/unknown-variable", "panel_1", "regoin", "SELECT 'x' AS region ::TEXT; SELECT 1::METRIC WHERE getvariable('regoin') = 'x';"),
+    ("flapi/setup-reads-viewer", "statement 3", "route",
+     "SELECT 'x' AS route ::TEXT; CREATE VIEW v AS SELECT getvariable('route') AS r; CREATE TABLE t AS SELECT * FROM v; SELECT r::TABLE FROM t;"),
+    ("flapi/setup", "statement 1", "init", "LOAD spatial;"),
+    ("flapi/setup", "statement 1", "init", "ATTACH 'x.db' AS x;"),
+    ("flapi/setup", "statement 1", "shared", "INSERT INTO other VALUES (1);"),
+    ("flapi/setup", "statement 1", "schema", "CREATE TABLE main.t AS SELECT 1 AS a;"),
+    ("flapi/setup", "statement 1", "CREATE SEQUENCE", "CREATE SEQUENCE s;"),
+    ("flapi/setup", "statement 1", "COPY", "COPY (SELECT 1) TO 'x.csv';"),
+    ("flapi/load", "statement 1", "init", "-- @load spatial\nSELECT 1::METRIC;"),
+    ("flapi/tab", "statement 1", "::TAB", "SELECT 'Week ' || extract(week FROM current_date)::TAB; SELECT 1::METRIC;"),
+    // an error of `dashboard --check` stays one
+    ("silent-setup", "statement 1", "role", "SELECT a FROM (SELECT 1::METRIC AS a);"),
+];
+
+#[test]
+fn each_construct_flapi_cannot_serve_is_an_error() {
+    for (code, at, names, script) in REFUSED {
+        let all = errors(script);
+        let hit = all
+            .iter()
+            .find(|f| f["code"] == *code)
+            .unwrap_or_else(|| panic!("no {code} for {script}: {all:?}"));
+        assert_eq!(hit["panel"], *at, "{script}: {hit}");
+        assert!(
+            hit["message"].as_str().unwrap().contains(names),
+            "{script}: {hit}"
+        );
+    }
+}
+
+#[test]
+fn views_macros_and_table_reads_of_plain_setup_variables_are_fine() {
+    for script in [
+        "SELECT 'x' AS route ::TEXT; CREATE VIEW v AS SELECT getvariable('route') AS r; CREATE TABLE t AS SELECT 1 AS a;
+         -- @name a
+         SELECT r::TABLE FROM v;",
+        "SET VARIABLE cut = 3; CREATE TABLE t AS SELECT getvariable('cut') AS a;
+         -- @name a
+         SELECT a::METRIC, getvariable('cut')::LABEL FROM t;",
+        "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1); DELETE FROM t WHERE a = 2;
+         -- @name a
+         SELECT a::METRIC FROM t;",
+        // a click variable without a ::SELECT_AS
+        "-- @name a
+         SELECT 1::METRIC WHERE getvariable('selected') = '';",
+    ] {
+        assert_eq!(lint(script), Vec::<Json>::new(), "{script}");
+    }
+}
+
+#[test]
+fn clean_is_null_not_an_empty_list() {
+    assert_eq!(
+        lint_dashboard("-- @name a\nSELECT 1::METRIC, 'One'::LABEL;"),
+        None
+    );
+}
+
+#[test]
+fn carrier_decision_has_only_the_expected_warnings() {
+    let all = lint(CARRIER);
+    assert!(!all.is_empty());
+    for f in &all {
+        assert_eq!(f["severity"], "warning", "{f}");
+        assert!(
+            matches!(
+                f["code"].as_str(),
+                Some("flapi/unnamed-panel" | "flapi/duplicate-column")
+            ),
+            "{f}"
+        );
+    }
+    // saving_eur_quarter is the y and the rank of one scatter plot
+    assert!(all.iter().any(|f| f["code"] == "flapi/duplicate-column"
+        && f["message"]
+            .as_str()
+            .unwrap()
+            .contains("saving_eur_quarter")));
+}
+
+#[test]
+fn a_copy_with_a_data_driven_dropdown_has_one_error_naming_it() {
+    let script = CARRIER.replace(
+        "SELECT route AS route ::BUTTONS, 'Route'::LABEL FROM (VALUES ('EU0002'), ('DE0001'), ('EU0003')) t(route);",
+        "SELECT DISTINCT route AS route ::DROPDOWN, 'Route'::LABEL FROM volume;",
+    );
+    assert_ne!(script, CARRIER);
+    let all = errors(&script);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(all[0]["message"].as_str().unwrap().contains("route"));
+}
+
+#[test]
+fn redaction_does_not_reach_into_a_contract_plot() {
+    let all = lint(
+        "-- @name a\nSELECT anofox_plot_terms(t) FROM (SELECT 'x' AS term, 1.0 AS estimate) t;",
+    );
+    assert!(
+        all.iter()
+            .any(|f| f["code"] == "flapi/packed-rows" && f["severity"] == "warning"),
+        "{all:?}"
+    );
+}
+
+/// Every example dashboard of the repository.
+fn dashboards() -> Vec<(String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut out = Vec::new();
+    let mut dirs = vec![
+        root.join("web/examples"),
+        root.join("examples"),
+        root.join("tests/fixtures/flapi"),
+    ];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "sql") {
+                out.push((
+                    p.display().to_string(),
+                    std::fs::read_to_string(&p).unwrap(),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The same rules decide both: what lints without an error plans, and what
+/// doesn't is not planned.
+#[test]
+fn a_script_plans_exactly_when_it_lints_without_errors() {
+    let mut planned = 0;
+    for (file, script) in dashboards() {
+        let e: Vec<Json> = errors(&script);
+        let plan = plan_dashboard(&script);
+        assert_eq!(
+            e.is_empty(),
+            plan.is_ok(),
+            "{file}: {e:?} / {:?}",
+            plan.err()
+        );
+        planned += usize::from(e.is_empty());
+    }
+    assert!(
+        planned >= 3,
+        "{planned} dashboards of the examples can be served"
+    );
+}
+
+/// `dashboard --check` keeps the examples clean, so without a database there
+/// must be nothing either: what only a query can tell isn't guessed.
+#[test]
+fn no_finding_of_dashboard_check_is_invented_without_a_database() {
+    for (file, script) in dashboards() {
+        for f in lint(&script) {
+            assert!(
+                f["code"].as_str().unwrap().starts_with("flapi/"),
+                "{file}: {f}"
+            );
+        }
+    }
+}
