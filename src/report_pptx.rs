@@ -42,6 +42,17 @@ pub fn pptx_with(doc: &Doc, template: Option<&[u8]>) -> Result<Vec<u8>, String> 
     build(doc, template)?.finish(doc)
 }
 
+/// The document as a `.pptx` file, and for each slide the heading it starts
+/// at (1 the first; 0 the title slide), for `--embed-source` (#1597).
+pub fn pptx_with_heads(
+    doc: &Doc,
+    template: Option<&[u8]>,
+) -> Result<(Vec<u8>, Vec<usize>), String> {
+    let d = build(doc, template)?;
+    let heads = d.slides.iter().map(|s| s.head).collect();
+    Ok((d.finish(doc)?, heads))
+}
+
 /// Where the blocks landed on the slides (#1507: `dashboard report.md
 /// deck.pptx --layout`): each slide's items and fill, a slide continued
 /// on a *(cont.)* slide, a chart shrunk to fit.
@@ -173,8 +184,14 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
             d.item = item;
         }
         match b {
-            Block::Part(t) | Block::Appendix(t) => d.heading(t, true),
-            Block::Section(t) => d.heading(t, false),
+            Block::Part(t) | Block::Appendix(t) => {
+                d.heads += 1;
+                d.heading(t, true)
+            }
+            Block::Section(t) => {
+                d.heads += 1;
+                d.heading(t, false)
+            }
             Block::Prose(title, nodes) => {
                 if let Some(t) = title {
                     let pt = d.text_pt();
@@ -628,6 +645,8 @@ struct Slide {
     min_pt: f64,
     shapes: String,
     images: Vec<(String, Vec<u8>)>,
+    /// the headings so far when it was started (#1597)
+    head: usize,
     title_slide: bool,
     /// its template layout (#1521, a file in `ppt/slideLayouts/`), if not
     /// the content layout
@@ -836,6 +855,8 @@ struct Deck {
     fresh: bool,
     ids: u32,
     pics: u32,
+    /// headings so far (#1597)
+    heads: usize,
     /// the block being placed, as a layout item (#1507)
     item: String,
     /// charts drawn smaller than their size to fit: (slide, item, share)
@@ -899,6 +920,7 @@ impl Deck {
             card_text_y: None,
             num_start: 0,
             lost_arrows: Vec::new(),
+            heads: 0,
         }
     }
 
@@ -1172,6 +1194,7 @@ impl Deck {
         self.slides.push(Slide {
             shapes,
             images: Vec::new(),
+            head: self.heads,
             title_slide: false,
             layout: None,
             pics_placed: 0,
@@ -3134,6 +3157,7 @@ impl Deck {
         self.slides.push(Slide {
             shapes,
             images: Vec::new(),
+            head: self.heads,
             title_slide: true,
             layout: None,
             pics_placed: 0,
@@ -3813,7 +3837,9 @@ type Rect = (f64, f64, f64, f64);
 
 impl Template {
     fn read(b: &[u8]) -> Result<Template, String> {
-        let parts = unzip(b).map_err(|e| format!("reference-doc: {e}"))?;
+        // (a source stored in it is not the new deck's, #1597)
+        let parts =
+            crate::report_source::strip(unzip(b).map_err(|e| format!("reference-doc: {e}"))?);
         let text = |name: &str| {
             parts
                 .iter()

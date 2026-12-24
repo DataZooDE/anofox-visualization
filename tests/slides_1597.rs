@@ -173,3 +173,41 @@ fn boxes_and_arrows_come_back() {
     assert_eq!(body(&one), body(&two));
     std::fs::remove_dir_all(&d).ok();
 }
+
+/// `--embed-source`: the report comes back byte for byte, only when asked
+/// for, and only for a report in a PowerPoint deck.
+#[test]
+fn the_source_comes_back_when_stored() {
+    if Command::new("duckdb").arg("-v").output().is_err() {
+        common::skip_without("duckdb", "the_source_comes_back_when_stored");
+        return;
+    }
+    let d = std::env::temp_dir().join(format!("anofox-1597-src-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let md = d.join("deck.md");
+    let text = "---\ntitle: Stored\nformat: slides\n---\n\n```{sql}\n#| include: false\nCREATE TABLE t AS SELECT range AS x, range * 2 AS y FROM range(5);\n```\n\n\
+# Chart\n\n```{sql}\n#| label: fig-a\n#| fig-cap: \"Growth\"\nSELECT x::XAXIS, y::LINECHART FROM t;\n```\n\n## Words\n\nSee @fig-a, and a note.[^1]\n\n[^1]: Said here.\n";
+    std::fs::write(&md, text).unwrap();
+    let import = |deck: &Path, to: &str| {
+        let back = d.join(to);
+        let o = dashboard(&[deck], &["import", "-o", back.to_str().unwrap()]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        std::fs::read_to_string(back.join("deck.md")).unwrap()
+    };
+    let (plain, stored) = (d.join("plain.pptx"), d.join("stored.pptx"));
+    let o = dashboard(&[&md, &plain], &[]);
+    assert!(o.status.success());
+    assert!(!import(&plain, "a").contains("LINECHART"));
+    let o = dashboard(&[&md, &stored], &["--embed-source"]);
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    );
+    assert!(o.status.success(), "{err}");
+    assert!(out.contains("whoever has it can read them"), "{out}");
+    assert!(!err.contains("could not be matched"), "{err}");
+    assert_eq!(import(&stored, "b"), text);
+    let o = dashboard(&[&md, &d.join("x.pdf")], &["--embed-source"]);
+    assert_eq!(o.status.code(), Some(2));
+    std::fs::remove_dir_all(&d).ok();
+}
