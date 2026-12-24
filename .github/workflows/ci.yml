@@ -1339,6 +1339,21 @@ jobs:
         timeout-minutes: 10
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/embed-e2e.mjs --ext "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
+      # scripts/flapi-e2e.mjs (#1580): the extension and the renderer bundle in
+      # a released flAPI, with Chromium as the MCP host. `--svg refuses`: this
+      # flAPI doesn't send the columns to redact yet, and the toolkit build has
+      # no SVG function; `draws` needs the C++ build and the next flAPI.
+      - name: Dashboards in an MCP host through flAPI e2e (#1580)
+        timeout-minutes: 8
+        run: |
+          curl -fsSL --retry 3 -o flapi.tar.gz https://github.com/DataZooDE/flapi/releases/download/v26.12.20.1/flapi-linux-amd64.tar.gz
+          echo "185c4069a8cde5bb5e5ebc357204dc97fdffaf66d3dee0bc24bd8949e7dbaf24  flapi.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/flapi" && tar -xzf flapi.tar.gz -C "$RUNNER_TEMP/flapi"
+          DIST="$RUNNER_TEMP/flapi-dist" scripts/release/build-flapi.sh
+          node scripts/flapi-e2e.mjs --flapi "$(find "$RUNNER_TEMP/flapi" -type f -name flapi)" \
+            --extension "$RUNNER_TEMP/anofox_visualization.duckdb_extension" \
+            --bundle "$RUNNER_TEMP"/flapi-dist/anofox-visualization-flapi-*.tar.gz --svg refuses
+
       # scripts/form-served-e2e.mjs (#683): a ::FORM on a locked server — its
       # value travels as one string variable; a URL seed; a hostile seed is
       # just text.
