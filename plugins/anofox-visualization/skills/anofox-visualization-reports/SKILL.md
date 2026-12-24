@@ -10,7 +10,7 @@ description: >
   PDF and paper. Use when the user asks for a "report", a "PDF" or a "Word
   document" from data, wants a document with prose around charts, or mentions
   report.md, .qmd or Quarto. For slides, use anofox-visualization-slides.
-version: 2026.12.25
+version: 2026.12.26
 user-invocable: false
 ---
 

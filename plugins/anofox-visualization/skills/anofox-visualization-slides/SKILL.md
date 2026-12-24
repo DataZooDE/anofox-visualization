@@ -6,7 +6,7 @@ description: >
   HTML by the dashboard CLI. Use when the user asks for slides, a deck, a
   presentation or a .pptx from data; wants charts people can edit in
   PowerPoint; has a company template or an existing .pptx to continue from.
-version: 2026.12.25
+version: 2026.12.26
 user-invocable: false
 ---
 
