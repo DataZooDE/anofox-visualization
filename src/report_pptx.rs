@@ -16,6 +16,7 @@
 //!
 //! PresentationML written by hand into the Word writer's zip; no new crate.
 
+use crate::native_chart::Native;
 use crate::report_docx::{esc, rasterize, zip};
 use crate::report_pdf::{Block, Doc, Layout as LayoutReport, Look};
 use serde_json::Value;
@@ -283,6 +284,19 @@ fn build(doc: &Doc, template: Option<&[u8]>) -> Result<Deck, String> {
             Block::Figure { caption, kpi, .. } => {
                 let svg = figures.get(fig).cloned().unwrap_or_default();
                 fig += 1;
+                // #1604: a native chart, when it was asked for and can be
+                match doc.native.iter().find(|n| n.0 == bi).map(|n| &n.1) {
+                    Some(Native::Chart(c)) => {
+                        let cap: String = caption.iter().map(text_of).collect::<Vec<_>>().join(" ");
+                        d.chart(c, cap.trim())?;
+                        continue;
+                    }
+                    Some(Native::Picture(why)) => {
+                        // (its slide is known once it is drawn)
+                        d.not_editable.push((0, d.item.clone(), why.clone()));
+                    }
+                    None => {}
+                }
                 let (png, w, h) = rasterize(&svg)?;
                 if *kpi {
                     kpis.push((png, w, h));
@@ -444,7 +458,8 @@ fn our_look(b: &[u8]) -> Option<Look> {
         bg: colour("a:lt1")?,
         ink: colour("a:dk1")?,
         muted: colour("a:accent2")?,
-        line: String::new(),
+        // (the file doesn't say it: the default theme's)
+        line: "E5E7EB".into(),
         heading: colour("a:dk2")?,
         accent: colour("a:accent1")?,
         card: colour("a:lt2")?,
@@ -742,6 +757,8 @@ struct Slide {
     min_pt: f64,
     shapes: String,
     images: Vec<(String, Vec<u8>)>,
+    /// its native charts (#1604): number, chart part, workbook
+    charts: Vec<(u32, String, Vec<u8>)>,
     /// the headings so far when it was started (#1597)
     head: usize,
     title_slide: bool,
@@ -978,6 +995,10 @@ struct Deck {
     num_start: usize,
     /// arrows not drawn: (slide, from, to) (#1597)
     lost_arrows: Vec<(usize, String, String)>,
+    /// native charts so far (their parts' numbers, #1604)
+    charts: u32,
+    /// charts that stay pictures: (slide, figure, why)
+    not_editable: Vec<(usize, String, String)>,
 }
 
 impl Deck {
@@ -986,15 +1007,15 @@ impl Deck {
         // a template that is a deck of ours has pictures named as ours: the
         // new ones count on from them, two files of one name break the
         // package (#1597)
-        let pics = tpl
-            .iter()
-            .flat_map(|t| &t.parts)
-            .filter_map(|(n, _)| {
-                let n = n.strip_prefix("ppt/media/anofox-image")?;
-                n.split('.').next()?.parse::<u32>().ok()
-            })
-            .max()
-            .unwrap_or(0);
+        let last = |stem: &str| {
+            tpl.iter()
+                .flat_map(|t| &t.parts)
+                .filter_map(|(n, _)| n.strip_prefix(stem)?.split('.').next()?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0)
+        };
+        let pics = last("ppt/media/anofox-image");
+        let charts = last("ppt/charts/anofox-chart").max(last("ppt/embeddings/anofox-data"));
         Deck {
             look,
             tpl,
@@ -1017,6 +1038,8 @@ impl Deck {
             card_text_y: None,
             num_start: 0,
             lost_arrows: Vec::new(),
+            charts,
+            not_editable: Vec::new(),
             heads: 0,
         }
     }
@@ -1291,6 +1314,7 @@ impl Deck {
         self.slides.push(Slide {
             shapes,
             images: Vec::new(),
+            charts: Vec::new(),
             head: self.heads,
             title_slide: false,
             layout: None,
@@ -2357,6 +2381,15 @@ impl Deck {
                 ),
             });
         }
+        for (n, item, why) in &self.not_editable {
+            lay.warnings.push(crate::report_pdf::LayoutWarning {
+                code: "slide/not-editable".into(),
+                page: *n,
+                message: format!(
+                    "{item} stays a picture: {why} — simplify the chart, or leave `editable` off"
+                ),
+            });
+        }
         for (n, item, share) in &self.shrunk {
             lay.warnings.push(crate::report_pdf::LayoutWarning {
                 code: "slide/shrunk".into(),
@@ -2827,7 +2860,66 @@ impl Deck {
     }
 
     fn picture(&mut self, p: Pic, caption: &str) {
-        let (wpx, hpx) = (p.w, p.h);
+        self.framed(p.w, p.h, caption, |d, (x, y, w, h)| {
+            let xfrm = format!(
+                "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
+                e(x), e(y), e(w), e(h)
+            );
+            d.pic_xml(p.bytes, p.ext, &xfrm, "", "", caption)
+        });
+        let at = self.slides.len();
+        for n in self.not_editable.iter_mut().filter(|n| n.0 == 0) {
+            n.0 = at;
+        }
+    }
+
+    /// A native chart with its workbook (#1604), where and as large as its
+    /// picture would be.
+    fn chart(&mut self, c: &crate::native_chart::Chart, caption: &str) -> Result<(), String> {
+        let paint = crate::native_chart::Paint {
+            ink: clr(&self.look.ink),
+            muted: clr(&self.look.muted),
+            // (a template's lines are for tables: gridlines are lighter)
+            line: clr(match self.tpl {
+                Some(_) => "@tx1/15/85",
+                None => &self.look.line,
+            }),
+            bg: clr(&self.look.bg),
+            accent: (!self.look.accent.starts_with('@')).then(|| self.look.accent.clone()),
+            template: self.tpl.is_some(),
+        };
+        let part = crate::native_chart::chart_xml(c, &paint);
+        let book = crate::native_chart::workbook(c)?;
+        let (w, h) = crate::dashboard::SLIDE_FIG_PX;
+        let alt = [Some(caption), c.alt.as_deref(), c.title.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|t| !t.is_empty())
+            .unwrap_or("Chart")
+            .to_string();
+        self.framed(w as f64, h as f64, caption, |d, (x, y, w, h)| {
+            d.charts += 1;
+            let k = d.charts;
+            let id = d.id();
+            let slide = d.slides.last_mut().expect("a slide");
+            slide.charts.push((k, part, book));
+            format!(
+                "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"Chart {k}\" descr=\"{}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"{CHART_NS}\"><c:chart xmlns:c=\"{CHART_NS}\" r:id=\"rIdChart{}\"/></a:graphicData></a:graphic></p:graphicFrame>",
+                esc(&alt), e(x), e(y), e(w), e(h), slide.charts.len()
+            )
+        });
+        Ok(())
+    }
+
+    /// A drawing of `wpx` × `hpx` in the flow, as large as fits, its
+    /// caption under it.
+    fn framed(
+        &mut self,
+        wpx: f64,
+        hpx: f64,
+        caption: &str,
+        draw: impl FnOnce(&mut Self, Rect) -> String,
+    ) {
         let cap_h = if caption.is_empty() { 0.0 } else { 0.4 };
         let max_w = self.f.bw;
         let aspect = hpx / wpx.max(1.0);
@@ -2855,11 +2947,7 @@ impl Deck {
         let h = w * aspect;
         let x = self.f.x + (max_w - w) / 2.0;
         let y = self.y;
-        let xfrm = format!(
-            "<a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>",
-            e(x), e(y), e(w), e(h)
-        );
-        let mut sh = self.pic_xml(p.bytes, p.ext, &xfrm, "", "", caption);
+        let mut sh = draw(self, (x, y, w, h));
         if !caption.is_empty() {
             let muted = self.look.muted.clone();
             let body = self.paras_xml(
@@ -3254,6 +3342,7 @@ impl Deck {
         self.slides.push(Slide {
             shapes,
             images: Vec::new(),
+            charts: Vec::new(),
             head: self.heads,
             title_slide: true,
             layout: None,
@@ -3310,6 +3399,19 @@ impl Deck {
                 j + 1
             ));
         }
+        for (j, (k, part, book)) in s.charts.iter().enumerate() {
+            rels.push_str(&format!(
+                "<Relationship Id=\"rIdChart{}\" Type=\"{REL}/chart\" Target=\"../charts/anofox-chart{k}.xml\"/>",
+                j + 1
+            ));
+            out.push((
+                format!("ppt/charts/anofox-chart{k}.xml"),
+                part.clone().into_bytes(),
+            ));
+            out.push((format!("ppt/charts/_rels/anofox-chart{k}.xml.rels"), format!(
+                "{HEAD}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/package\" Target=\"../embeddings/anofox-data{k}.xlsx\"/></Relationships>").into_bytes()));
+            out.push((format!("ppt/embeddings/anofox-data{k}.xlsx"), book.clone()));
+        }
         // the links (#1597), an address once
         let mut shapes = s.shapes.clone();
         let mut j = 0;
@@ -3363,6 +3465,7 @@ impl Deck {
 <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>"
         );
         ct.push_str(&slide_overrides(n));
+        ct = with_charts(&ct, &self.slides);
         if notes.is_some() {
             ct.push_str(&notes_overrides(
                 &self.slides,
@@ -3533,28 +3636,9 @@ impl Deck {
                 esc(fam)
             ));
         }
-        // pictures only the template's own slides show go with them (#1597)
-        let media_of = |slides: bool| -> Vec<String> {
-            t.parts
-                .iter()
-                .filter(|(n, _)| {
-                    n.ends_with(".rels")
-                        && (n.starts_with("ppt/slides/") || n.starts_with("ppt/notesSlides/"))
-                            == slides
-                })
-                .flat_map(|(n, d)| {
-                    let dir = n.split("/_rels/").next().unwrap_or("").to_string();
-                    let x = String::from_utf8_lossy(d).into_owned();
-                    elements(&x, "Relationship")
-                        .filter_map(|el| attr(el, "Target").map(|t| resolve_part(&dir, t)))
-                        .filter(|p| p.starts_with("ppt/media/"))
-                        .collect::<Vec<_>>()
-                })
-                .collect()
-        };
-        let kept = media_of(false);
+        // what only the template's own slides show goes with them (#1597)
         let mut replaced_files = replaced_files;
-        replaced_files.extend(media_of(true).into_iter().filter(|p| !kept.contains(p)));
+        replaced_files.extend(only_on_slides(&t.parts));
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         let mut have_core = false;
         for (name, data) in t.parts {
@@ -3613,6 +3697,7 @@ impl Deck {
                     if !have_core && !ct.contains("/docProps/core.xml") {
                         ct = ct.replacen("</Types>", "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>", 1);
                     }
+                    let ct = with_charts(&ct, &self.slides);
                     ct.replacen("</Types>", &format!("{}</Types>", slide_overrides(n)), 1)
                 }
                 "_rels/.rels" => {
@@ -3699,6 +3784,86 @@ impl Deck {
         }
         zip(&files)
     }
+}
+
+/// The content types with the slides' charts and their workbooks (#1604).
+fn with_charts(ct: &str, slides: &[Slide]) -> String {
+    let mut out = ct.to_string();
+    let charts: Vec<u32> = slides
+        .iter()
+        .flat_map(|s| s.charts.iter().map(|c| c.0))
+        .collect();
+    if charts.is_empty() {
+        return out;
+    }
+    if !out.to_ascii_lowercase().contains("extension=\"xlsx\"") {
+        out = out.replacen("<Default ", "<Default Extension=\"xlsx\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\"/><Default ", 1);
+    }
+    let o: String = charts
+        .iter()
+        .map(|k| format!("<Override PartName=\"/ppt/charts/anofox-chart{k}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>"))
+        .collect();
+    match out.find("</Types>") {
+        Some(at) => out.insert_str(at, &o),
+        None => out.push_str(&o),
+    }
+    out
+}
+
+const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+
+/// The parts of a template that only its own slides use — pictures, charts
+/// with their workbooks, drawings: they go with those slides (#1597, #1604).
+fn only_on_slides(parts: &[(String, Vec<u8>)]) -> Vec<String> {
+    let own = |n: &str| n.starts_with("ppt/slides/") || n.starts_with("ppt/notesSlides/");
+    let of_kind = |p: &str| {
+        ["media", "charts", "embeddings", "drawings", "diagrams"]
+            .iter()
+            .any(|d| p.starts_with(&format!("ppt/{d}/")))
+    };
+    let targets = |rels: &str, data: &[u8]| -> Vec<String> {
+        let dir = rels.split("/_rels/").next().unwrap_or("").to_string();
+        let x = String::from_utf8_lossy(data).into_owned();
+        elements(&x, "Relationship")
+            .filter(|el| attr(el, "TargetMode") != Some("External"))
+            .filter_map(|el| attr(el, "Target").map(|t| resolve_part(&dir, t)))
+            .filter(|p| of_kind(p))
+            .collect()
+    };
+    let rels_of = |p: &str| match p.rsplit_once('/') {
+        Some((dir, file)) => format!("{dir}/_rels/{file}.rels"),
+        None => format!("_rels/{p}.rels"),
+    };
+    // everything reached from the slides, or from the rest
+    let reach = |slides: bool| {
+        let mut found: Vec<String> = Vec::new();
+        let mut next: Vec<String> = parts
+            .iter()
+            .filter(|(n, _)| n.ends_with(".rels") && own(n) == slides)
+            // (what a chart needs counts for whoever shows the chart)
+            .filter(|(n, _)| !of_kind(n))
+            .flat_map(|(n, d)| targets(n, d))
+            .collect();
+        while let Some(p) = next.pop() {
+            if found.contains(&p) {
+                continue;
+            }
+            let rels = rels_of(&p);
+            if let Some((n, d)) = parts.iter().find(|x| x.0 == rels) {
+                next.extend(targets(n, d));
+            }
+            found.push(p);
+        }
+        found
+    };
+    let kept = reach(false);
+    let mut out: Vec<String> = reach(true)
+        .into_iter()
+        .filter(|p| !kept.contains(p))
+        .collect();
+    let rels: Vec<String> = out.iter().map(|p| rels_of(p)).collect();
+    out.extend(rels);
+    out
 }
 
 /// A placeholder of the built-in look's layouts: `ph` its `<p:ph …/>`, its
@@ -5013,7 +5178,8 @@ pub(crate) fn resolve_part(dir: &str, target: &str) -> String {
 
 /// The files of a zip (stored or deflated), from its central directory.
 /// At most 2,000 files and 100 MB unpacked: a template, not an archive.
-pub(crate) fn unzip(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+#[doc(hidden)]
+pub fn unzip(b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     use std::io::Read;
     const MAX: usize = 100 << 20;
     let u16_at = |k: usize| -> Result<usize, String> {

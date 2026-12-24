@@ -743,6 +743,19 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
         _ => false,
     };
 
+    // #1604: `charts: editable` — every chart a native one in PowerPoint
+    let charts = meta.get("charts").and_then(Meta::text);
+    let editable_default = match charts.as_deref().map(str::trim) {
+        None | Some("" | "picture" | "pictures") => false,
+        Some("editable") => true,
+        Some(other) => {
+            warnings.push(format!(
+                "report/unknown-option: charts: {other} is neither editable nor picture"
+            ));
+            false
+        }
+    };
+
     // number the labelled chunks in reading order
     let (mut figs, mut tbls, mut lsts) = (0, 0, 0);
     let mut numbers = BTreeMap::new();
@@ -1014,6 +1027,7 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                         "include",
                         "echo",
                         "eval",
+                        "editable",
                         "lst-label",
                         "lst-cap",
                     ]
@@ -1076,6 +1090,12 @@ pub fn md_to_dashboard_with(md: &str, read: &dyn Fn(&str) -> Option<String>) -> 
                         }
                         if let Some(l) = opts.get("label") {
                             out.push(format!("-- @name {l}"));
+                        }
+                        if match opts.get("editable") {
+                            Some(v) => v == "true",
+                            None => editable_default,
+                        } {
+                            out.push("-- @editable".into());
                         }
                         // the numbered caption is the figure's title (a
                         // contract plot call never asks for one, #1520)

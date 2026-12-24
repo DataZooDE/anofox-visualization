@@ -95,6 +95,10 @@ pub struct Doc {
     /// `-- @reference-doc` (#1506 P2): the PowerPoint template's file
     /// name, read by the host from the report's folder; empty for none.
     pub reference_doc: String,
+    /// The figures asked to be editable in PowerPoint (#1604), by their
+    /// place in `blocks`: the chart, or why it stays a picture.
+    #[cfg(feature = "pdf")]
+    pub native: Vec<(usize, crate::native_chart::Native)>,
     /// The template's bytes (#1525), set by a host that read the
     /// `reference-doc`: the PDF slides and the Reports page take its look.
     pub template: Option<Vec<u8>>,

@@ -55,6 +55,8 @@ pub mod math;
 pub mod math_typst;
 #[doc(hidden)]
 pub mod module;
+#[cfg(feature = "pdf")]
+pub mod native_chart;
 pub mod page;
 pub mod period;
 #[cfg(any(feature = "plugins", feature = "wasm"))]

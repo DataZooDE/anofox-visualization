@@ -2757,6 +2757,23 @@ where
                         sql: short.clone(),
                     }));
                 }
+                // #1604: an editable chart PowerPoint gets as a picture
+                #[cfg(feature = "pdf")]
+                if p.editable {
+                    if let crate::native_chart::Native::Picture(why) =
+                        crate::native_chart::of(&cols, &RenderOptions::default())
+                    {
+                        diags.push(Diagnostic {
+                            severity: Severity::Warning,
+                            stmt,
+                            code: "slide/not-editable",
+                            message: format!(
+                                "stays a picture in PowerPoint: {why} — simplify the chart, or leave `editable` off"
+                            ),
+                            sql: short.clone(),
+                        });
+                    }
+                }
                 if let Some(text) = opts
                     .digest
                     .then(|| {

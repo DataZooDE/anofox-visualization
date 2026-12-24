@@ -344,7 +344,7 @@ pub fn doc_from_results_in(
 /// A chart's size on a slide, in px (#1550): the content area's shape
 /// (about 12 × 5.2 in), drawn so its 11 px text is about 12 pt when the chart
 /// fills the slide's width.
-const SLIDE_FIG_PX: (u32, u32) = (780, 335);
+pub(crate) const SLIDE_FIG_PX: (u32, u32) = (780, 335);
 
 pub fn render_dashboard_doc(
     script: &str,
@@ -475,6 +475,13 @@ pub fn render_dashboard_doc(
                 &ropts,
             )
             .unwrap_or_else(|e| error_svg_at(Place::Doc, &e.to_string(), PDF_PX));
+            #[cfg(feature = "pdf")]
+            if panel.editable && doc.slides {
+                let why = "it is a figure of several panels".into();
+                let at = doc.blocks.len();
+                doc.native
+                    .push((at, crate::native_chart::Native::Picture(why)));
+            }
             doc.blocks.push(Block::Figure {
                 svg,
                 caption: Vec::new(),
@@ -500,6 +507,13 @@ pub fn render_dashboard_doc(
             let mut name = panel.name.clone();
             for (_, r) in contract_call::render_rows_opts(cp, &json_rows(rows), cw, ch, &ropts) {
                 if let Ok(svg) = r {
+                    #[cfg(feature = "pdf")]
+                    if panel.editable && doc.slides {
+                        let why = "it is a statistics plot".into();
+                        let at = doc.blocks.len();
+                        doc.native
+                            .push((at, crate::native_chart::Native::Picture(why)));
+                    }
                     doc.blocks.push(Block::Figure {
                         svg,
                         caption: Vec::new(),
@@ -637,6 +651,16 @@ pub fn render_dashboard_doc(
             TableDirectives::default(),
             compact[at],
         );
+        #[cfg(feature = "pdf")]
+        if panel.editable && doc.slides && !kpi {
+            use crate::native_chart::{of, Native};
+            let native = if tracks.is_empty() {
+                of(&columns_named(rows, roles, &panel.names), &ropts)
+            } else {
+                Native::Picture("::TRACK rows under it can't be shown in one".into())
+            };
+            doc.native.push((doc.blocks.len(), native));
+        }
         doc.blocks.push(Block::Figure {
             svg,
             caption: Vec::new(),

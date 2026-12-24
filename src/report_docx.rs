@@ -733,7 +733,8 @@ pub(crate) fn rasterize(svg: &str) -> Result<(Vec<u8>, f64, f64), String> {
 }
 
 /// A zip of `files` (deflated), as Word reads it.
-pub(crate) fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+#[doc(hidden)]
+pub fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     use std::io::Write;
     let mut out = Vec::new();
     let mut central = Vec::new();

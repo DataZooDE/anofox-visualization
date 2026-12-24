@@ -839,15 +839,46 @@ fn cmd_render(args: &[String]) {
             } else {
                 None
             };
-            Ok((wrote, lay, doc.dropped))
+            // #1604: the native charts, and which stay pictures
+            #[allow(unused_mut)]
+            let mut said: Vec<String> = Vec::new();
+            #[cfg(feature = "pdf")]
+            if is_doc && lower.ends_with(".pptx") {
+                use crate::native_chart::Native;
+                let mut charts = 0;
+                for (at, c) in &doc.native {
+                    match c {
+                        Native::Chart(_) => charts += 1,
+                        Native::Picture(why) if !layout => {
+                            let name = match doc.blocks.get(*at) {
+                                Some(crate::report_pdf::Block::Figure { name: Some(n), .. }) => {
+                                    format!("chart {n}")
+                                }
+                                _ => "a chart".into(),
+                            };
+                            eprintln!("note: {path}: {name} stays a picture: {why}");
+                        }
+                        Native::Picture(_) => {}
+                    }
+                }
+                if charts > 0 {
+                    said.push(format!(
+                        "\n  - {charts} editable chart{}: whoever has the file can read the numbers behind {}",
+                        if charts == 1 { "" } else { "s" },
+                        if charts == 1 { "it" } else { "them" }
+                    ));
+                }
+            }
+            Ok((wrote, lay, doc.dropped, said.concat()))
         });
         match done {
-            Ok((wrote, lay, dropped)) => {
+            Ok((wrote, lay, dropped, said)) => {
                 if let Some((n, size)) = wrote {
                     let mut line = format!("wrote {out} ({n} blocks, {} KB)", size.div_ceil(1024));
                     if embed {
                         line.push_str("\n  - the report's Markdown, SQL and pictures are in the file: whoever has it can read them");
                     }
+                    line.push_str(&said);
                     // stdout stays JSON for --layout --json
                     if json_out && layout {
                         eprintln!("{line}");
