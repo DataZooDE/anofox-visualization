@@ -400,7 +400,7 @@ public:
 			}
 		}
 		watch = std::thread([this] {
-			std::unique_lock<std::mutex> lock(mutex);
+			std::unique_lock<std::mutex> lock(done_lock);
 			while (!wake.wait_for(lock, std::chrono::milliseconds(20), [this] { return done; })) {
 				if (this->caller.IsInterrupted()) {
 					con.Interrupt();
@@ -412,7 +412,7 @@ public:
 	DashboardDatabase &operator=(const DashboardDatabase &) = delete;
 	~DashboardDatabase() {
 		{
-			std::lock_guard<std::mutex> lock(mutex);
+			std::lock_guard<std::mutex> lock(done_lock);
 			done = true;
 		}
 		wake.notify_all();
@@ -482,7 +482,8 @@ private:
 
 	ClientContext &caller;
 	Connection con;
-	std::mutex mutex;
+	// not `mutex`: MSVC takes that for duckdb::mutex inside the lambda
+	std::mutex done_lock;
 	std::condition_variable wake;
 	bool done = false;
 	std::thread watch;
