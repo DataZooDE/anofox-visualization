@@ -338,7 +338,7 @@ try {
   await Promise.all([carrierDecision(browser), probe(browser), fallback(browser)]);
   if (svgDraws) await pictures();
 } catch (e) {
-  check(false, "the run", `${e.stack}\n${log.slice(-3000)}`);
+  check(false, "the run", `${log.slice(-800)}\n${e.stack.slice(0, 700)}`);
 } finally {
   await browser?.close();
   host?.close();
