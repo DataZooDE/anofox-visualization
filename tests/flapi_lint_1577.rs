@@ -154,6 +154,12 @@ fn views_macros_and_table_reads_of_plain_setup_variables_are_fine() {
         "-- @name a
          SELECT region::XAXIS, n::BARCHART FROM (SELECT 1 AS n, 'a' AS region UNION ALL BY NAME SELECT 'b' AS region, 2 AS n);",
         "-- @name a
+         WITH w AS ((FROM (SELECT 1 AS n, 'a' AS region)) UNION ALL BY NAME (SELECT 'b' AS region, 2 AS n))
+         SELECT region::XAXIS, n::BARCHART FROM w;",
+        // columns with the names of statements
+        "-- @name a
+         SELECT count(*)::METRIC FROM (SELECT 'x' AS copy, 1 AS truncate) WHERE (copy SIMILAR TO 'a.*') AND (truncate IS NULL);",
+        "-- @name a
          SELECT name::XAXIS, count(*)::BARCHART FROM (SELECT 'a' AS name) GROUP BY name UNION ALL SELECT 'b', 2 ORDER BY ALL;",
         // the page names it after the first column
         "SELECT 'single'::ROWSELECT;
@@ -229,6 +235,8 @@ fn a_star_may_bring_a_second_column_of_a_name() {
         ("margin ::TABLE, unnest(s) FROM sales", true),
         ("*, unnest(s) ::TABLE FROM sales", true),
         ("margin ::TABLE, #2 FROM sales", true),
+        ("margin ::TABLE, #2 AS q FROM sales", false),
+        ("COLUMNS('m.*|r.*') AS q ::TABLE FROM sales", true),
         (
             "* ::TABLE FROM (SELECT a.x, b.y FROM a JOIN b USING (x))",
             false,

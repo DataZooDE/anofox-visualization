@@ -143,7 +143,8 @@ fn a_table_keeps_its_own_columns() {
         "CREATE TABLE t AS SELECT 1 AS id, 2 AS margin;
          SELECT id AS \"No\" ::TABLE, margin AS \"Margin\" ::MONEY, 'All'::TITLE FROM t;
          SELECT * ::TABLE FROM t;
-         SELECT id AS c1 ::TABLE, id + margin ::MONEY FROM t;",
+         SELECT id AS c1 ::TABLE, id + margin ::MONEY FROM t;
+         SELECT * EXCLUDE margin ::TABLE, round(margin) AS margin ::MONEY FROM t;",
     );
     let all = panels(&p);
     assert_eq!(all[0]["kind"], "table");
@@ -162,8 +163,9 @@ fn a_table_keeps_its_own_columns() {
         all[2]["roles"],
         serde_json::json!({"c1": "TABLE", "c1_1": "MONEY"})
     );
+    assert_eq!(all[3]["roles"]["margin"], "MONEY");
     let cols = client(&p)["cols"].clone();
-    assert_eq!(cols, serde_json::json!([null, null, null, null]));
+    assert_eq!(cols, serde_json::json!([null, null, null, null, null]));
 }
 
 /// flAPI's redact-columns matches a panel's column names. So a column that
@@ -191,6 +193,7 @@ fn a_column_has_the_name_duckdb_gives_it() {
         "round(cost, 1) AS \"margin\"",
         "margin::INTEGER AS margin",
         "(cost) AS margin",
+        "#2 AS margin",
     ];
     // only a table can have these: a chart's SQL is rewritten, and DuckDB refuses it
     const TABLES: &[&str] = &[
@@ -209,10 +212,12 @@ fn a_column_has_the_name_duckdb_gives_it() {
         "s.* EXCLUDE (region, cost, st, li)",
         "st.*",
         "(st.*)",
+        "(\n\t(st.*)\n)",
     ];
     // … and these have no name of their own: DuckDB takes their text
     const EXPRESSIONS: &[&str] = &[
         "margin + 0",
+        "#3 + 0",
         "-margin",
         "margin::DOUBLE",
         "max(margin)",
