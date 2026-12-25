@@ -162,7 +162,7 @@ fn a_table_keeps_its_own_columns() {
 fn setup_comes_as_temp_objects_after_the_input_defaults() {
     let p = plan(
         "-- @param country [DE, FR] = DE
-         CREATE TABLE IF NOT EXISTS a AS SELECT 1 AS x;
+         CREATE TABLE a AS SELECT 1 AS x;
          CREATE OR REPLACE VIEW b AS SELECT * FROM a WHERE x = getvariable('n');
          CREATE TEMPORARY MACRO twice(v) AS v * 2;
          INSERT INTO a VALUES (2);
@@ -203,7 +203,7 @@ fn inputs_become_typed_variables() {
     let p = plan(
         "SELECT v AS size ::DROPDOWN, d::DEFAULT FROM (VALUES (10, false), (20, true)) t(v, d);
          SELECT true AS net ::TOGGLE;
-         SELECT 'x' AS q ::TEXT;
+         SELECT 2026 AS q ::TEXT;
          SELECT DATE '2026-01-31' AS day ::DATE;
          SELECT getvariable('size')::METRIC, getvariable('selected')::LABEL;",
     );
@@ -212,12 +212,27 @@ fn inputs_become_typed_variables() {
         serde_json::json!([
             {"name": "size", "type": "integer", "default": 20, "options": [10, 20]},
             {"name": "net", "type": "boolean", "default": true},
-            {"name": "q", "type": "string", "default": "x"},
+            {"name": "q", "type": "string", "default": "2026"},
             {"name": "day", "type": "string", "default": "2026-01-31"},
             // read by a panel, set by a click on any chart
             {"name": "selected", "type": "string", "default": ""},
         ])
     );
+}
+
+/// flAPI would run the SET after the input's default.
+#[test]
+fn an_input_wins_over_a_set_variable_of_its_name() {
+    let p = plan(
+        "SET VARIABLE Region = 'US'; SELECT v AS region ::DROPDOWN FROM (VALUES ('EU'), ('US')) t(v);
+         SELECT getvariable('region')::LABEL, 1::METRIC;",
+    );
+    assert_eq!(p["vars"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        var(&p, "region")["options"],
+        serde_json::json!(["EU", "US"])
+    );
+    assert_eq!(p["setup_sql"], "SET VARIABLE \"region\" = 'EU';\n");
 }
 
 #[test]

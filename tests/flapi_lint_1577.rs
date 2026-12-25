@@ -46,6 +46,9 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("flapi/unknown-variable", "panel_1", "regoin", "SELECT 'x' AS region ::TEXT; SELECT 1::METRIC WHERE getvariable('regoin') = 'x';"),
     ("flapi/setup-reads-viewer", "statement 3", "route",
      "SELECT 'x' AS route ::TEXT; CREATE VIEW v AS SELECT getvariable('route') AS r; CREATE TABLE t AS SELECT * FROM v; SELECT r::TABLE FROM t;"),
+    // it makes something of the viewer's value, which isn't there yet
+    ("flapi/setup-reads-viewer", "statement 2", "region",
+     "SELECT '' AS region ::TEXT; SET VARIABLE region = coalesce(nullif(getvariable('region'), ''), 'US'); SELECT 1::METRIC;"),
     ("flapi/setup", "statement 1", "init", "LOAD spatial;"),
     ("flapi/setup", "statement 1", "init", "ATTACH 'x.db' AS x;"),
     ("flapi/setup", "statement 1", "shared", "INSERT INTO other VALUES (1);"),
@@ -58,11 +61,22 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("flapi/many-columns", "panel_1", "UNLIST", "SELECT \"UNLIST\"(s), region ::TABLE FROM sales;"),
     ("flapi/many-columns", "panel_1", "coalesce(COLUMNS", "SELECT coalesce(COLUMNS('m.*'), 0), region::XAXIS, 1::BARCHART FROM sales;"),
     ("flapi/many-columns", "panel_1", "(s).*", "SELECT (s).*, region::XAXIS, 1::BARCHART FROM sales;"),
+    // ... and one with a role beside a `*` would go out as `c1`
+    ("flapi/many-columns", "panel_1", "margin", "SELECT *, margin::BARCHART, 'a'::XAXIS FROM sales;"),
+    ("flapi/many-columns", "panel_1", "margin", "SELECT margin::METRIC, * EXCLUDE (margin) FROM sales;"),
+    ("flapi/many-columns", "panel_1", "COLUMNS", "SELECT COLUMNS('mar.*')::METRIC FROM sales;"),
+    ("flapi/null-option", "statement 1", "region",
+     "SELECT v AS region ::DROPDOWN, l::LABEL FROM (VALUES (NULL, 'All'), ('EU', 'EU')) t(v, l);"),
+    // a table of the connection by that name would be hidden by the script's
+    ("flapi/setup", "statement 1", "IF NOT EXISTS", "CREATE TABLE IF NOT EXISTS t AS SELECT 1 AS a;"),
     ("flapi/setup", "statement 1", "schema", "CREATE TABLE main.t AS SELECT 1 AS a;"),
     ("flapi/setup", "statement 1", "CREATE SEQUENCE", "CREATE SEQUENCE s;"),
     ("flapi/setup", "statement 1", "COPY", "COPY (SELECT 1) TO 'x.csv';"),
     ("flapi/load", "dashboard", "init", "-- @load spatial\nSELECT 1::METRIC;"),
     ("flapi/tab", "statement 1", "::TAB", "SELECT 'Week ' || extract(week FROM current_date)::TAB; SELECT 1::METRIC;"),
+    ("flapi/tab", "statement 1", "::TAB", "SELECT 'Week'::TAB FROM range(1); SELECT 1::METRIC;"),
+    // the page knows a tab by its title
+    ("flapi/tab", "statement 3", "`Week`", "SELECT 'Week'::TAB; SELECT 1::METRIC; SELECT 'Week'::TAB; SELECT 2::METRIC;"),
     // an error of `dashboard --check` stays one
     ("silent-setup", "statement 1", "::ROLE", "SELECT a FROM (SELECT 1::METRIC AS a);"),
 ];
@@ -100,6 +114,23 @@ fn views_macros_and_table_reads_of_plain_setup_variables_are_fine() {
          SELECT *, unnest(s), 1 AS one ::TABLE FROM (SELECT {'a': 1} AS s);",
         "-- @name a
          SELECT update AS u ::TABLE, count(*) AS n FROM (SELECT 1 AS update) GROUP BY (update);",
+        "-- @name a
+         SELECT count(update IS NULL)::METRIC FROM (SELECT 1 AS update);",
+        "CREATE TABLE t(a INTEGER); WITH w AS (SELECT 1 AS a) INSERT INTO t SELECT a FROM w;
+         -- @name a
+         SELECT a::METRIC FROM t;",
+        // a subquery is one column, whatever it reads
+        "-- @name a
+         SELECT 'x'::XAXIS, (SELECT max(b) FROM unnest([1, 2]) u(b))::BARCHART, (SELECT count(t.*) FROM (SELECT 1) t)::RANK;",
+        // a template beside a `*` is no data
+        "-- @name a
+         SELECT *, '{{n}}'::MARKDOWN FROM (SELECT 1 AS n);",
+        "SELECT ('Q' || '1')::TAB;
+         -- @name a
+         SELECT 1::METRIC;",
+        "SELECT 'auto'::MONEY_SCALE;
+         -- @name a
+         SELECT 1::MONEY;",
         // a click variable without a ::SELECT_AS
         "-- @name a
          SELECT 1::METRIC WHERE getvariable('selected') = '';",
@@ -148,6 +179,14 @@ fn a_copy_with_a_data_driven_dropdown_has_one_error_naming_it() {
     let all = errors(&script);
     assert_eq!(all.len(), 1, "{all:?}");
     assert!(all[0]["message"].as_str().unwrap().contains("route"));
+}
+
+#[test]
+fn a_column_beside_its_star_is_sent_twice() {
+    let all = lint("-- @name a\nSELECT *, margin ::TABLE FROM sales;");
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["code"], "flapi/duplicate-column");
+    assert!(all[0]["message"].as_str().unwrap().contains("`margin`"));
 }
 
 #[test]

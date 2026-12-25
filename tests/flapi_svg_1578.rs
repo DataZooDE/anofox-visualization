@@ -160,6 +160,8 @@ fn redaction_sees_aliases_plot_arguments_and_directives() {
         "SELECT 'We earn ' || margin ::MARKDOWN FROM sales;",
         "SELECT 'Margin: ' || margin ::SECTION FROM sales;",
         "SELECT max(margin)::METRIC, 'Best'::LABEL FROM sales;",
+        "SELECT region::XAXIS, struct_extract(sales, 'margin')::BARCHART FROM sales;",
+        "SELECT region::XAXIS, #2::BARCHART, 'By position: margin'::TITLE FROM sales;",
     ] {
         let script = format!("CREATE TABLE sales AS SELECT 1 AS amount;\n-- @name a\n{stmt}\n-- @name b\nSELECT amount::METRIC, 'Fine'::LABEL FROM sales;");
         let (svg, log) = render_with(&script, "main", view, bars);
@@ -176,8 +178,17 @@ fn redaction_sees_aliases_plot_arguments_and_directives() {
 }
 
 #[test]
+fn a_number_reads_as_the_viewer_typed_it() {
+    let script = "SELECT 5 AS n ::NUMBER;\n-- @name a\nSELECT region::XAXIS, amount::BARCHART FROM sales WHERE amount > getvariable('n');";
+    let view = r#"{"vars": {"n": 3}, "redact": []}"#;
+    let (svg, _) = render_with(script, "main", view, bars);
+    let svg = svg.unwrap();
+    assert!(svg.contains("n = 3") && !svg.contains("CAST"), "{svg}");
+}
+
+#[test]
 fn a_star_loses_the_redacted_columns_values() {
-    let script = "-- @name a\nSELECT *, note::MARKDOWN FROM sales;";
+    let script = "-- @name a\nSELECT *, 'note {{margin}}'::MARKDOWN FROM sales;";
     let view = r#"{"tab": "main", "vars": {}, "redact": ["margin"]}"#;
     let answer = |_: &str| {
         Ok(json!({"types": {}, "rows": [
