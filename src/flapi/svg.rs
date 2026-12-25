@@ -5,11 +5,11 @@
 //! the order flAPI runs a panel in: the plan's setup, the view's variables,
 //! the queries.
 
-use super::planned;
+use super::{kind, planned, Built};
 use crate::dashboard::{render_dashboard, DashboardOptions, DataProvider};
-use crate::host::serving::{set_variable, sql_string_literal};
+use crate::host::serving::{scalar_literal, set_variable, sql_string_literal};
 use crate::roles::is_directive_panel;
-use crate::sql::lex::{simple_ident, tokenize, TokKind};
+use crate::sql::lex::{code_tokens, simple_ident, TokKind};
 use crate::sql::{self, Panel};
 use crate::Value;
 use serde_json::{Map, Value as Json};
@@ -38,8 +38,7 @@ pub fn render_dashboard_svg(
     let redact = redacted(&view)?;
     let built = planned(script)?;
     let sets = view_variables(&view, &built.plan)?;
-    let panels = sql::plan(script);
-    let only = drawn_statements(tab, &panels, &built.plan, &built.names)?;
+    let only = drawn_statements(tab, &built)?;
 
     let setup = built.plan["setup_sql"].as_str().unwrap_or("");
     if !setup.is_empty() {
@@ -49,15 +48,13 @@ pub fn render_dashboard_svg(
         run(&set_variable(name, value))?;
     }
 
-    let sources = sql::source_statements(script);
-    let mut cards: HashMap<usize, &str> = only
+    let panels = &built.panels;
+    let hidden: Vec<usize> = (0..panels.len())
+        .filter(|&i| !panels[i].setup && names_one(&panels[i], &built.sources[i], &redact))
+        .collect();
+    let mut cards: HashMap<usize, &str> = hidden
         .iter()
-        .filter(|&&i| {
-            let source = sources.get(i).map_or("", String::as_str);
-            !panels[i].setup
-                && !is_directive_panel(&panels[i].roles)
-                && names_one(&panels[i], source, &redact)
-        })
+        .filter(|&&i| only.contains(&i) && !is_directive_panel(&panels[i].roles))
         .map(|&i| (i, HIDDEN))
         .collect();
     let mut db = Db {
@@ -67,12 +64,7 @@ pub fn render_dashboard_svg(
             .filter(|p| p.setup)
             .map(|p| p.sql.clone())
             .collect(),
-        hidden: panels
-            .iter()
-            .enumerate()
-            .filter(|(i, p)| names_one(p, sources.get(*i).map_or("", String::as_str), &redact))
-            .map(|(_, p)| p.sql.clone())
-            .collect(),
+        hidden: hidden.iter().map(|&i| panels[i].sql.clone()).collect(),
         redact,
         answers: HashMap::new(),
     };
@@ -139,79 +131,62 @@ fn view_variables(view: &Json, plan: &Json) -> Result<Vec<(String, String)>, Str
         .ok_or("the view's `vars` is not an object")?;
     vars.iter()
         .map(|(name, value)| {
-            let known = plan["vars"].as_array().into_iter().flatten();
-            let kind = known
-                .filter(|v| v["name"] == name.as_str())
-                .find_map(|v| v["type"].as_str())
-                .ok_or_else(|| {
-                    format!("the view sets `{name}`, which this dashboard does not have")
-                })?;
-            let literal = match value {
-                Json::Null => "NULL".into(),
-                Json::Bool(b) => b.to_string(),
-                Json::Number(n) if kind == "number" => format!("CAST({n} AS DOUBLE)"),
-                Json::Number(n) => n.to_string(),
-                Json::String(s) => sql_string_literal(s),
-                _ => return Err(format!("the view's `{name}` is not a single value")),
-            };
+            let mut known = plan["vars"].as_array().into_iter().flatten();
+            if !known.any(|v| v["name"] == name.as_str()) {
+                return Err(format!(
+                    "the view sets `{name}`, which this dashboard does not have"
+                ));
+            }
+            let literal = scalar_literal(value).map_err(|e| format!("the view's `{name}`: {e}"))?;
             Ok((name.clone(), literal))
         })
         .collect()
 }
 
-/// The statements to draw for tab `tab`: those of that tab but its tables. One
-/// before the first `::TAB` is part of that tab.
-fn drawn_statements(
-    tab: &str,
-    panels: &[Panel],
-    plan: &Json,
-    names: &[Option<String>],
-) -> Result<Vec<usize>, String> {
-    let tabs = plan["tabs"].as_array().map_or(&[][..], Vec::as_slice);
+/// The statements to draw for tab `tab`: those of that tab but its tables, and
+/// not the ::TAB itself. The host shows both.
+fn drawn_statements(tab: &str, built: &Built) -> Result<Vec<usize>, String> {
+    let mut tabs = built.plan["tabs"].as_array().into_iter().flatten();
     let at = tabs
-        .iter()
         .position(|t| t["id"] == tab)
         .ok_or_else(|| format!("this dashboard has no tab `{tab}`"))?;
-    let tables: HashSet<&str> = tabs[at]["panels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| p["kind"] == "table")
-        .filter_map(|p| p["name"].as_str())
-        .collect();
-    let mut seen = 0;
-    let mut out = Vec::new();
-    for (i, p) in panels.iter().enumerate() {
-        if p.tab_kind() == Some(false) {
-            seen += 1;
-            continue; // the host shows the tabs
-        }
-        let is_table = names[i].as_deref().is_some_and(|n| tables.contains(n));
-        if usize::max(seen, 1) - 1 == at && !is_table {
-            out.push(i);
-        }
-    }
-    Ok(out)
+    let drawn = |i: &usize| {
+        let p = &built.panels[*i];
+        built.tabs[*i] == at && p.tab_kind() != Some(false) && kind(p) != "table"
+    };
+    Ok((0..built.panels.len()).filter(drawn).collect())
 }
 
 /// Does statement `p` name a redacted column: read it, or call one of its own
 /// so? (`redact` in lower case)
 fn names_one(p: &Panel, source: &str, redact: &HashSet<String>) -> bool {
-    /// `strings`: the words inside string literals too (a plot's arguments)
-    fn names(text: &str, strings: bool, redact: &HashSet<String>) -> bool {
-        tokenize(text).iter().any(|t| match t.kind {
+    /// `plot`: the words inside a call's texts too (`y := 'margin'`)
+    fn names(text: &str, plot: bool, redact: &HashSet<String>) -> bool {
+        let toks = code_tokens(text);
+        let mut depth = 0;
+        toks.iter().any(|t| match t.kind {
             TokKind::Word | TokKind::QuotedIdent => {
                 simple_ident(t.text(text)).is_some_and(|n| redact.contains(&n.to_lowercase()))
             }
-            TokKind::String if strings => {
-                let inner = t.text(text).trim_matches('\'');
-                redact.contains(&inner.to_lowercase()) || names(inner, false, redact)
+            // `struct_extract(t, 'margin')`, `t['margin']`; a title may say the word
+            TokKind::String if depth > 0 => {
+                let inner = t.text(text).trim_matches(['\'', '$']);
+                redact.contains(&inner.to_lowercase()) || (plot && names(inner, false, redact))
+            }
+            TokKind::Punct => {
+                match t.text(text) {
+                    "(" | "[" => depth += 1,
+                    ")" | "]" => depth -= 1,
+                    _ => {}
+                }
+                // `#2`: a column by its position, which may be a redacted one
+                t.is_punct(text, '#')
             }
             _ => false,
         })
     }
-    let strings = p.contract.is_some();
-    !redact.is_empty() && (names(source, strings, redact) || names(&p.sql, strings, redact))
+    let plot = p.contract.is_some();
+    !redact.is_empty() && (names(source, plot, redact) || names(&p.sql, plot, redact))
 }
 
 /// `script` with a text card in place of some statements.

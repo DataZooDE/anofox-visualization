@@ -411,8 +411,9 @@ fn the_pages_script_plans_like_the_dashboard_and_holds_no_data_sql() {
 }
 
 fn same_plan_without_data_sql(file: &str, script: &str) {
-    let skel = skeleton::script(script);
-    let (a, b) = (sql::plan(script), sql::plan(&skel));
+    let a = sql::plan(script);
+    let no_deps = vec![sql::deps::Deps::default(); a.len()];
+    let b = sql::plan(&skeleton::script(script, &a, &no_deps));
     assert_eq!(a.len(), b.len(), "{file}");
     for (i, (x, y)) in a.iter().zip(&b).enumerate() {
         assert_eq!(shape(x), shape(y), "{file} #{i}\n{}\n{}", x.sql, y.sql);

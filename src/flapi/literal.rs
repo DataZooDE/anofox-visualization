@@ -7,7 +7,8 @@
 //! (`None`); nothing is guessed. `tests/flapi_literal_1576.rs` compares every
 //! accepted statement of the example dashboards with DuckDB.
 
-use crate::sql::lex::{tokenize, TokKind, Token};
+use crate::host::serving::valid_iso_date;
+use crate::sql::lex::{code_tokens, TokKind, Token};
 use serde_json::{Map, Number, Value as Json};
 use std::cmp::Ordering;
 
@@ -41,10 +42,7 @@ impl Cell {
 pub fn rows(sql: &str) -> Option<Vec<Map<String, Json>>> {
     let mut p = Parser {
         sql,
-        toks: tokenize(sql)
-            .into_iter()
-            .filter(|t| !t.is_trivia())
-            .collect(),
+        toks: code_tokens(sql),
         at: 0,
     };
     p.word("select").then_some(())?;
@@ -340,7 +338,7 @@ impl Parser<'_> {
         }
         if self.word("date") {
             let day = self.string()?;
-            return is_day(&day).then_some(Cell {
+            return valid_iso_date(&day).then_some(Cell {
                 kind: Kind::Date,
                 json: Json::String(day),
             });
@@ -465,29 +463,4 @@ fn number(text: &str, negative: bool) -> Option<Number> {
         return (n.unsigned_abs() <= 1 << 53).then(|| n.into());
     }
     Number::from_f64(format!("{sign}{text}").parse().ok()?)
-}
-
-fn is_day(s: &str) -> bool {
-    let b = s.as_bytes();
-    let shape = b.len() == 10
-        && b.iter().enumerate().all(|(i, c)| {
-            if i == 4 || i == 7 {
-                *c == b'-'
-            } else {
-                c.is_ascii_digit()
-            }
-        });
-    if !shape {
-        return false;
-    }
-    let n = |r: std::ops::Range<usize>| s[r].parse::<u32>().unwrap_or(0);
-    let (y, m, d) = (n(0..4), n(5..7), n(8..10));
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days = match m {
-        2 => 28 + u32::from(leap),
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => 0,
-    };
-    y > 0 && (1..=days).contains(&d)
 }

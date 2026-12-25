@@ -30,10 +30,9 @@ const LINES: &[&str] = &[
     "tour_autostart",
 ];
 
-/// `script` without its data SQL.
-pub fn script(script: &str) -> String {
-    let panels = sql::plan(script);
-    let deps = super::reads(&panels);
+/// `script` without its data SQL. `panels`: its plan, and `deps` the variables
+/// that each statement reads.
+pub fn script(script: &str, panels: &[Panel], deps: &[Deps]) -> String {
     let mut out = String::new();
     let mut at = 0;
     for raw in sql::split_statements(script) {
@@ -164,10 +163,7 @@ fn item(it: &SelectItem) -> String {
 }
 
 fn is_literal(expr: &str) -> bool {
-    let toks: Vec<lex::Token> = lex::tokenize(expr)
-        .into_iter()
-        .filter(|t| !t.is_trivia())
-        .collect();
+    let toks = lex::code_tokens(expr);
     matches!(toks.as_slice(), [t] if matches!(t.kind, lex::TokKind::String | lex::TokKind::Number)
         || t.is_word(expr, "true") || t.is_word(expr, "false") || t.is_word(expr, "null"))
 }

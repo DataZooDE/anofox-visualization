@@ -1174,20 +1174,6 @@ fn item_role(item: &str, inputs_ok: bool) -> Option<(&str, Role)> {
     Some((expr, role))
 }
 
-/// The `x::TOKEN` cast tokens that end an item of `stmt`'s select list, as
-/// written (an alias such as `SCENARIO` is a role of another name).
-pub(crate) fn cast_tokens(stmt: &str) -> Vec<String> {
-    let stmt = &*normalize_role_alias(stmt);
-    let Some(&(s, e)) = select_list_spans(stmt).first() else {
-        return Vec::new();
-    };
-    split_top_commas(&stmt[s..e])
-        .iter()
-        .filter_map(|it| lex::trailing_cast(it.trim()))
-        .map(|(_, tok)| tok.to_string())
-        .collect()
-}
-
 /// One item of a statement's (first) select list, as the author wrote it.
 pub(crate) struct SelectItem {
     /// The expression, without its alias, `::ROLE` cast and `DISTINCT`.
@@ -1737,32 +1723,28 @@ fn inputs_ok(unambiguous: &[Role]) -> bool {
 /// covers every role (`::TABLE`, `::CATEGORY`, `::LINK`, …): Ask's masking
 /// reads column names (#195).
 pub fn column_labels(stmt: &str) -> Vec<(usize, String)> {
-    let stmt = &*normalize_role_alias(stmt);
-    if !is_query_statement(stmt) {
-        return Vec::new();
-    }
-    let Some(&(s, e)) = select_list_spans(stmt).first() else {
-        return Vec::new();
-    };
-    let split = split_top_commas(&stmt[s..e]);
-    let unambiguous: Vec<Role> = split
-        .iter()
-        .filter_map(|it| lex::trailing_cast(it.trim()))
-        .filter(|(_, tok)| !is_sql_type_token(tok))
-        .filter_map(|(_, tok)| parse_role(tok))
-        .collect();
-    let ok = inputs_ok(&unambiguous);
-    split
-        .iter()
+    select_items(stmt)
+        .into_iter()
         .enumerate()
-        .filter_map(|(i, it)| {
-            let (expr, _) = item_role(it.trim(), ok)?;
-            let (core, alias) = trailing_alias(expr);
-            alias
-                .or_else(|| lex::simple_ident(strip_leading_distinct(core)))
-                .map(|n| (i, n))
-        })
+        .filter(|(_, it)| it.role.is_some())
+        .filter_map(|(i, it)| Some((i, it.name()?)))
         .collect()
+}
+
+/// ::TABLE, ::DATERANGE and ::DOWNLOAD_* keep every column and its name — the
+/// whole result is the payload; [`rewrite`] strips only the casts.
+pub(crate) fn keeps_columns(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Table
+            | Role::Record
+            | Role::PagedTable
+            | Role::Input(InputKind::DateRange)
+            | Role::DiagramPalette
+            | Role::DiagramCheck
+            | Role::Input(InputKind::Form)
+            | Role::Download(_)
+    )
 }
 
 /// Rewrite one SELECT list's items (`<expr>::ROLE` → `<expr> AS c{i}`, same
@@ -1781,22 +1763,7 @@ fn rewrite_list(list: &str) -> Rewritten {
         .collect();
     let inputs_ok = inputs_ok(&unambiguous);
 
-    // ::TABLE, ::DATERANGE and ::DOWNLOAD_* keep every column and its name — the
-    // whole result is the payload; strip only the casts.
-    let keep_intact = |r: Role| {
-        matches!(
-            r,
-            Role::Table
-                | Role::Record
-                | Role::PagedTable
-                | Role::Input(InputKind::DateRange)
-                | Role::DiagramPalette
-                | Role::DiagramCheck
-                | Role::Input(InputKind::Form)
-                | Role::Download(_)
-        )
-    };
-    let intact = unambiguous.iter().copied().find(|r| keep_intact(*r));
+    let intact = unambiguous.iter().copied().find(|r| keeps_columns(*r));
     if let Some(role) = intact {
         // Keep every column and its name; strip the recognised (unambiguous)
         // role casts — real casts like `name::TEXT` stay. A ::TITLE column is

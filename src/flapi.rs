@@ -25,12 +25,15 @@ pub mod setup;
 pub mod skeleton;
 pub mod svg;
 
-use crate::host::serving::{parse_dashboard_meta, quote_ident, set_variable, sql_string_literal};
+use crate::host::scenarios::picker_var;
+use crate::host::serving::{
+    parse_dashboard_meta, quote_ident, set_variable, sql_string_literal, valid_ident,
+};
 use crate::sql::deps::{self, Deps};
 use crate::sql::{self, lex, vars, Panel};
 use crate::{inputs, lint, InputKind, Role};
 use serde_json::{json, Map, Value as Json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// `anofox_visualization_version()`: flAPI only serves a renderer bundle whose
 /// `manifest.json` has the same version as the extension it asks for plans.
@@ -44,6 +47,17 @@ struct Finding {
     stmt: Option<usize>,
     code: &'static str,
     message: String,
+}
+
+impl Finding {
+    fn new(error: bool, stmt: Option<usize>, (code, message): Refusal) -> Finding {
+        Finding {
+            error,
+            stmt,
+            code,
+            message,
+        }
+    }
 }
 
 /// A finding's code and message.
@@ -144,11 +158,17 @@ fn all_findings(script: &str, built: &Built) -> Vec<Finding> {
     out
 }
 
+/// The plan, and what it was made from: one entry per statement.
 struct Built {
     plan: Json,
     findings: Vec<Finding>,
+    panels: Vec<Panel>,
+    /// As the author wrote them.
+    sources: Vec<String>,
     /// The panel name of each statement that is one.
     names: Vec<Option<String>>,
+    /// The position of each statement's tab.
+    tabs: Vec<usize>,
 }
 
 impl Built {
@@ -162,36 +182,6 @@ impl Built {
     }
 }
 
-/// The variables each statement's answer depends on: its own reads and those
-/// of the views and macros it uses. (A table reads nothing that a viewer can
-/// change: it is made before flAPI sets the view's variables.)
-pub(crate) fn reads(panels: &[Panel]) -> Vec<Deps> {
-    let implicit = later_reads(panels);
-    panels
-        .iter()
-        .map(|p| {
-            if p.setup || literal::rows(&p.sql).is_some() {
-                Deps::default()
-            } else {
-                deps::reads(&p.sql, &implicit)
-            }
-        })
-        .collect()
-}
-
-/// The variables that each view and macro of the script reads, by name.
-fn later_reads(panels: &[Panel]) -> HashMap<String, Deps> {
-    let later: Vec<(String, String)> = panels
-        .iter()
-        .filter(|p| p.setup)
-        .filter_map(|p| match setup::convert(&p.sql, &mut Vec::new()) {
-            Ok(setup::Setup::Later(name, sql)) => Some((name, sql)),
-            _ => None,
-        })
-        .collect();
-    deps::catalog_reads(&later)
-}
-
 /// flAPI's variables, in script order.
 #[derive(Default)]
 struct Vars {
@@ -200,13 +190,14 @@ struct Vars {
     known: HashSet<String>,
     /// Lower-case names of a click's ranges (`week_from`): always NULL here.
     ranges: HashSet<String>,
-    /// `SET VARIABLE …` of the inputs and click variables.
+    /// `SET VARIABLE …` of the parameters, inputs and click variables.
     defaults: Vec<String>,
 }
 
 impl Vars {
+    /// The first one of a name counts.
     fn add(&mut self, name: &str, kind: &str, default: Json, options: Option<Vec<Json>>) {
-        if !self.known.insert(name.to_lowercase()) {
+        if self.has(name) {
             return;
         }
         let mut v = json!({"name": name, "type": kind, "default": default});
@@ -215,13 +206,22 @@ impl Vars {
         }
         self.list.push(v);
     }
+
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.list.iter().filter_map(|v| v["name"].as_str())
+    }
+
+    /// Does the viewer set `name`?
+    fn has(&self, name: &str) -> bool {
+        self.names().any(|n| n.eq_ignore_ascii_case(name))
+    }
 }
 
 fn build(script: &str) -> Built {
     let meta = parse_dashboard_meta("", &skeleton::comments(script));
     let panels = sql::plan(script);
-    let sources = sql::source_statements(script);
-    let deps = reads(&panels);
+    let mut sources = sql::source_statements(script);
+    sources.resize(panels.len(), String::new());
     let rows: Vec<Option<Vec<Map<String, Json>>>> = panels
         .iter()
         .map(|p| {
@@ -239,90 +239,83 @@ fn build(script: &str) -> Built {
         let message = format!(
             "`-- @load {ext}`: put `LOAD {ext}` in the `init` of the flAPI connection, and leave this line out"
         );
-        findings.push(Finding {
-            error: true,
-            stmt: None,
-            code: "flapi/load",
-            message,
-        });
+        findings.push(Finding::new(true, None, ("flapi/load", message)));
     }
-    let mut error = |i: usize, (code, message): Refusal| {
-        findings.push(Finding {
-            error: true,
-            stmt: Some(i),
-            code,
-            message,
-        })
-    };
+    let mut error = |i: usize, why: Refusal| findings.push(Finding::new(true, Some(i), why));
 
     let mut vars = Vars::default();
-    let mut setup_sql: Vec<String> = Vec::new();
+    vars.known.extend(vars::declared_without_steps(&panels));
+    vars.known.remove("anofox_data"); // `serve` sets it, not the script
     for p in &meta.params {
+        vars.known.insert(p.name.to_lowercase());
         let default = sql_string_literal(&p.default);
-        setup_sql.push(set_variable(&p.name, &default));
+        vars.defaults.push(set_variable(&p.name, &default));
         let options =
             (!p.allowed.is_empty()).then(|| p.allowed.iter().map(|a| json!(a)).collect::<Vec<_>>());
         vars.add(&p.name, "string", json!(p.default), options);
     }
     let mut created = Vec::new();
-    let mut run: Vec<String> = Vec::new();
-    // setup that reads its sources at once, for the check below
-    let mut now: Vec<(usize, String)> = Vec::new();
+    let mut setup: Vec<(usize, setup::Setup)> = Vec::new();
     for (i, p) in panels.iter().enumerate() {
-        if let Err(e) = setup::no_nested_write(&p.sql) {
-            error(i, ("flapi/setup", e));
-            continue;
-        }
-        if p.setup {
-            if !p.roles.is_empty() {
-                continue; // a ::MONEY_SCALE of the next panel, already in it
-            }
-            match setup::convert(&p.sql, &mut created) {
-                Ok(setup::Setup::Now(s)) => {
-                    vars.known
-                        .extend(vars::set_variable_name(&p.sql).map(|n| n.to_lowercase()));
-                    now.push((i, s.clone()));
-                    run.push(s);
-                }
-                Ok(setup::Setup::Later(_, s)) => run.push(s),
-                Ok(setup::Setup::Skip) => {}
-                Err(e) => error(i, ("flapi/setup", e)),
-            }
-            continue;
-        }
-        if let Some(what) = server_only(p, sources.get(i).map_or("", String::as_str)) {
-            let message =
-                format!("{what} needs anofox's own server (`serve`): flAPI has no such service");
-            error(i, (SERVER_ONLY, message));
-            continue;
-        }
-        if let Some(item) = many_columns(sources.get(i).map_or("", String::as_str)) {
-            let message = format!(
-                "`{}` can become several columns, which moves the names of those after it: read it in a \
-                 subquery or view and select its columns by name",
-                setup::head(&item)
-            );
-            error(i, ("flapi/many-columns", message));
-            continue;
-        }
-        if let Err(e) = variables(&panels, i, rows[i].as_deref(), &mut vars) {
-            // one finding is enough: what it would set isn't unknown as well
-            let own = vars::declared(std::slice::from_ref(p));
-            vars.known
-                .extend(own.into_iter().filter(|n| n != "anofox_data"));
+        let checked = setup::no_nested_write(&p.sql).map_err(|e| ("flapi/setup", e));
+        let checked = checked.and_then(|()| match p.setup {
+            // (one with a role: a ::MONEY_SCALE of the next panel, already in it)
+            true if !p.roles.is_empty() => Ok(()),
+            true => setup::convert(&p.sql, &mut created)
+                .map(|s| setup.push((i, s)))
+                .map_err(|e| ("flapi/setup", e)),
+            false => servable(p, &sources[i])
+                .and_then(|()| variables(&panels, i, rows[i].as_deref(), &mut vars)),
+        });
+        if let Err(e) = checked {
             error(i, e);
         }
     }
-    let reads_selected = deps.iter().any(|d| match d {
-        Deps::Vars(v) => v.contains("selected"),
-        Deps::All => false,
-    });
+    let later: Vec<(String, String)> = setup
+        .iter()
+        .filter_map(|(_, s)| match s {
+            setup::Setup::Later(name, sql) => Some((name.clone(), sql.clone())),
+            _ => None,
+        })
+        .collect();
+    // the variables that each statement's answer depends on: its own reads and
+    // those of the views and macros it uses
+    let implicit = deps::catalog_reads(&later);
+    let deps: Vec<Deps> = panels
+        .iter()
+        .map(|p| match p.setup {
+            true => Deps::default(),
+            false => deps::reads(&p.sql, &implicit),
+        })
+        .collect();
+    let reads_selected = deps.iter().any(|d| !d.is_all() && d.contains("selected"));
     if reads_selected && vars.known.insert("selected".into()) {
         // what a click sets on a chart without a ::SELECT_AS of its own
-        vars.list
-            .push(json!({"name": "selected", "type": "string", "default": ""}));
+        vars.add("selected", "string", json!(""), None);
         vars.defaults.push(set_variable("selected", "''"));
     }
+    if let Some(allowed) = &meta.vars {
+        vars.list.retain(|v| {
+            let name = v["name"].as_str().unwrap_or("");
+            allowed.iter().any(|a| a.eq_ignore_ascii_case(name))
+        });
+    }
+    for (i, s) in &setup {
+        let setup::Setup::Now(s) = s else { continue };
+        let read = deps::reads(s, &implicit);
+        let name = vars.names().map(str::to_lowercase);
+        if let Some(name) = name.filter(|_| !read.is_all()).find(|n| read.contains(n)) {
+            let message = format!(
+                "this setup statement reads `{name}`, which a viewer sets: flAPI runs setup before it sets the \
+                 view's variables, so it would always see the default. Make it a view, or read `{name}` in the panels"
+            );
+            error(*i, ("flapi/setup-reads-viewer", message));
+        }
+    }
+    // the viewer's value wins over a SET VARIABLE of its name
+    setup.retain(|(i, _)| {
+        !vars::set_variable_name(&panels[*i].sql).is_some_and(|name| vars.has(&name))
+    });
     if sql::script_needs_viewer_state(script) {
         let at = panels.iter().position(|p| p.sql.contains("viewer_state"));
         let message =
@@ -331,12 +324,6 @@ fn build(script: &str) -> Built {
         if let Some(i) = at {
             error(i, (SERVER_ONLY, message.into()));
         }
-    }
-    if let Some(allowed) = &meta.vars {
-        vars.list.retain(|v| {
-            let name = v["name"].as_str().unwrap_or("");
-            allowed.iter().any(|a| a.eq_ignore_ascii_case(name))
-        });
     }
     for (i, p) in panels.iter().enumerate() {
         if !p.requires.is_empty() {
@@ -351,60 +338,38 @@ fn build(script: &str) -> Built {
             }
         }
     }
-    let viewer: BTreeSet<String> = vars
-        .list
-        .iter()
-        .filter_map(|v| Some(v["name"].as_str()?.to_lowercase()))
-        .collect();
-    let implicit = later_reads(&panels);
-    for (i, s) in &now {
-        let read = deps::reads(s, &implicit);
-        if let Some(name) = viewer.iter().find(|n| !read.is_all() && read.contains(n)) {
-            let message = format!(
-                "this setup statement reads `{name}`, which a viewer sets: flAPI runs setup before it sets the \
-                 view's variables, so it would always see the default. Make it a view, or read `{name}` in the panels"
-            );
-            error(*i, ("flapi/setup-reads-viewer", message));
-        }
-    }
-    setup_sql.append(&mut vars.defaults);
-    setup_sql.append(&mut run);
 
-    // tabs: a statement before the first ::TAB is part of that tab
     let mut tabs: Vec<(String, String, Vec<Json>)> = Vec::new();
-    let mut before: Vec<Json> = Vec::new();
-    let mut cols: Vec<Json> = Vec::new();
-    let mut warn: Vec<Finding> = Vec::new();
+    let mut ids = HashSet::new();
+    // a statement before the first ::TAB is part of that tab
+    let mut tab_of: Vec<usize> = Vec::new();
     for (i, p) in panels.iter().enumerate() {
         if p.tab_kind() == Some(false) {
-            let title = vars::literal_value(p).unwrap_or_else(|| {
-                let message =
-                    "a ::TAB needs a plain text: flAPI lists the tabs without running a query";
-                error(i, ("flapi/tab", message.into()));
+            let title = tab_title(p, rows[i].as_deref(), &tabs).unwrap_or_else(|e| {
+                error(i, ("flapi/tab", e));
                 String::new()
             });
-            let id = tab_id(&title, &tabs);
-            tabs.push((id, title, Vec::new()));
+            tabs.push((tab_id(&title, &mut ids), title, Vec::new()));
         }
-        let Some(name) = &names[i] else {
-            cols.push(Json::Null);
-            continue;
-        };
-        let (panel, own, renamed) = panel(p, name, sources.get(i).map_or("", String::as_str));
-        warn.extend(warnings(p, i, &renamed));
-        cols.push(own.map_or(Json::Null, |c| json!(c)));
-        match tabs.last_mut() {
-            Some(t) => t.2.push(panel),
-            None => before.push(panel),
-        }
+        tab_of.push(tabs.len().max(1) - 1);
     }
     if tabs.is_empty() {
         tabs.push(("main".into(), meta.title.clone(), Vec::new()));
     }
-    tabs[0].2.splice(0..0, before);
+    let mut cols: Vec<Json> = Vec::new();
+    for (i, p) in panels.iter().enumerate() {
+        let Some(name) = &names[i] else {
+            cols.push(Json::Null);
+            continue;
+        };
+        let (panel, own, renamed) = panel(p, name, &sources[i]);
+        findings.extend(warnings(p, i, &renamed));
+        cols.push(own.map_or(Json::Null, |c| json!(c)));
+        tabs[tab_of[i]].2.push(panel);
+    }
     let client = json!({
         "v": 1,
-        "script": skeleton::script(script),
+        "script": skeleton::script(script, &panels, &deps),
         "rows": rows,
         "panels": names,
         "cols": cols,
@@ -420,21 +385,45 @@ fn build(script: &str) -> Built {
             "sql": "SELECT 1 AS settings", "roles": {"__anofox": client},
         })),
     }
+    let setup = setup.iter().filter_map(|(_, s)| match s {
+        setup::Setup::Now(sql) | setup::Setup::Later(_, sql) => Some(sql),
+        setup::Setup::Skip => None,
+    });
     let plan = json!({
         "version": "1",
-        "setup_sql": setup_sql.iter().map(|s| format!("{s};\n")).collect::<String>(),
+        "setup_sql": vars.defaults.iter().chain(setup).map(|s| format!("{s};\n")).collect::<String>(),
         "vars": vars.list,
         "tabs": tabs
             .into_iter()
             .map(|(id, title, panels)| json!({"id": id, "title": title, "panels": panels}))
             .collect::<Vec<_>>(),
     });
-    findings.append(&mut warn);
     Built {
         plan,
         findings,
+        panels,
+        sources,
         names,
+        tabs: tab_of,
     }
+}
+
+/// Why flAPI can't serve panel `p` at all, if it can't.
+fn servable(p: &Panel, source: &str) -> Result<(), Refusal> {
+    if let Some(what) = server_only(p, source) {
+        let message =
+            format!("{what} needs anofox's own server (`serve`): flAPI has no such service");
+        return Err((SERVER_ONLY, message));
+    }
+    if let Some(item) = nameless(p, source) {
+        let message = format!(
+            "the plan can't tell the names of the columns from `{}` on, and `redact-columns` would miss them: \
+             select the columns by name, from a subquery or view if need be",
+            setup::head(&item)
+        );
+        return Err(("flapi/many-columns", message));
+    }
+    Ok(())
 }
 
 /// The construct of statement `p` that only anofox's own server can answer.
@@ -453,10 +442,7 @@ fn server_only(p: &Panel, source: &str) -> Option<String> {
         return Some(format!("::{}", r.token()));
     }
     // an alias of ::DROPDOWN, whose server-side part is the scenario's data
-    let scenario = sql::cast_tokens(source)
-        .iter()
-        .any(|t| t.eq_ignore_ascii_case("SCENARIO"));
-    scenario.then(|| "::SCENARIO".into())
+    picker_var(&[(false, source.to_string())]).map(|_| "::SCENARIO".into())
 }
 
 /// Why a statement can't read variable `name` (lower case), if it can't.
@@ -483,44 +469,53 @@ fn unreadable(name: &str, vars: &Vars) -> Option<Refusal> {
     ))
 }
 
-/// The first item of `source`'s select list that DuckDB may turn into several
-/// columns although it isn't a plain `*`: the plan names columns by position.
-/// (With a `*` in the list, they keep DuckDB's names.)
-fn many_columns(source: &str) -> Option<String> {
+/// The first item of `source`'s select list whose columns the plan can't name.
+/// It names them by position, so none may become several. With a `*` they keep
+/// DuckDB's names, but the role rewrite has made `margin::METRIC` a `c<i>`.
+fn nameless(p: &Panel, source: &str) -> Option<String> {
     let items = sql::select_items(source);
-    if items.iter().any(sql::SelectItem::is_star) {
+    let star = items.iter().any(sql::SelectItem::is_star);
+    if star && p.roles.iter().any(|(_, r)| sql::keeps_columns(*r)) {
         return None;
     }
-    let several = |expr: &str| {
-        let toks: Vec<lex::Token> = lex::tokenize(expr)
-            .into_iter()
-            .filter(|t| !t.is_trivia())
-            .collect();
-        toks.windows(2).any(|w| {
-            let called = w[1].is_punct(expr, '(')
-                && lex::simple_ident(w[0].text(expr)).is_some_and(|n| {
-                    ["unnest", "unlist", "columns"]
-                        .iter()
-                        .any(|f| n.eq_ignore_ascii_case(f))
-                });
-            called || (w[0].is_punct(expr, '.') && w[1].is_punct(expr, '*'))
-        })
+    let bad = |it: &sql::SelectItem| match star {
+        true => it.role.is_some() && (it.name().is_some() || it.is_star() || several(&it.expr)),
+        false => several(&it.expr),
     };
-    items.into_iter().map(|it| it.expr).find(|e| several(e))
+    items.into_iter().find(bad).map(|it| it.expr)
+}
+
+/// May DuckDB turn `expr` into several columns?
+fn several(expr: &str) -> bool {
+    let toks = lex::code_tokens(expr);
+    let is = |i: usize, c: char| toks.get(i).is_some_and(|t| t.is_punct(expr, c));
+    let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(expr, w));
+    // brackets open since a subquery began: that is one column
+    let mut inside = 0;
+    (0..toks.len()).any(|i| {
+        let subquery = ["select", "from", "with", "values"]
+            .iter()
+            .any(|w| word(i + 1, w));
+        if is(i, '(') && (inside > 0 || subquery) {
+            inside += 1;
+        } else if is(i, ')') && inside > 0 {
+            inside -= 1;
+        }
+        let called = is(i + 1, '(')
+            && lex::simple_ident(toks[i].text(expr)).is_some_and(|n| {
+                ["unnest", "unlist", "columns"]
+                    .iter()
+                    .any(|f| n.eq_ignore_ascii_case(f))
+            });
+        inside == 0 && (called || (is(i, '.') && is(i + 1, '*')))
+    })
 }
 
 /// What is worth a look on panel `p`; `renamed`: its columns that got another
 /// name because theirs was taken.
 fn warnings(p: &Panel, i: usize, renamed: &[(String, String)]) -> Vec<Finding> {
     let mut out = Vec::new();
-    let mut warn = |code: &'static str, message: String| {
-        out.push(Finding {
-            error: false,
-            stmt: Some(i),
-            code,
-            message,
-        })
-    };
+    let mut warn = |code, message| out.push(Finding::new(false, Some(i), (code, message)));
     if p.name.is_none() {
         warn(
             "flapi/unnamed-panel",
@@ -588,8 +583,26 @@ fn unique(name: &str, sep: &str, taken: &mut HashSet<String>) -> String {
     out
 }
 
+/// The title of a ::TAB; `tabs`: those before it.
+fn tab_title(
+    p: &Panel,
+    rows: Option<&[Map<String, Json>]>,
+    tabs: &[(String, String, Vec<Json>)],
+) -> Result<String, String> {
+    let at = p.roles.iter().find(|(_, r)| *r == Role::Tab);
+    let cell = rows.and_then(|r| r.first()?.values().nth(at?.0)?.as_str());
+    let title =
+        cell.ok_or("a ::TAB needs a plain text: flAPI lists the tabs without running a query")?;
+    if tabs.iter().any(|t| t.1 == title) {
+        return Err(format!(
+            "there is a tab `{title}` already, and the page knows a tab by its title"
+        ));
+    }
+    Ok(title.to_string())
+}
+
 /// `This week's truck` → `this-week-s-truck`.
-fn tab_id(title: &str, tabs: &[(String, String, Vec<Json>)]) -> String {
+fn tab_id(title: &str, taken: &mut HashSet<String>) -> String {
     let slug = title
         .to_lowercase()
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -597,11 +610,11 @@ fn tab_id(title: &str, tabs: &[(String, String, Vec<Json>)]) -> String {
         .collect::<Vec<_>>()
         .join("-");
     let slug = if slug.is_empty() {
-        format!("tab-{}", tabs.len() + 1)
+        format!("tab-{}", taken.len() + 1)
     } else {
         slug
     };
-    unique(&slug, "-", &mut tabs.iter().map(|t| t.0.clone()).collect())
+    unique(&slug, "-", taken)
 }
 
 /// The variables that statement `i` sets: an input's, or those of a click.
@@ -644,7 +657,7 @@ fn variables(
             return Err(list_message("::ROWSELECT 'multi'"));
         }
         for name in vars::rowselect_key(panels, i) {
-            if identifier(&name) {
+            if valid_ident(&name) {
                 vars.add(&name, "string", json!(""), None);
                 vars.defaults.push(set_variable(&name, "''"));
             }
@@ -660,14 +673,6 @@ fn list_message(what: &str) -> Refusal {
     let message =
         format!("{what} sets a list or a range: a variable of a flAPI dashboard holds one value");
     (ONE_VALUE, message)
-}
-
-/// A name flAPI accepts for a variable.
-fn identifier(name: &str) -> bool {
-    let mut cs = name.chars();
-    cs.next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn input(
@@ -690,7 +695,7 @@ fn input(
             format!(
                 "the input `{shown}` takes its values from a query, which flAPI does not run: \
              write them out, e.g. `SELECT v AS {} ::{} FROM (VALUES ('a'), ('b')) t(v)`",
-                if identifier(&shown) { &shown } else { "name" },
+                if valid_ident(&shown) { &shown } else { "name" },
                 p.roles
                     .iter()
                     .find(|(_, r)| matches!(r, Role::Input(_)))
@@ -698,10 +703,10 @@ fn input(
             ),
         ));
     };
-    if !identifier(&shown) {
+    if !valid_ident(&shown) {
         return Err((
             VARIABLE_NAME,
-            format!("the input `{shown}` needs a name of letters, digits and _ (`AS region`)"),
+            format!("the input `{shown}` needs a name of at most 64 letters, digits and _ (`AS region`)"),
         ));
     }
     let idx = inputs::input_index(&p.roles);
@@ -716,7 +721,15 @@ fn input(
                 .find(|r| r.values().nth(d).is_some_and(inputs::truthy))
         });
     let mut default = marked.or(rows.first()).map(cell).unwrap_or(Json::Null);
-    let values: Vec<Json> = rows.iter().map(cell).filter(|v| !v.is_null()).collect();
+    let values: Vec<Json> = rows.iter().map(cell).collect();
+    if choice && values.iter().any(Json::is_null) {
+        let message = format!(
+            "`{shown}` has the option NULL, which a flAPI view can't carry: write `''` or `'all'`"
+        );
+        return Err(("flapi/null-option", message));
+    }
+    // (free text stays text, even if it starts as `2026`)
+    let all = |is: fn(&Json) -> bool| choice && !values.is_empty() && values.iter().all(is);
     let ty = match kind {
         InputKind::Toggle => {
             default = json!(inputs::truthy(&default));
@@ -724,17 +737,34 @@ fn input(
         }
         // a typed 2.5 is as good as a 2
         InputKind::Number => "number",
-        _ if values.iter().all(Json::is_i64) && !values.is_empty() => "integer",
-        _ if values.iter().all(Json::is_number) && !values.is_empty() => "number",
-        _ if values.iter().all(Json::is_boolean) && !values.is_empty() => "boolean",
+        _ if all(Json::is_i64) => "integer",
+        _ if all(Json::is_number) => "number",
+        _ if all(Json::is_boolean) => "boolean",
         _ => "string",
     };
-    if default.is_null() && ty == "string" {
-        default = json!("");
+    if ty == "string" && !default.is_string() {
+        default = match default {
+            Json::Null => json!(""),
+            v => json!(v.to_string()),
+        };
     }
     vars.add(&shown, ty, default, choice.then_some(values));
     vars.defaults.extend(sets);
     Ok(())
+}
+
+/// What a panel shows, for flAPI and the model.
+fn kind(p: &Panel) -> String {
+    if let Some(c) = &p.contract {
+        return c.macro_name.clone();
+    }
+    let mut roles = p.roles.iter().map(|(_, r)| *r);
+    let main = roles.clone().find(|r| skeleton::shows_data(*r));
+    match main.or_else(|| roles.next()) {
+        Some(Role::Metric(_)) => "metric".into(),
+        Some(Role::Table | Role::Record) | None => "table".into(),
+        Some(r) => r.token().to_lowercase(),
+    }
 }
 
 type PlannedPanel = (Json, Option<Vec<String>>, Vec<(String, String)>);
@@ -759,21 +789,6 @@ fn panel(p: &Panel, name: &str, source: &str) -> PlannedPanel {
     let title = match text(&[Role::Title]) {
         t if t.is_empty() && kpi => text(&[Role::Label]),
         t => t,
-    };
-    let kind = match (&p.contract, p.roles.iter().map(|(_, r)| *r)) {
-        (Some(c), _) => c.macro_name.clone(),
-        (None, mut roles) => {
-            let main = roles
-                .clone()
-                .find(|r| skeleton::shows_data(*r))
-                .or_else(|| roles.next());
-            match main {
-                Some(Role::Metric(_)) => "metric".into(),
-                Some(Role::Table | Role::Record) => "table".into(),
-                Some(r) => r.token().to_lowercase(),
-                None => "table".into(),
-            }
-        }
     };
     let sql_text = p.sql.trim().trim_end_matches(';').trim_end();
     let own = own_columns(p, &items);
@@ -813,7 +828,14 @@ fn panel(p: &Panel, name: &str, source: &str) -> PlannedPanel {
                 out,
             )
         }
-        None => (sql_text.to_string(), Vec::new()),
+        None => {
+            // DuckDB calls the second `margin` of `SELECT *, margin` so
+            if items.iter().any(|it| it.expr == "*") {
+                let bare = items.iter().filter(|it| it.alias.is_none());
+                renamed.extend(bare.filter_map(|it| Some((it.name()?, it.name()? + "_1"))));
+            }
+            (sql_text.to_string(), Vec::new())
+        }
     };
     for (i, r) in &p.roles {
         let column = named
@@ -827,7 +849,7 @@ fn panel(p: &Panel, name: &str, source: &str) -> PlannedPanel {
         "name": name,
         "title": title,
         "subtitle": text(&[Role::Subtitle]),
-        "kind": kind,
+        "kind": kind(p),
         "sql": sql_text,
         "roles": roles,
     });
@@ -837,17 +859,7 @@ fn panel(p: &Panel, name: &str, source: &str) -> PlannedPanel {
 /// The names the role rewrite gave a panel's columns, in order. `None` when it
 /// kept the author's (a table) or when they can't be counted (`*`).
 fn own_columns(p: &Panel, items: &[sql::SelectItem]) -> Option<Vec<String>> {
-    let kept = p.roles.iter().any(|(_, r)| {
-        matches!(
-            r,
-            Role::Table
-                | Role::Record
-                | Role::PagedTable
-                | Role::Download(_)
-                | Role::DiagramPalette
-                | Role::DiagramCheck
-        )
-    });
+    let kept = p.roles.iter().any(|(_, r)| sql::keeps_columns(*r));
     if kept || items.is_empty() || items.iter().any(sql::SelectItem::is_star) {
         return None;
     }

@@ -643,7 +643,8 @@ pub fn sql_literal(v: &serde_json::Value) -> Result<String, String> {
     })
 }
 
-fn scalar_literal(v: &serde_json::Value) -> Result<String, String> {
+/// [`sql_literal`] of a single value.
+pub(crate) fn scalar_literal(v: &serde_json::Value) -> Result<String, String> {
     match v {
         serde_json::Value::Null => Ok("NULL".into()),
         serde_json::Value::Bool(b) => Ok(if *b { "TRUE" } else { "FALSE" }.into()),

@@ -456,6 +456,14 @@ pub fn trailing_alias(expr: &str) -> (&str, Option<String>) {
     (core, Some(name))
 }
 
+/// The tokens of `sql` without whitespace and comments.
+pub(crate) fn code_tokens(sql: &str) -> Vec<Token> {
+    tokenize(sql)
+        .into_iter()
+        .filter(|t| !t.is_trivia())
+        .collect()
+}
+
 /// `Some(name)` if `s` is exactly one bare or quoted identifier.
 pub fn simple_ident(s: &str) -> Option<String> {
     let toks: Vec<Token> = tokenize(s).into_iter().filter(|t| !t.is_trivia()).collect();

@@ -6,7 +6,7 @@
 //! What would change the shared database, or needs a right the connection
 //! doesn't have, is refused.
 
-use crate::sql::lex::{self, tokenize, TokKind, Token};
+use crate::sql::lex::{self, code_tokens, TokKind, Token};
 
 /// What a setup statement does, for the caller's checks.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,10 +22,7 @@ pub enum Setup {
 /// `stmt` for `setup_sql`. `created`: the tables and views (lower case) that
 /// setup statements before it made; it adds its own.
 pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
-    let toks: Vec<Token> = tokenize(stmt)
-        .into_iter()
-        .filter(|t| !t.is_trivia())
-        .collect();
+    let toks = code_tokens(stmt);
     let end = toks
         .iter()
         .rev()
@@ -42,11 +39,15 @@ pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
     if word(0, "set") && (word(1, "timezone") || word(1, "calendar")) {
         return as_is();
     }
-    if crate::sql::is_query_statement(stmt) {
-        // `WITH … INSERT INTO t …`
-        if lex::find_top_level_any(stmt, &["INSERT", "UPDATE", "DELETE", "MERGE"], 0).is_some() {
-            return Err(shared(stmt));
-        }
+    // where a write starts: `WITH … INSERT INTO t …` is one too
+    let query = crate::sql::is_query_statement(stmt);
+    let write = if query {
+        lex::find_top_level_any(stmt, &["INSERT", "UPDATE", "DELETE", "MERGE"], 0)
+            .and_then(|(at, _)| toks.iter().position(|t| t.start == at))
+    } else {
+        Some(0)
+    };
+    let Some(at) = write else {
         // rows of a query without a role go nowhere; one run for its effect
         // (`SELECT setseed(0.5)`) stays
         return if crate::sql::is_undrawn_query(stmt) {
@@ -54,20 +55,21 @@ pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
         } else {
             as_is()
         };
-    }
-    let target = if (word(0, "insert") && word(1, "into")) || (word(0, "delete") && word(1, "from"))
+    };
+    let target = if (word(at, "insert") && word(at + 1, "into"))
+        || (word(at, "delete") && word(at + 1, "from"))
     {
-        Some(2)
-    } else if word(0, "update") {
-        Some(1)
+        object(stmt, &toks, at + 2)
+    } else if word(at, "update") {
+        object(stmt, &toks, at + 1)
     } else {
         None
     };
-    if let Some(i) = target {
-        return match object(stmt, &toks, i) {
-            Some((name, _)) if created.contains(&name.to_lowercase()) => as_is(),
-            _ => Err(shared(stmt)),
-        };
+    if target.is_some_and(|(name, _)| created.contains(&name.to_lowercase())) {
+        return as_is();
+    }
+    if query || ["insert", "delete", "update"].iter().any(|w| word(0, w)) {
+        return Err(shared(stmt));
     }
     if word(0, "load") || word(0, "install") || word(0, "attach") || word(0, "use") {
         return Err(format!(
@@ -90,10 +92,7 @@ fn shared(stmt: &str) -> String {
 
 /// Refuses a write in brackets, as in `WITH w AS (INSERT INTO t …) SELECT …`.
 pub fn no_nested_write(stmt: &str) -> Result<(), String> {
-    let toks: Vec<Token> = tokenize(stmt)
-        .into_iter()
-        .filter(|t| !t.is_trivia())
-        .collect();
+    let toks = code_tokens(stmt);
     let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(stmt, w));
     let writes = (0..toks.len()).any(|i| {
         toks[i].is_punct(stmt, '(')
@@ -103,7 +102,8 @@ pub fn no_nested_write(stmt: &str) -> Result<(), String> {
                 || (word(i + 1, "update")
                     && toks
                         .get(i + 2)
-                        .is_some_and(|t| matches!(t.kind, TokKind::Word | TokKind::QuotedIdent))))
+                        .is_some_and(|t| matches!(t.kind, TokKind::Word | TokKind::QuotedIdent))
+                    && (i + 3..toks.len()).any(|j| word(j, "set"))))
     });
     if writes {
         Err(shared(stmt))
@@ -112,7 +112,7 @@ pub fn no_nested_write(stmt: &str) -> Result<(), String> {
     }
 }
 
-/// `CREATE [OR REPLACE] [TEMP] TABLE|VIEW|MACRO|FUNCTION [IF NOT EXISTS] name …`
+/// `CREATE [OR REPLACE] [TEMP] TABLE|VIEW|MACRO|FUNCTION name …`
 fn create(stmt: &str, toks: &[Token], created: &mut Vec<String>) -> Result<Setup, String> {
     let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(stmt, w));
     let mut i = 1;
@@ -136,7 +136,11 @@ fn create(stmt: &str, toks: &[Token], created: &mut Vec<String>) -> Result<Setup
         })?;
     i += 1;
     if word(i, "if") && word(i + 1, "not") && word(i + 2, "exists") {
-        i += 3;
+        return Err(format!(
+            "`{}`: every request makes its own, which would hide one of that name in the connection. Leave out \
+             IF NOT EXISTS, or the statement if the connection has it",
+            head(stmt)
+        ));
     }
     let (name, start) = object(stmt, toks, i).ok_or_else(|| {
         format!(
