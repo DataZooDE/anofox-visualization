@@ -10,8 +10,9 @@
 // tests/web/lint_test.mjs runs it under Node against `dashboard --check`.
 
 // lint_step usually settles in a step or two (one more per input whose default
-// later panels read); this bounds a script that never would.
-export const MAX_STEPS = 40;
+// later panels read, and a few more after a setup statement that failed); this
+// bounds a script that never would.
+export const MAX_STEPS = 200;
 
 // sec-review-256 (final check): a null-prototype, *shallow* copy of `o`'s
 // own enumerable properties — every other value (a Map, a Set, an array,
