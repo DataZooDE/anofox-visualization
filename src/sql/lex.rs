@@ -359,13 +359,16 @@ pub fn find_top_level_any<'k>(s: &str, kws: &[&'k str], from: usize) -> Option<(
         }
         let after_cast = matches!(prev, [Some(a), Some(b)]
             if a.is_punct(s, ':') && b.is_punct(s, ':') && a.end == b.start);
+        // `a IS DISTINCT FROM b` is an operator
+        let distinct = matches!(prev, [_, Some(b)] if b.is_word(s, "DISTINCT"));
+        let operator = distinct && t.is_word(s, "FROM");
         match t.kind {
             TokKind::Punct => match t.text(s) {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth -= 1,
                 _ => {}
             },
-            TokKind::Word if depth == 0 && t.start >= from && !after_cast => {
+            TokKind::Word if depth == 0 && t.start >= from && !after_cast && !operator => {
                 if let Some(k) = kws.iter().find(|k| t.is_word(s, k)) {
                     return Some((t.start, k));
                 }
@@ -471,8 +474,8 @@ pub(crate) fn code_tokens(sql: &str) -> Vec<Token> {
 pub(crate) fn column_name(expr: &str) -> Option<String> {
     /// What stands before an operand, and what ends an expression: no aliases.
     const BEFORE: &[&str] = &[
-        "and", "or", "not", "in", "is", "like", "ilike", "when", "then", "else", "from", "collate",
-        "time",
+        "and", "or", "not", "in", "is", "like", "ilike", "glob", "to", "when", "then", "else",
+        "from", "collate", "time",
     ];
     const ENDS: &[&str] = &[
         "end",
