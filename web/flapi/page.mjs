@@ -67,6 +67,10 @@ export function serve(app, { note = () => {} } = {}) {
   // the inputs, as for any shared link.
   const query = (vars) => Object.entries(vars).map(([k, v]) => `v.${k}=${encodeURIComponent(v)}`);
 
+  // The page's variables over the chat's: the page doesn't know every one (a
+  // `-- @param` has no input).
+  const withChat = (vars) => ({ ...viewVars(spec.vars, state.view.vars), ...viewVars(spec.vars, vars) });
+
   const page = {
     app,
     id: state.dashboard,
@@ -95,8 +99,7 @@ export function serve(app, { note = () => {} } = {}) {
       if (plan.rows[at]) return new Response(JSON.stringify(plan.rows[at]));
       const name = plan.panels[at];
       if (!name) return new Response(`statement ${at + 1} has no answer in this plan`, { status: 500 });
-      // the page doesn't know every variable (a `-- @param` has no input)
-      const view = { tab: state.view.tab, vars: { ...viewVars(spec.vars, state.view.vars), ...viewVars(spec.vars, vars) } };
+      const view = { tab: state.view.tab, vars: withChat(vars) };
       let result;
       try {
         result = await app.callTool("dashboard_panel", { dashboard: state.dashboard, panel: name, view });
@@ -117,7 +120,7 @@ export function serve(app, { note = () => {} } = {}) {
       if (applying) return; // still the view before
       own = new Set(Object.keys(vars).map((k) => k.toLowerCase()));
       const id = plan.tabs.find((t) => t.title === tab)?.id ?? state.view.tab;
-      const view = { tab: id, vars: { ...viewVars(spec.vars, state.view.vars), ...viewVars(spec.vars, vars) }, selection: state.view.selection || {} };
+      const view = { tab: id, vars: withChat(vars), selection: state.view.selection || {} };
       if (sign(view) === shown) return;
       state.view = view;
       shown = sign(view);
