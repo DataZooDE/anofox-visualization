@@ -858,6 +858,10 @@ pub enum Role {
     Edges,
     /// A `::DIAGRAM`'s direction (`::DIRECTION`): `'LR'` (default) or `'TB'`.
     Direction,
+    /// How a `::DIAGRAM`'s edges run (`::EDGE_ROUTING`): `'straight'`
+    /// (default) or `'orthogonal'` (horizontal and vertical runs, rounded
+    /// corners).
+    EdgeRouting,
     /// A `::DIAGRAM` node's swimlane (`::LANE`): nodes of one lane share a
     /// band across the layers.
     Lane,

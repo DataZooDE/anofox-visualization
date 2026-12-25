@@ -304,6 +304,8 @@ pub static REGISTRY: &[RoleSpec] = &[
       "a ::WATERFALL where down is good (costs, time, churn): decreases in the positive colour, increases in the negative one — any value but false/0/no"),
     e("DIRECTION", &[], R::Direction, "modifier", true,
       "a ::DIAGRAM's direction: 'LR' (left to right, default) or 'TB' (top to bottom)"),
+    e("EDGE_ROUTING", &["ROUTING"], R::EdgeRouting, "modifier", true,
+      "how a ::DIAGRAM's edges run: 'straight' (default) or 'orthogonal' (horizontal and vertical, turning at rounded right angles)"),
     e("ANIMATE", &["ANIMATION", "ENTRANCE"], R::Animate, "modifier", true,
       "entrance animation: 'auto' (lines draw, bars grow, points stagger), 'draw', 'grow', 'reveal' (forward from the ::XLINE, e.g. Today) or 'none'"),
     e("STORY", &["STORYLINE", "NARRATIVE"], R::Story, "annotation", true,
@@ -1500,6 +1502,7 @@ mod tests {
             Role::Upstream,
             Role::Edges,
             Role::Direction,
+            Role::EdgeRouting,
             Role::Lane,
             Role::Shape,
             Role::Belief,
@@ -1697,6 +1700,7 @@ mod tests {
                 | Role::Upstream
                 | Role::Edges
                 | Role::Direction
+                | Role::EdgeRouting
                 | Role::Lane
                 | Role::Shape
                 | Role::Belief
