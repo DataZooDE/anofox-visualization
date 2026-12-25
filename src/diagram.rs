@@ -1374,7 +1374,14 @@ fn orthogonalize(
         .iter()
         .map(|e| e.label.as_deref().map(label_size))
         .collect();
-    let at = routing::place_labels(&routes, &sizes, &g.nodes);
+    // a short edge's label prefers its roomier end, a longer one's its
+    // longest run
+    let sides: Vec<_> = routing::label_at_source(&ends)
+        .into_iter()
+        .zip(&ends)
+        .map(|(side, &(u, v))| (g.nodes[u].layer.abs_diff(g.nodes[v].layer) == 1).then_some(side))
+        .collect();
+    let at = routing::place_labels(&routes, &sizes, &sides, &g.nodes);
     g.edges = routes
         .iter()
         .map(|r| routing::rounded(r, routing::RADIUS))

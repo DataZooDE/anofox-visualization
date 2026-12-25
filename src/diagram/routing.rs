@@ -23,6 +23,11 @@ pub(super) const RADIUS: f64 = 6.0;
 const OUT_STUB: f64 = 10.0;
 /// Straight run into the target box: the corner plus the arrowhead.
 const IN_STUB: f64 = 22.0;
+/// A layout slot is left for a nearer one when it costs this much extra way.
+const DETOUR: f64 = 40.0;
+/// Room between a slot and a box beside it, and between two slots.
+const SLOT_BOX: f64 = 6.0;
+const SLOT_GAP: f64 = 10.0;
 /// Least room between two tracks, and where a track holds a label.
 const TRACK: f64 = 10.0;
 const LABEL_TRACK: f64 = 20.0;
@@ -163,9 +168,10 @@ struct Gap {
     hi: f64,
     jogs: Vec<Jog>,
     track: Vec<usize>,
-    /// The room a label needs before the far side (left to right), or a
-    /// track needs to hold one (top to bottom).
-    label: f64,
+    /// The widest label wanted before the first turn, and after the last
+    /// (left to right; top to bottom only says there is one).
+    before: f64,
+    after: f64,
 }
 
 impl Gap {
@@ -173,13 +179,16 @@ impl Gap {
         self.track.iter().max().map_or(0, |m| m + 1)
     }
 
-    /// The room kept before the far side.
-    fn far(&self, lr: bool) -> f64 {
-        if lr && self.label > 0.0 {
-            IN_STUB.max(self.label + 12.0)
-        } else {
-            IN_STUB
-        }
+    /// The room kept before the first track and after the last.
+    fn sides(&self, lr: bool) -> (f64, f64) {
+        let room = |min: f64, label: f64| {
+            if lr && label > 0.0 {
+                min.max(label + 14.0)
+            } else {
+                min
+            }
+        };
+        (room(OUT_STUB, self.before), room(IN_STUB, self.after))
     }
 
     /// The gap its tracks need (nothing without a turn).
@@ -187,17 +196,19 @@ impl Gap {
         if self.jogs.is_empty() {
             return 0.0;
         }
-        let spacing = if !lr && self.label > 0.0 {
+        let spacing = if !lr && self.before.max(self.after) > 0.0 {
             LABEL_TRACK
         } else {
             TRACK
         };
-        OUT_STUB + self.far(lr) + spacing * (self.count() + 1) as f64
+        let (near, far) = self.sides(lr);
+        near + far + spacing * (self.count() + 1) as f64
     }
 
     /// The `a` of a track, the gap starting at `lo` and ending at `hi`.
     fn at(&self, track: usize, (lo, hi): (f64, f64), lr: bool) -> f64 {
-        let (x0, x1) = (lo + OUT_STUB, hi - self.far(lr));
+        let (near, far) = self.sides(lr);
+        let (x0, x1) = (lo + near, hi - far);
         half(x0 + (x1 - x0) * (track as f64 + 1.0) / (self.count() + 1) as f64)
     }
 }
@@ -361,6 +372,103 @@ fn around(p: Pt, sp: Side, q: Pt, sq: Side, boxes: &[Rect], done: &[Vec<Pt>]) ->
     best.map(|b| b.1)
 }
 
+/// Which end of each edge has more room for its label: `true` at the source,
+/// `false` at the target (the end that fewer edges share).
+pub(super) fn label_at_source(ends: &[(usize, usize)]) -> Vec<bool> {
+    ends.iter()
+        .map(|&(u, v)| {
+            let out = ends.iter().filter(|e| e.0 == u).count();
+            let into = ends.iter().filter(|e| e.1 == v).count();
+            out < into
+        })
+        .collect()
+}
+
+/// Is `c` a free slot through a layer: clear of its boxes and of the slots of
+/// other edges?
+fn free(c: f64, boxes: &[Rect], layers: &[usize], layer: usize, taken: &[(usize, f64)]) -> bool {
+    boxes
+        .iter()
+        .zip(layers)
+        .all(|(b, &l)| l != layer || c <= b.c0 - SLOT_BOX || c >= b.c1 + SLOT_BOX)
+        && taken
+            .iter()
+            .all(|&(l, o)| l != layer || (c - o).abs() >= SLOT_GAP - 0.1)
+}
+
+/// The layout may give a long edge a slot far off its way (its dummy vertex
+/// stays in its source's swimlane): take the nearest free way through each
+/// layer instead. Returns the jobs moved.
+fn shorten(jobs: &mut [Job], boxes: &[Rect], layers: &[usize]) -> Vec<bool> {
+    let centre = |v: usize| (boxes[v].c0 + boxes[v].c1) / 2.0;
+    let way = |from: f64, slots: &[f64], to: f64| {
+        let (mut at, mut v) = (from, 0.0);
+        for &c in slots.iter().chain(std::iter::once(&to)) {
+            v += (c - at).abs();
+            at = c;
+        }
+        v
+    };
+    let mut moved = vec![false; jobs.len()];
+    for j in 0..jobs.len() {
+        let job = &jobs[j];
+        if !job.layered || job.slots.is_empty() {
+            continue;
+        }
+        let (from, to) = (centre(job.from), centre(job.to));
+        let old = way(from, &job.slots, to);
+        if old - (to - from).abs() < DETOUR {
+            continue;
+        }
+        let taken: Vec<(usize, f64)> = jobs
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != j)
+            .flat_map(|(_, o)| {
+                let first = layers[o.from] + 1;
+                o.slots
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, &c)| (first + i, c))
+            })
+            .collect();
+        let mut at = from;
+        let mut slots = Vec::with_capacity(job.slots.len());
+        for (i, &kept) in job.slots.iter().enumerate() {
+            let layer = layers[job.from] + 1 + i;
+            let mut near = vec![at, to, kept];
+            near.extend(
+                (0..boxes.len())
+                    .filter(|&q| layers[q] == layer)
+                    .flat_map(|q| [boxes[q].c0 - SLOT_BOX, boxes[q].c1 + SLOT_BOX]),
+            );
+            near.extend(
+                taken
+                    .iter()
+                    .filter(|t| t.0 == layer)
+                    .flat_map(|t| [t.1 - SLOT_GAP, t.1 + SLOT_GAP]),
+            );
+            let cost = |c: f64| ((c - at).abs() + (to - c).abs(), (c - at).abs());
+            let c = near
+                .into_iter()
+                .map(half)
+                .filter(|&c| free(c, boxes, layers, layer, &taken))
+                .min_by(|&x, &y| {
+                    let (a, b) = (cost(x), cost(y));
+                    a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+                })
+                .unwrap_or(kept);
+            slots.push(c);
+            at = c;
+        }
+        if way(from, &slots, to) < old - DETOUR / 2.0 {
+            jobs[j].slots = slots;
+            moved[j] = true;
+        }
+    }
+    moved
+}
+
 /// Each edge's right-angled points, source → target, in the layout's pixels.
 /// `ends` are the edges' `(from, to)`, `labels` their label widths, `lr` the
 /// direction, `explicit` a hand-placed layout. A gap between two layers too
@@ -373,6 +481,7 @@ pub(super) fn route(
     explicit: bool,
 ) -> Vec<Vec<Pt>> {
     let flow = |p: Pt| if lr { p } else { (p.1, p.0) };
+    let near_source = label_at_source(ends);
     let boxes: Vec<Rect> = g.nodes.iter().map(|n| Rect::of(n, lr)).collect();
     let layers: Vec<usize> = g.nodes.iter().map(|n| n.layer).collect();
     let layer = |v: usize| layers[v];
@@ -440,6 +549,7 @@ pub(super) fn route(
         };
         jobs.push(job);
     }
+    let moved = shorten(&mut jobs, &boxes, &layers);
 
     // ports: the ends that share a side spread along it, in the order of
     // where they go, so they neither overlap nor cross at the box
@@ -504,6 +614,42 @@ pub(super) fn route(
         }
     }
 
+    // a moved edge runs straight out of (into) its port where that is free
+    for j in 0..jobs.len() {
+        if !moved[j] {
+            continue;
+        }
+        let taken: Vec<(usize, f64)> = jobs
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != j)
+            .flat_map(|(_, o)| {
+                let first = layer(o.from) + 1;
+                o.slots
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, &c)| (first + i, c))
+            })
+            .collect();
+        let first = layer(jobs[j].from) + 1;
+        let n = jobs[j].slots.len();
+        for (port, order) in [
+            (at[j].0, (0..n).collect::<Vec<_>>()),
+            (at[j].1, (0..n).rev().collect()),
+        ] {
+            let start = jobs[j].slots[order[0]];
+            if (start - port).abs() >= DETOUR {
+                continue;
+            }
+            for i in order {
+                if jobs[j].slots[i] != start || !free(port, &boxes, &layers, first + i, &taken) {
+                    break;
+                }
+                jobs[j].slots[i] = port;
+            }
+        }
+    }
+
     // the turns, gap by gap
     let waypoints = |j: usize| -> Vec<f64> {
         let mut w = vec![at[j].0];
@@ -523,15 +669,22 @@ pub(super) fn route(
                 hi,
                 jogs: Vec::new(),
                 track: Vec::new(),
-                label: 0.0,
+                before: 0.0,
+                after: 0.0,
             });
             gap.lo = gap.lo.max(lo);
             gap.hi = gap.hi.min(hi);
-            // a longer edge's label finds room on a longer run of its own
-            if job.gaps.len() == 1 {
-                gap.label = gap.label.max(labels[job.edge].unwrap_or(0.0));
-            }
             if w[hop] != w[hop + 1] {
+                // a longer edge's label finds room on a longer run of its own
+                if job.gaps.len() == 1 {
+                    let label = labels[job.edge].unwrap_or(0.0);
+                    // `flip` walks the edge from its target
+                    if near_source[job.edge] != job.flip {
+                        gap.before = gap.before.max(label);
+                    } else {
+                        gap.after = gap.after.max(label);
+                    }
+                }
                 gap.jogs.push(Jog {
                     job: j,
                     hop,
@@ -642,73 +795,103 @@ pub(super) fn rounded(pts: &[Pt], radius: f64) -> Vec<Pt> {
     out
 }
 
-/// A label spot's rank: (overlaps, short of room, lines crossed, -length,
-/// off centre).
-type Score = (u32, u32, usize, f64, f64);
+/// A label spot's rank, best first: boxes, arrowheads and labels it covers;
+/// other edges it covers; set beside its line; short of room on its run; not
+/// on the run at the roomier end; -length; off centre.
+type Score = (u32, usize, u32, u32, u32, f64, f64);
 
-/// Where each label goes: on the longest straight run of its edge that has
-/// room, clear of the boxes and of the labels before it. `sizes` is each
-/// edge's label box `(w, h)`.
+/// Where each label goes: on a run of its edge, clear of the boxes, of the
+/// labels before it and of other edges wherever a run allows; `sizes` is each
+/// edge's label box `(w, h)`, `at_source` the end to prefer (`None`: the
+/// longest run). Short edges, with the fewest places to go, choose first.
 pub(super) fn place_labels(
     routes: &[Vec<Pt>],
     sizes: &[Option<(f64, f64)>],
+    at_source: &[Option<bool>],
     nodes: &[PlacedNode],
 ) -> Vec<Option<Pt>> {
-    let boxes: Vec<Rect> = nodes.iter().map(|n| Rect::of(n, true)).collect();
-    // the arrowheads, then each label as it is placed
-    let mut taken: Vec<Rect> = routes
-        .iter()
-        .filter_map(|r| r.last())
-        .map(|&(x, y)| Rect {
-            a0: x - 8.0,
-            a1: x + 8.0,
-            c0: y - 8.0,
-            c1: y + 8.0,
-        })
-        .collect();
-    let mut out = Vec::with_capacity(routes.len());
-    for (k, pts) in routes.iter().enumerate() {
+    let card = |c: Pt, w: f64, h: f64| Rect {
+        a0: c.0 - w / 2.0,
+        a1: c.0 + w / 2.0,
+        c0: c.1 - h / 2.0,
+        c1: c.1 + h / 2.0,
+    };
+    // the boxes and arrowheads, then each label as it is placed
+    let mut taken: Vec<Rect> = nodes.iter().map(|n| Rect::of(n, true)).collect();
+    taken.extend(
+        routes
+            .iter()
+            .filter_map(|r| r.last())
+            .map(|&p| card(p, 16.0, 12.0)),
+    );
+    let length = |r: &[Pt]| -> f64 {
+        r.windows(2)
+            .map(|s| (s[1].0 - s[0].0).abs() + (s[1].1 - s[0].1).abs())
+            .sum()
+    };
+    let mut order: Vec<usize> = (0..routes.len()).collect();
+    order.sort_by(|&a, &b| {
+        length(&routes[a])
+            .total_cmp(&length(&routes[b]))
+            .then(a.cmp(&b))
+    });
+    let mut out: Vec<Option<Pt>> = vec![None; routes.len()];
+    for k in order {
         let Some((w, h)) = sizes.get(k).copied().flatten() else {
-            out.push(None);
             continue;
         };
+        let pts = &routes[k];
         let mut best: Option<(Score, Pt)> = None;
-        for s in pts.windows(2) {
+        for (i, s) in pts.windows(2).enumerate() {
             let (p, q) = (s[0], s[1]);
             let flat = p.1 == q.1;
             let len = (q.0 - p.0).abs() + (q.1 - p.1).abs();
-            let short = u32::from(len < if flat { w + 4.0 } else { h + 4.0 });
-            for t in [0.5, 0.35, 0.65, 0.2, 0.8] {
-                let c = (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
-                let b = Rect {
-                    a0: c.0 - w / 2.0,
-                    a1: c.0 + w / 2.0,
-                    c0: c.1 - h / 2.0,
-                    c1: c.1 + h / 2.0,
-                };
-                let over = |o: &Rect| b.a0 < o.a1 && b.a1 > o.a0 && b.c0 < o.c1 && b.c1 > o.c0;
-                let overlaps = boxes.iter().chain(&taken).filter(|o| over(o)).count() as u32;
-                let crossed = routes
-                    .iter()
-                    .enumerate()
-                    .filter(|&(j, r)| j != k && r.windows(2).any(|s| b.hit(s[0], s[1])))
-                    .count();
-                let key = (overlaps, short, crossed, -len, (t - 0.5f64).abs());
-                if best.as_ref().is_none_or(|x| key < x.0) {
-                    best = Some((key, c));
+            let short = u32::from(len < if flat { w + 8.0 } else { h + 8.0 });
+            let away = u32::from(match at_source.get(k).copied().flatten() {
+                Some(true) => i != 0,
+                Some(false) => i + 2 != pts.len(),
+                None => false,
+            });
+            for t in [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9] {
+                let on = (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+                // on the line; else just above / below or left / right of it
+                let off = if flat { h / 2.0 + 2.0 } else { w / 2.0 + 4.0 };
+                for (beside, by) in [(0, 0.0), (1, -off), (1, off)] {
+                    let c = if flat {
+                        (on.0, on.1 + by)
+                    } else {
+                        (on.0 + by, on.1)
+                    };
+                    let b = card(c, w, h);
+                    // cards keep a little air between them
+                    let air = card(c, w + 6.0, h + 2.0);
+                    let over =
+                        |o: &Rect| air.a0 < o.a1 && air.a1 > o.a0 && air.c0 < o.c1 && air.c1 > o.c0;
+                    let overlaps = taken.iter().filter(|o| over(o)).count() as u32;
+                    let crossed = routes
+                        .iter()
+                        .enumerate()
+                        .filter(|&(j, r)| j != k && r.windows(2).any(|s| b.hit(s[0], s[1])))
+                        .count();
+                    let key = (
+                        overlaps,
+                        crossed,
+                        beside,
+                        short,
+                        away,
+                        -len,
+                        (t - 0.5f64).abs(),
+                    );
+                    if best.as_ref().is_none_or(|x| key < x.0) {
+                        best = Some((key, c));
+                    }
                 }
             }
         }
-        let c = best.map(|b| b.1);
-        if let Some(c) = c {
-            taken.push(Rect {
-                a0: c.0 - w / 2.0,
-                a1: c.0 + w / 2.0,
-                c0: c.1 - h / 2.0,
-                c1: c.1 + h / 2.0,
-            });
+        out[k] = best.map(|b| b.1);
+        if let Some(c) = out[k] {
+            taken.push(card(c, w, h));
         }
-        out.push(c);
     }
     out
 }
@@ -927,18 +1110,81 @@ mod tests {
     fn labels_sit_on_the_longest_run_clear_of_each_other() {
         // two edges on the same spot get spots of their own
         let same = vec![vec![(0.0, 0.0), (200.0, 0.0)]; 2];
-        let at = place_labels(&same, &[Some((40.0, 16.0)); 2], &[]);
+        let at = place_labels(&same, &[Some((40.0, 16.0)); 2], &[None; 2], &[]);
+        let (a, b) = (at[0].unwrap(), at[1].unwrap());
         assert!(
-            (at[0].unwrap().0 - at[1].unwrap().0).abs() >= 40.0,
+            (a.0 - b.0).abs() >= 40.0 || (a.1 - b.1).abs() >= 16.0,
             "{at:?}"
         );
         let routes = vec![
             vec![(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (200.0, 20.0)],
             vec![(0.0, 60.0), (30.0, 60.0), (30.0, 40.0), (200.0, 40.0)],
         ];
-        let at = place_labels(&routes, &[Some((40.0, 16.0)), Some((40.0, 16.0))], &[]);
+        let at = place_labels(&routes, &[Some((40.0, 16.0)); 2], &[None; 2], &[]);
         let (a, b) = (at[0].unwrap(), at[1].unwrap());
         assert_eq!(a, (115.0, 20.0));
         assert_eq!(b, (115.0, 40.0));
+    }
+
+    #[test]
+    fn a_label_leaves_the_crowded_end_and_covers_no_other_edge() {
+        // two edges into one port side, 14px apart on their last turns
+        let routes = vec![
+            vec![(0.0, 0.0), (90.0, 0.0), (90.0, 100.0), (120.0, 100.0)],
+            vec![(0.0, 50.0), (104.0, 50.0), (104.0, 116.0), (120.0, 116.0)],
+        ];
+        let size = Some((60.0, 16.0));
+        let at = place_labels(&routes, &[size; 2], &[Some(true); 2], &[]);
+        // both right after their source, on the line
+        assert_eq!((at[0].unwrap().1, at[1].unwrap().1), (0.0, 50.0), "{at:?}");
+        for (k, c) in at.iter().enumerate() {
+            let c = c.unwrap();
+            let card = Rect {
+                a0: c.0 - 30.0,
+                a1: c.0 + 30.0,
+                c0: c.1 - 8.0,
+                c1: c.1 + 8.0,
+            };
+            assert!(
+                !routes[1 - k].windows(2).any(|s| card.hit(s[0], s[1])),
+                "{at:?}"
+            );
+        }
+        assert_eq!(label_at_source(&[(0, 2), (1, 2)]), [true, true]);
+        assert_eq!(label_at_source(&[(0, 1), (0, 2)]), [false, false]);
+    }
+
+    #[test]
+    fn a_long_edge_takes_the_free_way_not_a_far_slot() {
+        // a → c past b, the layout's slot far below them
+        let node = |cx: f64, cy: f64, layer: usize| PlacedNode {
+            cx,
+            cy,
+            w: 60.0,
+            h: 40.0,
+            layer,
+            order: 0,
+        };
+        let mut g = GraphLayout {
+            w: 500.0,
+            h: 500.0,
+            nodes: vec![
+                node(40.0, 100.0, 0),
+                node(160.0, 200.0, 1),
+                node(280.0, 100.0, 2),
+            ],
+            edges: vec![vec![
+                (70.0, 100.0),
+                (130.0, 400.0),
+                (190.0, 400.0),
+                (250.0, 100.0),
+            ]],
+            back: vec![false],
+            routed: vec![false],
+            layers: 3,
+            bands: Vec::new(),
+        };
+        let r = route(&mut g, &[(0, 2)], &[None], true, false);
+        assert_eq!(r[0], [(70.0, 100.0), (250.0, 100.0)]);
     }
 }

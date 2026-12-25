@@ -2482,8 +2482,10 @@ FROM run_manifest ORDER BY seq;
   passes a stage between its boxes; edges sharing a side get ports of their
   own, and turns that would meet get tracks of their own (a gap too narrow
   for them is widened). A loop runs back the
-  same way. A label sits on the longest straight run that has room, on a
-  card, clear of boxes and other labels where it can. On hand-placed or pinned
+  same way. A label sits on a card on its edge, at the end fewer edges
+  share (else on the longest run with room), clear of boxes, other labels and
+  other edges wherever a run allows. An edge that skips stages runs through
+  the nearest free way, not a far swimlane slot. On hand-placed or pinned
   diagrams an edge takes the shortest right-angled way round the boxes. A
   factor graph keeps its own routing. Edges can still cross.
 
