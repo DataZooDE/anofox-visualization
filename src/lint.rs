@@ -5928,16 +5928,42 @@ pub fn check_step(script: &str, known: &Known, opts: LintOptions) -> Step {
         })
         .map(|p| format!("{};", p.sql))
         .collect();
+    // A setup statement that fails is left out of the prelude, which changes
+    // the text of every later query. Guessing that setup succeeds keeps a
+    // working script to a step or two; once one has failed, others that build
+    // on it usually fail too, and each wrong guess would re-ask the whole
+    // rest of the script. So after a failure, guess only as many setup
+    // statements ahead as have succeeded since.
+    let setups: Vec<String> = sql::plan(script)
+        .iter()
+        .filter(|p| p.setup)
+        .map(|p| format!("{};", p.sql))
+        .collect();
+    let is_setup = |q: &str| setups.iter().any(|s| q.ends_with(s.as_str()));
+    let mut guesses = usize::MAX;
     let mut need: Vec<String> = Vec::new();
-    let mut settled = true; // no unknown binder query yet: the prelude is right
+    let mut settled = true; // nothing unknown yet that later queries' text depends on
     let diags = check_opts(
         script,
         |q| match known.get(q) {
-            Some(answer) => answer.clone(),
+            Some(answer) => {
+                if is_setup(q) {
+                    guesses = if answer.is_ok() {
+                        guesses.saturating_add(1)
+                    } else {
+                        0
+                    };
+                }
+                answer.clone()
+            }
             None => {
                 if settled && !need.iter().any(|n| n == q) {
                     need.push(q.to_string());
                     settled = !binders.iter().any(|b| q.ends_with(b.as_str()));
+                    if is_setup(q) {
+                        settled &= guesses > 0;
+                        guesses = guesses.saturating_sub(1);
+                    }
                 }
                 Ok(Vec::new())
             }
