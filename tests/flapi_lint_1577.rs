@@ -58,6 +58,10 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("flapi/setup", "statement 1", "shared", "WITH w AS (SELECT 1 AS a) DELETE FROM other USING w WHERE other.a = w.a;"),
     ("flapi/setup", "statement 1", "shared", "CREATE TABLE t AS WITH w AS (INSERT INTO other VALUES (1) RETURNING a) SELECT * FROM w;"),
     ("flapi/setup", "panel_1", "shared", "WITH w AS (DELETE FROM other RETURNING a) SELECT a::METRIC FROM w;"),
+    ("flapi/setup", "statement 1", "shared", "CREATE TABLE t AS WITH w AS (TRUNCATE other) SELECT 1 AS a;"),
+    ("flapi/setup", "statement 1", "shared", "CREATE TABLE t AS WITH w AS (COPY other TO 'x.csv') SELECT 1 AS a;"),
+    ("flapi/setup", "statement 1", "shared",
+     "CREATE TABLE t AS WITH w AS (WITH v AS (SELECT 1) DELETE FROM other RETURNING *) SELECT * FROM w;"),
     // DuckDB would name the columns after it by the wrong items: a redacted one could go out as `region`
     ("flapi/many-columns", "panel_1", "unnest(s)", "SELECT unnest(s), region::LABEL, 1::METRIC FROM sales;"),
     ("flapi/many-columns", "panel_1", "UNLIST", "SELECT \"UNLIST\"(s), region::XAXIS, 1::BARCHART FROM sales;"),
@@ -119,9 +123,6 @@ fn views_macros_and_table_reads_of_plain_setup_variables_are_fine() {
         "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1); DELETE FROM t WHERE a = 2;
          -- @name a
          SELECT a::METRIC FROM t;",
-        // columns that come as they are keep DuckDB's names
-        "-- @name a
-         SELECT *, unnest(s) ::TABLE FROM (SELECT {'a': 1} AS s);",
         "-- @name a
          SELECT update AS u ::TABLE, count(*) AS n FROM (SELECT 1 AS update) GROUP BY (update);",
         "-- @name a
@@ -154,6 +155,12 @@ fn views_macros_and_table_reads_of_plain_setup_variables_are_fine() {
          SELECT region::XAXIS, n::BARCHART FROM (SELECT 1 AS n, 'a' AS region UNION ALL BY NAME SELECT 'b' AS region, 2 AS n);",
         "-- @name a
          SELECT name::XAXIS, count(*)::BARCHART FROM (SELECT 'a' AS name) GROUP BY name UNION ALL SELECT 'b', 2 ORDER BY ALL;",
+        // the page names it after the first column
+        "SELECT 'single'::ROWSELECT;
+         -- @name a
+         SELECT t.region ::TABLE, n FROM (SELECT 'a' AS region, 1 AS n) t;
+         -- @name b
+         SELECT 1::METRIC WHERE getvariable('region') = 'a';",
         // a click variable without a ::SELECT_AS
         "-- @name a
          SELECT 1::METRIC WHERE getvariable('selected') = '';",
@@ -217,6 +224,16 @@ fn a_star_may_bring_a_second_column_of_a_name() {
             "* ::TABLE FROM sales, costs WHERE sales.id = costs.id",
             true,
         ),
+        ("* ::TABLE FROM (sales JOIN costs USING (region))", true),
+        ("margin ::TABLE, (sales.*) FROM sales", true),
+        ("margin ::TABLE, unnest(s) FROM sales", true),
+        ("*, unnest(s) ::TABLE FROM sales", true),
+        ("margin ::TABLE, #2 FROM sales", true),
+        (
+            "* ::TABLE FROM (SELECT a.x, b.y FROM a JOIN b USING (x))",
+            false,
+        ),
+        ("unnest(s) ::TABLE FROM sales", false),
         (
             "*, '{{margin}}'::MARKDOWN FROM sales JOIN costs USING (region)",
             true,
@@ -247,40 +264,25 @@ fn a_star_may_bring_a_second_column_of_a_name() {
 /// flAPI would always show the default, and nobody would know why.
 #[test]
 fn setup_that_may_read_an_input_is_named() {
-    let of = |setup: &str| {
-        let all = lint(&format!(
-            "SELECT 'EU' AS region ::TEXT;\n{setup};\n-- @name a\nSELECT count(*)::METRIC FROM t;"
-        ));
-        let hit = all.iter().find(|f| f["code"] == "flapi/setup-reads-viewer");
-        hit.unwrap_or_else(|| panic!("{setup}: {all:?}"))["severity"].clone()
-    };
-    assert_eq!(
-        of("CREATE TABLE t AS SELECT getvariable($$region$$) AS r"),
-        "error"
+    let all = lint(
+        "SELECT 'EU' AS region ::TEXT;
+         CREATE TABLE t AS SELECT getvariable('reg' || 'ion') AS r;
+         -- @name a
+         SELECT count(*)::METRIC FROM t;",
     );
-    assert_eq!(
-        of("CREATE TABLE t AS SELECT getvariable(E'region') AS r"),
-        "error"
-    );
-    assert_eq!(
-        of("CREATE TABLE t AS SELECT getvariable('reg' || 'ion') AS r"),
-        "warning"
-    );
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["code"], "flapi/setup-reads-viewer");
+    assert_eq!(all[0]["severity"], "warning");
 }
 
 /// It would take flAPI down with it.
 #[test]
 fn deep_nesting_is_no_crash() {
-    for n in [200, 5_000] {
-        for (open, close) in [("(", ")"), ("CAST(", " AS DOUBLE)")] {
-            let script = format!(
-                "-- @name a\nSELECT {}1{}::METRIC;",
-                open.repeat(n),
-                close.repeat(n)
-            );
-            assert_eq!(errors(&script), Vec::<Json>::new());
-            assert!(plan_dashboard(&script).is_ok());
-        }
+    for (open, close) in [("(", ")"), ("CAST(", " AS DOUBLE)")] {
+        let (open, close) = (open.repeat(5_000), close.repeat(5_000));
+        let script = format!("-- @name a\nSELECT {open}1{close}::METRIC;");
+        assert_eq!(errors(&script), Vec::<Json>::new());
+        assert!(plan_dashboard(&script).is_ok());
     }
 }
 

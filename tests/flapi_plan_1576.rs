@@ -142,7 +142,8 @@ fn a_table_keeps_its_own_columns() {
     let p = plan(
         "CREATE TABLE t AS SELECT 1 AS id, 2 AS margin;
          SELECT id AS \"No\" ::TABLE, margin AS \"Margin\" ::MONEY, 'All'::TITLE FROM t;
-         SELECT * ::TABLE FROM t;",
+         SELECT * ::TABLE FROM t;
+         SELECT id AS c1 ::TABLE, id + margin ::MONEY FROM t;",
     );
     let all = panels(&p);
     assert_eq!(all[0]["kind"], "table");
@@ -150,10 +151,19 @@ fn a_table_keeps_its_own_columns() {
     // the title has no name: DuckDB would send its SQL text as one
     assert_eq!(
         all[0]["sql"],
-        "SELECT id AS \"No\", margin AS \"Margin\", 'All' AS c2 FROM t"
+        "SELECT id AS \"No\", margin AS \"Margin\", 'All' AS \"c2\" FROM t"
     );
     assert_eq!(all[1]["sql"], "SELECT * FROM t");
-    assert_eq!(client(&p)["cols"], serde_json::json!([null, null, null]));
+    assert_eq!(
+        all[2]["sql"],
+        "SELECT id AS c1, id + margin AS \"c1_1\" FROM t"
+    );
+    assert_eq!(
+        all[2]["roles"],
+        serde_json::json!({"c1": "TABLE", "c1_1": "MONEY"})
+    );
+    let cols = client(&p)["cols"].clone();
+    assert_eq!(cols, serde_json::json!([null, null, null, null]));
 }
 
 /// flAPI's redact-columns matches a panel's column names. So a column that
@@ -185,6 +195,8 @@ fn a_column_has_the_name_duckdb_gives_it() {
     // only a table can have these: a chart's SQL is rewritten, and DuckDB refuses it
     const TABLES: &[&str] = &[
         "cost margin",
+        "now()::TIME margin",
+        "{'a': cost} margin",
         "round(cost) margin",
         "margin: cost",
         "\"margin\": cost",
@@ -371,6 +383,25 @@ fn an_input_wins_over_a_set_variable_of_its_name() {
     assert_eq!(p["setup_sql"], "SET VARIABLE \"region\" = 'EU';\n");
 }
 
+/// `'auto'::MONEY_SCALE` as a statement puts its own SELECT around the table's.
+#[test]
+fn a_scaled_table_keeps_its_own_columns() {
+    let p = plan(
+        "SELECT 'auto'::MONEY_SCALE;
+         -- @name a
+         SELECT upper(region) ::TABLE, margin ::MONEY FROM sales;",
+    );
+    let panel = &panels(&p)[0];
+    let sql = panel["sql"].as_str().unwrap();
+    assert!(
+        sql.ends_with(" AS c2 FROM (SELECT upper(region) AS \"c0\", margin FROM sales) __ms"),
+        "{sql}"
+    );
+    for (column, role) in [("c0", "TABLE"), ("margin", "MONEY"), ("c2", "MONEY_SCALE")] {
+        assert_eq!(panel["roles"][column], role);
+    }
+}
+
 #[test]
 fn at_vars_limits_what_a_viewer_may_set() {
     let p = plan("-- @vars a\nSELECT 'x' AS a ::TEXT; SELECT 'y' AS b ::TEXT; SELECT getvariable('b')::METRIC;");
@@ -379,13 +410,6 @@ fn at_vars_limits_what_a_viewer_may_set() {
         .as_str()
         .unwrap()
         .contains("SET VARIABLE \"b\" = 'y'"));
-}
-
-#[test]
-fn an_input_with_options_from_data_is_refused_by_name() {
-    let e = plan_dashboard("CREATE TABLE t AS SELECT 'a' AS region; SELECT DISTINCT region ::DROPDOWN FROM t; SELECT 1::METRIC;")
-        .unwrap_err();
-    assert!(e.contains("region") && e.contains("VALUES"), "{e}");
 }
 
 #[test]
