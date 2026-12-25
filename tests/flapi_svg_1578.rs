@@ -161,7 +161,11 @@ fn redaction_sees_aliases_plot_arguments_and_directives() {
         "SELECT 'Margin: ' || margin ::SECTION FROM sales;",
         "SELECT max(margin)::METRIC, 'Best'::LABEL FROM sales;",
         "SELECT region::XAXIS, struct_extract(sales, 'margin')::BARCHART FROM sales;",
-        "SELECT region::XAXIS, #2::BARCHART, 'By position: margin'::TITLE FROM sales;",
+        "SELECT region::XAXIS, a::BARCHART, 'By position: margin'::TITLE FROM (SELECT region, #2 AS a FROM sales);",
+        "SELECT region::XAXIS, struct_extract(sales, $$margin$$)::BARCHART FROM sales;",
+        "SELECT region::XAXIS, struct_extract(sales, $x$margin$x$)::BARCHART FROM sales;",
+        "SELECT region::XAXIS, struct_extract(sales, E'margin')::BARCHART FROM sales;",
+        "SELECT region::XAXIS, struct_extract(sales, E'\\x6dargin')::BARCHART FROM sales;",
     ] {
         let script = format!("CREATE TABLE sales AS SELECT 1 AS amount;\n-- @name a\n{stmt}\n-- @name b\nSELECT amount::METRIC, 'Fine'::LABEL FROM sales;");
         let (svg, log) = render_with(&script, "main", view, bars);

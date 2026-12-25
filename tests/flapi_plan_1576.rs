@@ -132,7 +132,7 @@ fn two_columns_of_one_name_get_a_suffix() {
     );
     let sql = panels(&p)[0]["sql"].as_str().unwrap().to_string();
     assert!(
-        sql.ends_with(r#"AS t("v", "V_2", "v_3", "c4", "c4_2")"#),
+        sql.ends_with(r#"AS t("v", "V_1", "v_2", "c4", "c4_1")"#),
         "{sql}"
     );
 }
@@ -148,12 +148,136 @@ fn a_table_keeps_its_own_columns() {
     assert_eq!(all[0]["kind"], "table");
     assert_eq!(all[0]["roles"]["Margin"], "MONEY");
     // the title has no name: DuckDB would send its SQL text as one
-    assert!(all[0]["sql"]
-        .as_str()
-        .unwrap()
-        .ends_with(r#"AS t("No", "Margin", "c2")"#));
-    assert!(!all[1]["sql"].as_str().unwrap().contains("AS t("));
+    assert_eq!(
+        all[0]["sql"],
+        "SELECT id AS \"No\", margin AS \"Margin\", 'All' AS c2 FROM t"
+    );
+    assert_eq!(all[1]["sql"], "SELECT * FROM t");
     assert_eq!(client(&p)["cols"], serde_json::json!([null, null, null]));
+}
+
+/// flAPI's redact-columns matches a panel's column names. So a column that
+/// DuckDB calls `margin` must be `margin` in the plan too, however it is written.
+#[test]
+fn a_column_has_the_name_duckdb_gives_it() {
+    const SALES: &str = "CREATE TABLE sales(region INTEGER, cost INTEGER, margin INTEGER, \
+                         st STRUCT(margin INTEGER), li STRUCT(margin INTEGER)[]);";
+    const COLUMNS: &[&str] = &[
+        "margin",
+        "MARGIN",
+        "\"margin\"",
+        "s.margin",
+        "s . margin",
+        "(margin)",
+        "((s.margin))",
+        "margin /* c */",
+        "st.margin",
+        "s.st.margin",
+        "ALL margin",
+        "DISTINCT margin",
+        "DISTINCT ON (region, abs(cost)) margin",
+        "DISTINCT(margin)",
+        "cost AS margin",
+        "round(cost, 1) AS \"margin\"",
+        "margin::INTEGER AS margin",
+        "(cost) AS margin",
+    ];
+    // only a table can have these: a chart's SQL is rewritten, and DuckDB refuses it
+    const TABLES: &[&str] = &[
+        "cost margin",
+        "round(cost) margin",
+        "margin: cost",
+        "\"margin\": cost",
+        "cost AS 'margin'",
+        "#3",
+        "COLUMNS('margin')",
+        "unnest(st)",
+        "unnest(li, recursive := true)",
+        "* EXCLUDE (region, cost, st, li)",
+        "s.* EXCLUDE (region, cost, st, li)",
+        "st.*",
+        "(st.*)",
+    ];
+    // … and these have no name of their own: DuckDB takes their text
+    const EXPRESSIONS: &[&str] = &[
+        "margin + 0",
+        "-margin",
+        "margin::DOUBLE",
+        "max(margin)",
+        "(st).margin",
+        "st['margin']",
+        "li[1].margin",
+        "(SELECT margin FROM sales)",
+        "coalesce(margin)",
+        "margin IS NULL",
+        "margin ISNULL",
+        "margin NOTNULL",
+        "margin::DOUBLE PRECISION",
+        "margin::VARCHAR COLLATE nocase",
+        "now()::TIMESTAMP WITH TIME ZONE",
+        "INTERVAL (margin) day",
+        "now() - INTERVAL 2 WEEKS",
+    ];
+    let mut queries = Vec::new();
+    let mut ask = |sql: &str| queries.push(format!("SELECT column_name FROM (DESCRIBE {sql})"));
+    let from = "FROM sales s";
+    let both = [COLUMNS, EXPRESSIONS].concat();
+    let written: Vec<(&str, &str, String)> = [COLUMNS, TABLES, EXPRESSIONS]
+        .concat()
+        .iter()
+        .map(|c| ("table", *c, format!("SELECT {c} ::TABLE {from}")))
+        .chain(both.iter().map(|c| {
+            (
+                "chart",
+                *c,
+                format!("SELECT {c} ::XAXIS, 1::BARCHART {from}"),
+            )
+        }))
+        .chain(both.iter().map(|c| {
+            (
+                "no role",
+                *c,
+                format!("SELECT {c}, 'a'::XAXIS, 1::BARCHART {from}"),
+            )
+        }))
+        .collect();
+    for (_, column, script) in &written {
+        ask(&format!("SELECT {column} {from}"));
+        let p = plan(&format!("-- @name a\n{script};"));
+        ask(panels(&p)[0]["sql"].as_str().unwrap());
+    }
+    let Some(answers) = common::duckdb_answers(SALES, &queries) else {
+        return common::skip_without("duckdb", "flapi_plan_1576");
+    };
+    for ((place, column, script), a) in written.iter().zip(answers.chunks(2)) {
+        let first = |a: &Json| a[0]["column_name"].as_str().unwrap().to_string();
+        let (duckdb, planned) = (first(&a[0]), first(&a[1]));
+        let want = if EXPRESSIONS.contains(column) {
+            "c0"
+        } else {
+            "margin"
+        };
+        assert_eq!(planned.to_lowercase(), want, "{place}: {script}");
+        assert_eq!(
+            duckdb.to_lowercase() == "margin",
+            want == "margin",
+            "{duckdb}: {script}"
+        );
+    }
+}
+
+#[test]
+fn a_column_beside_a_contract_plot_keeps_its_name() {
+    let p = plan(
+        "-- @name a
+         SELECT region, anofox_plot_terms(t), 'All' AS head ::TITLE, margin
+         FROM (SELECT 'EU' AS region, 1 AS margin, 'x' AS term, 1.0 AS estimate) t GROUP BY ALL;",
+    );
+    let sql = panels(&p)[0]["sql"].as_str().unwrap();
+    assert!(
+        sql.ends_with(r#"AS t("region", "c1", "c2", "head", "margin")"#),
+        "{sql}"
+    );
 }
 
 #[test]
@@ -220,6 +344,16 @@ fn inputs_become_typed_variables() {
 
 /// flAPI would run the SET after the input's default.
 #[test]
+fn a_click_variable_may_have_any_name() {
+    let p = plan(
+        "SELECT 'ship_to'::SELECT_AS; SELECT 'multi_ev evidence'::SELECT_AS;
+         SELECT 1::METRIC WHERE getvariable('ship_to') = '' AND getvariable('multi_ev') = '[]';",
+    );
+    assert_eq!(var(&p, "ship_to")["default"], "");
+    assert_eq!(var(&p, "multi_ev")["default"], "[]");
+}
+
+#[test]
 fn an_input_wins_over_a_set_variable_of_its_name() {
     let p = plan(
         "SET VARIABLE Region = 'US'; SELECT v AS region ::DROPDOWN FROM (VALUES ('EU'), ('US')) t(v);
@@ -277,12 +411,12 @@ fn names_and_tab_ids_are_unique() {
         .iter()
         .map(|t| t["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["bersicht", "a-b", "a-b-2", "tab-4"]);
+    assert_eq!(ids, ["bersicht", "a-b", "a-b-1", "tab-4"]);
     let names: Vec<&str> = panels(&p)
         .iter()
         .map(|x| x["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["panel_1_2", "panel_1", "panel_3", "panel_4"]);
+    assert_eq!(names, ["panel_1_1", "panel_1", "panel_3", "panel_4"]);
 }
 
 #[test]
@@ -384,7 +518,12 @@ fn the_pages_script_plans_like_the_dashboard_and_holds_no_data_sql() {
 fn same_plan_without_data_sql(file: &str, script: &str) {
     let a = sql::plan(script);
     let no_deps = vec![sql::deps::Deps::default(); a.len()];
-    let b = sql::plan(&skeleton::script(script, &a, &no_deps));
+    let b = sql::plan(&skeleton::script(
+        script,
+        &sql::source_statements(script),
+        &a,
+        &no_deps,
+    ));
     assert_eq!(a.len(), b.len(), "{file}");
     for (i, (x, y)) in a.iter().zip(&b).enumerate() {
         assert_eq!(shape(x), shape(y), "{file} #{i}\n{}\n{}", x.sql, y.sql);
