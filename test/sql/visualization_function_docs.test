@@ -30,9 +30,9 @@ ORDER BY ALL;
 ----
 
 # Six scalars (anofox_render, anofox_contract_version, and flAPI's
-# anofox_plan_dashboard, anofox_lint_dashboard and anofox_visualization_version),
-# six column macros and twenty-two contract plot macros (factor graphs are a
-# plugin, #1218).
+# anofox_plan_dashboard, anofox_lint_dashboard, anofox_render_dashboard_svg and
+# anofox_visualization_version), six column macros and twenty-two contract plot
+# macros (factor graphs are a plugin, #1218).
 query I
 SELECT count(*) FROM duckdb_functions() WHERE function_name LIKE 'anofox_%';
 ----

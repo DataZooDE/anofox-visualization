@@ -5,8 +5,6 @@ use anofox_visualization::flapi::{plan_dashboard, skeleton};
 use anofox_visualization::host::serving::parse_dashboard_meta;
 use anofox_visualization::sql;
 use serde_json::Value as Json;
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 mod common;
 
@@ -353,33 +351,6 @@ fn deps_see_through_views_and_macros() {
     );
 }
 
-/// Every example dashboard of the repository (once: some are there twice).
-fn dashboards() -> Vec<(String, String)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut out = std::collections::BTreeMap::new();
-    let mut dirs = vec![
-        root.join("web/examples"),
-        root.join("examples"),
-        root.join("tests/fixtures/flapi"),
-    ];
-    while let Some(d) = dirs.pop() {
-        for e in std::fs::read_dir(d).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                dirs.push(p);
-            } else if p.extension().is_some_and(|x| x == "sql") {
-                out.insert(
-                    std::fs::read_to_string(&p).unwrap(),
-                    p.display().to_string(),
-                );
-            }
-        }
-    }
-    out.into_iter()
-        .map(|(script, file)| (file, script))
-        .collect()
-}
-
 /// What the page reads of a statement, apart from its SQL.
 fn shape(p: &sql::Panel) -> String {
     let view = p
@@ -398,7 +369,7 @@ fn shape(p: &sql::Panel) -> String {
 
 #[test]
 fn the_pages_script_plans_like_the_dashboard_and_holds_no_data_sql() {
-    let all = dashboards();
+    let all = common::dashboards();
     assert!(all.len() > 40);
     std::thread::scope(|scope| {
         for part in all.chunks(all.len().div_ceil(4)) {
@@ -456,45 +427,21 @@ fn nothing_of_the_data_sql_reaches_the_page() {
 
 #[test]
 fn the_plan_runs_in_duckdb_as_flapi_runs_it() {
-    if Command::new("duckdb").arg("-version").output().is_err() {
-        return common::skip_without("duckdb", "flapi_plan_1576");
-    }
     let p = plan(CARRIER);
-    let mut script = format!(
-        "{}\nSET VARIABLE \"strategy\" = 'loyalty';\n",
-        p["setup_sql"].as_str().unwrap()
-    );
+    let setup = p["setup_sql"].as_str().unwrap().to_string();
+    let setup = setup + "\nSET VARIABLE \"strategy\" = 'loyalty';\n";
     let all = panels(&p);
-    for x in &all {
-        // flAPI's own wrapper (src/dashboard_executor.cpp)
-        script.push_str(&format!(
-            "SELECT * FROM (\n{}\n) AS _flapi_panel LIMIT 1001;\n.print \u{1}\n",
-            x["sql"].as_str().unwrap()
-        ));
-    }
-    let mut child = Command::new("duckdb")
-        .args(["-bail", "-json"])
-        .env_remove("AI_AGENT")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || stdin.write_all(script.as_bytes()));
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let answers: Vec<&str> = text.split("\u{1}\n").collect();
-    assert_eq!(
-        answers.len(),
-        all.len() + 1,
-        "{}\n{text}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // flAPI's own wrapper (src/dashboard_executor.cpp)
+    let wrapped = |x: &&Json| {
+        let sql = x["sql"].as_str().unwrap();
+        format!("SELECT * FROM (\n{sql}\n) AS _flapi_panel LIMIT 1001")
+    };
+    let queries: Vec<String> = all.iter().map(wrapped).collect();
+    let Some(answers) = common::duckdb_answers(&setup, &queries) else {
+        return common::skip_without("duckdb", "flapi_plan_1576");
+    };
     for (x, a) in all.iter().zip(answers) {
-        let rows: Vec<serde_json::Map<String, Json>> =
-            serde_json::from_str(a).unwrap_or_else(|e| panic!("{e}: {a}"));
+        let rows = a.as_array().unwrap();
         assert!(!rows.is_empty(), "{x}");
         for col in x["roles"]
             .as_object()
@@ -502,11 +449,7 @@ fn the_plan_runs_in_duckdb_as_flapi_runs_it() {
             .keys()
             .filter(|k| *k != "__anofox")
         {
-            assert!(
-                rows[0].contains_key(col),
-                "{col} not in {:?}",
-                rows[0].keys()
-            );
+            assert!(rows[0].get(col).is_some(), "{col} not in {}", rows[0]);
         }
     }
 }

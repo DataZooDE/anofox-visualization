@@ -3,6 +3,8 @@
 use anofox_visualization::flapi::{lint_dashboard, plan_dashboard};
 use serde_json::Value as Json;
 
+mod common;
+
 const CARRIER: &str = include_str!("fixtures/flapi/carrier-decision.sql");
 
 fn lint(script: &str) -> Vec<Json> {
@@ -201,40 +203,13 @@ fn redaction_does_not_reach_into_a_contract_plot() {
     );
 }
 
-/// Every example dashboard of the repository (once: some are there twice).
-fn dashboards() -> Vec<(String, String)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut out = std::collections::BTreeMap::new();
-    let mut dirs = vec![
-        root.join("web/examples"),
-        root.join("examples"),
-        root.join("tests/fixtures/flapi"),
-    ];
-    while let Some(d) = dirs.pop() {
-        for e in std::fs::read_dir(d).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                dirs.push(p);
-            } else if p.extension().is_some_and(|x| x == "sql") {
-                out.insert(
-                    std::fs::read_to_string(&p).unwrap(),
-                    p.display().to_string(),
-                );
-            }
-        }
-    }
-    out.into_iter()
-        .map(|(script, file)| (file, script))
-        .collect()
-}
-
 /// On all example dashboards: the same rules decide lint and plan (what lints
 /// without an error plans, and what doesn't is not planned), and nothing is
 /// invented: `dashboard --check` keeps the examples clean, so what only a
 /// query can tell must not show up without a database.
 #[test]
 fn the_examples_plan_exactly_when_they_lint_without_errors() {
-    let all = dashboards();
+    let all = common::dashboards();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let planned = std::sync::atomic::AtomicUsize::new(0);
     let count = std::sync::atomic::Ordering::Relaxed;

@@ -884,3 +884,15 @@ fn own_columns(p: &Panel, items: &[sql::SelectItem]) -> Option<Vec<String>> {
             .collect(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    /// A code renamed in the lint must not drop out of flAPI's check unseen.
+    #[test]
+    fn every_code_from_text_is_one_of_the_lints() {
+        let lint = include_str!("lint.rs");
+        for code in super::FROM_TEXT {
+            assert!(lint.contains(&format!("\"{code}")), "{code}");
+        }
+    }
+}

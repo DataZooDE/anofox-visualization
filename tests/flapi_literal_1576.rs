@@ -5,8 +5,6 @@
 
 use anofox_visualization::flapi::literal::rows;
 use serde_json::{json, Value as Json};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 mod common;
 
@@ -86,32 +84,6 @@ fn anything_else_is_not_constant() {
     }
 }
 
-/// Every example dashboard of the repository.
-fn dashboards() -> Vec<(String, String)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut out = Vec::new();
-    let mut dirs = vec![
-        root.join("web/examples"),
-        root.join("examples"),
-        root.join("tests/fixtures/flapi"),
-    ];
-    while let Some(d) = dirs.pop() {
-        for e in std::fs::read_dir(d).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                dirs.push(p);
-            } else if p.extension().is_some_and(|x| x == "sql") {
-                out.push((
-                    p.display().to_string(),
-                    std::fs::read_to_string(&p).unwrap(),
-                ));
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
 /// Numbers compare by value: DuckDB prints `2.0` where the evaluator has `2`,
 /// and its 2.0 CLI prints a DECIMAL as a string.
 fn same(a: &Json, b: &Json) -> bool {
@@ -130,14 +102,11 @@ fn same(a: &Json, b: &Json) -> bool {
 
 #[test]
 fn agrees_with_duckdb_on_every_constant_statement_of_the_examples() {
-    if Command::new("duckdb").arg("-version").output().is_err() {
-        return common::skip_without("duckdb", "flapi_literal_1576");
-    }
     let mut cases: Vec<(String, String)> = ACCEPTED
         .iter()
         .map(|(s, _)| ("ACCEPTED".into(), s.to_string()))
         .collect();
-    for (file, script) in dashboards() {
+    for (file, script) in common::dashboards() {
         for p in anofox_visualization::sql::plan(&script) {
             if !p.setup && p.contract.is_none() && rows(&p.sql).is_some() {
                 cases.push((file.clone(), p.sql));
@@ -149,27 +118,11 @@ fn agrees_with_duckdb_on_every_constant_statement_of_the_examples() {
         "only {} constant statements found",
         cases.len()
     );
-    let mut child = Command::new("duckdb")
-        .arg("-json")
-        .env_remove("AI_AGENT")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let input: String = cases
-        .iter()
-        .map(|(_, sql)| format!("{};\n.print \u{1}\n", sql.trim().trim_end_matches(';')))
-        .collect();
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap().unwrap();
-    let text = String::from_utf8(out.stdout).unwrap();
-    let answers: Vec<&str> = text.split("\u{1}\n").collect();
-    assert_eq!(answers.len(), cases.len() + 1, "one answer per statement");
-    for ((file, sql), answer) in cases.iter().zip(answers) {
-        let want: Json =
-            serde_json::from_str(answer).unwrap_or_else(|e| panic!("{file}: {sql}: {e}: {answer}"));
+    let queries: Vec<String> = cases.iter().map(|(_, sql)| sql.clone()).collect();
+    let Some(answers) = common::duckdb_answers("", &queries) else {
+        return common::skip_without("duckdb", "flapi_literal_1576");
+    };
+    for ((file, sql), want) in cases.iter().zip(answers) {
         let got = json!(rows(sql).unwrap());
         assert!(
             same(&got, &want),

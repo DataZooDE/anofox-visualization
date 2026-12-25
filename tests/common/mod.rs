@@ -11,6 +11,62 @@ pub fn skip_without(tool: &str, test: &str) {
     eprintln!("skipped {test}: no `{tool}` on PATH");
 }
 
+/// Every example dashboard of the repository, `(file, script)` (once: some are
+/// there twice).
+pub fn dashboards() -> Vec<(String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs: Vec<_> = ["web/examples", "examples", "tests/fixtures/flapi"]
+        .map(|d| root.join(d))
+        .into();
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "sql") {
+                let script = std::fs::read_to_string(&p).unwrap();
+                out.insert(script, p.display().to_string());
+            }
+        }
+    }
+    out.into_iter()
+        .map(|(script, file)| (file, script))
+        .collect()
+}
+
+/// The JSON answers of `queries`, asked one after the other in one DuckDB
+/// session after `setup`. `None`: no `duckdb` on PATH.
+pub fn duckdb_answers(setup: &str, queries: &[String]) -> Option<Vec<serde_json::Value>> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("duckdb")
+        .args(["-bail", "-json"])
+        .env_remove("AI_AGENT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut input = setup.to_string();
+    for q in queries {
+        input += &format!("\n{};\n.print \u{1}\n", q.trim().trim_end_matches(';'));
+    }
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+    });
+    let out = child.wait_with_output().unwrap();
+    let _ = writer.join(); // (a query that fails ends the session early)
+    let text = String::from_utf8_lossy(&out.stdout);
+    let answers: Vec<&str> = text.split("\u{1}\n").collect();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(answers.len(), queries.len() + 1, "{error}");
+    let parse = |(q, a): (&String, &str)| {
+        serde_json::from_str(a).unwrap_or_else(|e| panic!("{q}: {e}: {a}"))
+    };
+    Some(queries.iter().zip(answers).map(parse).collect())
+}
+
 /// Assert `svg` is well-formed XML rooted at `<svg>`, with no script vectors
 /// (no `<script>`/`<foreignObject>`/`<img>`/`<iframe>` element, no `on*`
 /// attribute, no `javascript:` URL) and no non-finite numbers in attributes.
