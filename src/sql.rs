@@ -1200,7 +1200,7 @@ impl SelectItem {
     /// The column's name: the alias, else that of the column it selects.
     pub fn name(&self) -> Option<String> {
         let alias = self.alias.clone();
-        alias.or_else(|| lex::column_name(&self.expr))
+        alias.or_else(|| lex::column_name(&self.expr).filter(|_| !self.is_star()))
     }
 
     pub fn is_star(&self) -> bool {

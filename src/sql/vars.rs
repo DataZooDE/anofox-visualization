@@ -310,13 +310,29 @@ pub(crate) fn rowselect_key(panels: &[Panel], at: usize) -> Vec<String> {
         {
             return Vec::new();
         }
-        let skip = |i: usize| {
-            let mut roles = p.roles.iter();
-            roles.any(|(at, r)| *at == i && matches!(r, Role::Title | Role::Info))
+        let Some((start, end)) = super::main_select_list(&p.sql) else {
+            return Vec::new();
         };
-        let items = super::select_items(&p.sql).into_iter().enumerate();
-        let mut names = items.filter_map(|(i, it)| it.name().filter(|_| !skip(i)));
-        return names.next().into_iter().collect();
+        let skip: Vec<usize> = p
+            .roles
+            .iter()
+            .filter(|(_, r)| matches!(r, Role::Title | Role::Info))
+            .map(|(i, _)| *i)
+            .collect();
+        for (i, item) in lex::split_top_commas(&p.sql[start..end]).iter().enumerate() {
+            if skip.contains(&i) {
+                continue;
+            }
+            let item = item.trim();
+            if lex::is_star_item(item) {
+                continue;
+            }
+            let (core, alias) = lex::trailing_alias(item);
+            if let Some(name) = alias.or_else(|| lex::column_name(core)) {
+                return vec![name];
+            }
+        }
+        return Vec::new();
     }
     Vec::new()
 }
@@ -403,5 +419,10 @@ mod tests {
     fn rowselect_key_column_name() {
         let p = plan("SELECT 1::ROWSELECT; SELECT customer_id, n::TABLE FROM t;");
         assert!(declared(&p).contains(&"customer_id".to_string()));
+        let p = plan("SELECT 1::ROWSELECT; SELECT t.customer_id, n::TABLE FROM t;");
+        assert!(declared(&p).contains(&"customer_id".to_string()));
+        // its column has no name of its own
+        let p = plan("SELECT 1::ROWSELECT; SELECT customer_id::TEXT, n::TABLE FROM t;");
+        assert!(!declared(&p).contains(&"customer_id".to_string()));
     }
 }

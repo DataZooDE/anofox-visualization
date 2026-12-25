@@ -484,7 +484,7 @@ fn nameless(p: &Panel, source: &str) -> Option<String> {
     let star = items.iter().any(sql::SelectItem::is_star);
     let bad = |it: &sql::SelectItem| match it.is_star() {
         true => it.role.is_some(),
-        false => several(&it.expr) || (star && it.name().is_some()),
+        false => several(it) || (star && it.name().is_some()),
     };
     items.into_iter().find(bad).map(|it| it.expr)
 }
@@ -517,38 +517,45 @@ fn outside_subqueries(sql: &str) -> Vec<lex::Token> {
     out
 }
 
-/// Is there a `UNION [ALL] BY NAME` outside of subqueries?
+/// Is there a `UNION [ALL] BY NAME` outside of brackets?
 fn union_by_name(source: &str) -> bool {
-    let words = outside_subqueries(source);
-    let words: Vec<String> = words
-        .iter()
-        .map(|t| t.text(source).to_uppercase())
-        .collect();
-    let words = words.join(" ");
+    let mut depth = 0;
+    let mut outside = String::new();
+    for t in lex::code_tokens(source) {
+        depth += i32::from(t.is_punct(source, '(')) - i32::from(t.is_punct(source, ')'));
+        if depth == 0 {
+            outside.push_str(&t.text(source).to_uppercase());
+            outside.push(' ');
+        }
+    }
     ["", "ALL ", "DISTINCT "]
         .iter()
-        .any(|all| words.contains(&format!("UNION {all}BY NAME ")))
+        .any(|all| outside.contains(&format!("UNION {all}BY NAME ")))
 }
 
-/// May DuckDB turn `expr` into several columns, or (`#2`) name it like another?
-fn several(expr: &str) -> bool {
+/// May DuckDB turn `item` into several columns, or (`#2`) name it like another?
+fn several(item: &sql::SelectItem) -> bool {
+    let expr = &*item.expr;
     let toks = outside_subqueries(expr);
     let called = |w: &[lex::Token]| {
         let name = lex::simple_ident(w[0].text(expr)).unwrap_or_default();
         let several = ["unnest", "unlist", "columns"];
         w[1].is_punct(expr, '(') && several.iter().any(|f| name.eq_ignore_ascii_case(f))
     };
-    toks.windows(2).any(called)
-        || toks.iter().any(|t| t.is_punct(expr, '#'))
-        || lex::is_star_item(expr.trim_start_matches(['(', ' ']))
+    let bare = |t: &&lex::Token| !t.is_punct(expr, '(') && !t.is_punct(expr, ')');
+    let bare: Vec<_> = toks.iter().filter(bare).collect();
+    let position = matches!(bare[..], [hash, _] if hash.is_punct(expr, '#'));
+    let star = bare
+        .first()
+        .is_some_and(|t| lex::is_star_item(&expr[t.start..]));
+    star || (position && item.alias.is_none()) || toks.windows(2).any(called)
 }
 
 /// May a `*` or the like of `source` bring a second column of a name?
 fn star_twins(source: &str) -> bool {
     let items = sql::select_items(source);
-    let (stars, others): (Vec<_>, Vec<_>) = items
-        .iter()
-        .partition(|it| it.is_star() || several(&it.expr));
+    let (stars, others): (Vec<_>, Vec<_>) =
+        items.iter().partition(|it| it.is_star() || several(it));
     let from = lex::find_top_level_keyword(source, "FROM", 0).map_or("", |at| &source[at + 4..]);
     // `FROM a, b`: a comma ahead of the clauses that have some of their own
     let tables = lex::split_top_commas(from);
@@ -556,7 +563,10 @@ fn star_twins(source: &str) -> bool {
     let comma = tables.len() > 1 && lex::find_top_level_any(&tables[0], &clauses, 0).is_none();
     let toks = outside_subqueries(source);
     let joined = comma || toks.iter().any(|t| t.is_word(source, "JOIN"));
-    stars.len() > 1 || (stars.len() == 1 && (joined || others.iter().any(|it| it.name().is_some())))
+    let named = joined || others.iter().any(|it| it.name().is_some());
+    // `COLUMNS('m.*') AS q`: all have that name
+    let one_name = stars.iter().any(|it| it.is_star() && it.alias.is_some());
+    stars.len() > 1 || one_name || (stars.len() == 1 && named)
 }
 
 /// What is worth a look on panel `p`; `renamed`: its columns that got another
@@ -930,7 +940,7 @@ fn name_expressions(sql: &str, p: &Panel, items: &[sql::SelectItem], columns: &[
     let named = list.iter().zip(items).enumerate().map(|(i, (text, it))| {
         let text = text.trim();
         match it.name() {
-            None if !it.is_star() && !several(&it.expr) => {
+            None if !it.is_star() && !several(it) => {
                 format!("{text} AS {}", quote_ident(&columns[i]))
             }
             _ => text.to_string(),

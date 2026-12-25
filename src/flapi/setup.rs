@@ -91,7 +91,7 @@ fn shared(stmt: &str) -> String {
     )
 }
 
-/// Refuses a write in brackets, as in `WITH w AS (INSERT INTO t …) SELECT …`:
+/// Refuses a write inside a `WITH`, as in `WITH w AS (INSERT INTO t …) SELECT …`:
 /// each statement that DuckDB takes there but a query.
 pub fn no_nested_write(stmt: &str) -> Result<(), String> {
     let toks = code_tokens(stmt);
@@ -105,10 +105,11 @@ pub fn no_nested_write(stmt: &str) -> Result<(), String> {
     let writes = (0..toks.len()).any(|i| {
         let (open, close) = (toks[i].is_punct(stmt, '('), toks[i].is_punct(stmt, ')'));
         depth += i32::from(open) - i32::from(close);
+        let body = open && i > 0 && (word(i - 1, "as") || word(i - 1, "materialized"));
         // (behind a `)`: one with a WITH of its own)
         let next = i + 1;
         depth > 0
-            && (open || close)
+            && (body || close)
             && ((word(next, "insert") && (word(next + 1, "into") || word(next + 1, "or")))
                 || (word(next, "delete") && word(next + 1, "from"))
                 || (word(next, "truncate") && named(next + 1))
