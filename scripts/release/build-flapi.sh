@@ -2,14 +2,15 @@
 # Build the renderer bundle that flAPI serves to MCP hosts (#1579), as a
 # standalone, platform-independent release asset: unpack it and point flAPI's
 # `dashboards.ui-assets-dir` at the folder.
-#   app.js         flAPI's entry: loads page.mjs (web/flapi/)
+#   app.js         flAPI's entry: loads page.mjs
+#   page.mjs       between flAPI's page and dashboard.js
 #   dashboard.js   web/app.js, with every module it imports
 #   index.html     the page's body
 #   renderer.wasm  web/pkg's wasm
 #   theme.css      web/theme-base.css
 #   data/          the ::MAP boundaries
-#   manifest.json  {"version"}: flAPI only starts when it is the version of the
-#                  anofox_visualization extension it loaded
+#   manifest.json  {"version", "entry"}: flAPI only starts when the version is
+#                  that of the anofox_visualization extension it loaded
 # No DuckDB-Wasm, no plugins, no assistant: flAPI runs the queries.
 #   output: $DIST/anofox-visualization-flapi-<tag>.tar.gz
 set -euo pipefail
