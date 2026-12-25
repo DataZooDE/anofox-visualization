@@ -48,6 +48,18 @@ const datazoo::BannerInfo ANOFOX_VISUALIZATION_BANNER {
 
 namespace duckdb {
 
+// The text of an FFI answer, which is released (empty for ANOFOX_VIZ_NULL); an
+// error is thrown.
+static std::string TakeAnswer(int rc, char *out) {
+	const bool failed = rc == ANOFOX_VIZ_ERROR || (rc == ANOFOX_VIZ_OK && !out);
+	const std::string text = out ? std::string(out) : std::string(failed ? "out of memory" : "");
+	anofox_viz_free(out);
+	if (failed) {
+		throw InvalidInputException(text);
+	}
+	return text;
+}
+
 // anofox_render(spec VARCHAR) -> VARCHAR (SVG). Delegates to the Rust FFI.
 // NULL in -> NULL out (UnaryExecutor skips invalid rows). A bad spec, an
 // oversize spec (rows / width / height caps) or an internal renderer failure is
@@ -55,15 +67,8 @@ namespace duckdb {
 static void AnofoxRenderFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	UnaryExecutor::Execute<string_t, string_t>(args.data[0], result, args.size(), [&](string_t spec) {
 		char *out = nullptr;
-		int rc = anofox_viz_render(spec.GetData(), spec.GetSize(), &out);
-		std::string text = out ? std::string(out) : std::string("anofox_render: out of memory");
-		if (out) {
-			anofox_viz_free(out);
-		}
-		if (rc != ANOFOX_VIZ_OK) {
-			throw InvalidInputException(text);
-		}
-		return StringVector::AddString(result, text);
+		const int rc = anofox_viz_render(spec.GetData(), spec.GetSize(), &out);
+		return StringVector::AddString(result, TakeAnswer(rc, out));
 	});
 }
 
@@ -85,11 +90,7 @@ static void DashboardTextFunction(DataChunk &args, ExpressionState &state, Vecto
 		auto &text = StringValue::Get(script);
 		char *out = nullptr;
 		const int rc = CALL(text.data(), text.size(), &out);
-		const std::string answer = out ? std::string(out) : std::string();
-		anofox_viz_free(out);
-		if (rc == ANOFOX_VIZ_ERROR) {
-			throw InvalidInputException(answer.empty() ? std::string("out of memory") : answer);
-		}
+		const std::string answer = TakeAnswer(rc, out);
 		result.SetValue(i, rc == ANOFOX_VIZ_NULL ? Value(LogicalType::VARCHAR) : Value(answer));
 	}
 }
@@ -510,80 +511,80 @@ static void DashboardSvgFunction(DataChunk &args, ExpressionState &state, Vector
 			rc = anofox_viz_render_dashboard_svg(script.data(), script.size(), tab.data(), tab.size(), view.data(),
 			                                     view.size(), DashboardDatabase::Query, &db, &out);
 		}
-		const std::string answer = out ? std::string(out) : std::string();
-		anofox_viz_free(out);
 		if (context.IsInterrupted()) {
+			anofox_viz_free(out);
 			throw InterruptException();
 		}
-		if (rc != ANOFOX_VIZ_OK) {
-			throw InvalidInputException(answer.empty() ? std::string("out of memory") : answer);
-		}
-		result.SetValue(i, Value(answer));
+		result.SetValue(i, Value(TakeAnswer(rc, out)));
 	}
 }
 
-static void RegisterDashboardFunctions(ExtensionLoader &loader) {
-	auto add = [&](const char *name, scalar_function_t function, const char *description, const char *example) {
-		ScalarFunction f(name, {LogicalType::VARCHAR}, LogicalType::VARCHAR, std::move(function));
-		NameParameter(f, 0, "script", HasSignature<ScalarFunction> {});
-		f.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
-		CreateScalarFunctionInfo info(std::move(f));
-		FunctionDescription desc;
-		desc.description = description;
-		desc.parameter_names = {"script"};
-		desc.parameter_types = {LogicalType::VARCHAR};
-		desc.examples = {example};
-		desc.categories = {"visualization"};
-		info.descriptions.push_back(std::move(desc));
-		loader.RegisterFunction(std::move(info));
-	};
-	add("anofox_plan_dashboard",
-	    DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_plan_dashboard>),
-	    "The plan of a dashboard script for flAPI (contract version 1), as JSON: setup, variables, tabs and one "
-	    "query per panel. Fails when flAPI can't serve the script: anofox_lint_dashboard says why.",
-	    "anofox_plan_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
-	add("anofox_lint_dashboard",
-	    DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_lint_dashboard>),
-	    "What keeps flAPI from serving a dashboard script (severity 'error') and what is worth a look ('warning'), "
-	    "as a JSON array of {severity, panel, message, code}; NULL when there is nothing.",
-	    "anofox_lint_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
-
-	{
-		ScalarFunction f("anofox_render_dashboard_svg", {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR},
-		                 LogicalType::VARCHAR, DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardSvgFunction));
-		NameParameter(f, 0, "script", HasSignature<ScalarFunction> {});
-		NameParameter(f, 1, "tab", HasSignature<ScalarFunction> {});
-		NameParameter(f, 2, "view", HasSignature<ScalarFunction> {});
-		f.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
-		// it reads tables: never folded, never reused
-		f.SetVolatile();
-		CreateScalarFunctionInfo info(std::move(f));
-		FunctionDescription desc;
-		desc.description = "One tab of a dashboard as an SVG, without its tables: flAPI's fallback where the host blocks "
-		                   "WebAssembly. Runs the dashboard on a connection of its own. The view is JSON with the "
-		                   "variables' values and the columns to hide, which must be given.";
-		desc.parameter_names = {"script", "tab", "view"};
-		desc.parameter_types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::VARCHAR};
-		desc.examples = {"anofox_render_dashboard_svg('SELECT 42::METRIC, ''Answer''::LABEL;', 'main', "
-		                 "'{\"vars\": {}, \"redact\": []}')"};
-		desc.categories = {"visualization"};
-		info.descriptions.push_back(std::move(desc));
-		loader.RegisterFunction(std::move(info));
+// A function of texts that returns a text, with its documentation.
+static void RegisterText(ExtensionLoader &loader, const char *name, const vector<string> &params,
+                         scalar_function_t function, const char *category, const char *description,
+                         const char *example, bool reads_tables = false) {
+	const vector<LogicalType> types(params.size(), LogicalType::VARCHAR);
+	ScalarFunction f(name, types, LogicalType::VARCHAR, std::move(function));
+	for (idx_t i = 0; i < params.size(); i++) {
+		NameParameter(f, i, params[i].c_str(), HasSignature<ScalarFunction> {});
 	}
-
-	ScalarFunction version("anofox_visualization_version", {}, LogicalType::VARCHAR,
-	                       [](DataChunk &args, ExpressionState &state, Vector &result) {
-		                       result.SetVectorType(VectorType::CONSTANT_VECTOR);
-		                       ConstantVector::GetData<string_t>(result)[0] =
-		                           StringVector::AddString(result, anofox_viz_version());
-	                       });
-	CreateScalarFunctionInfo info(std::move(version));
+	if (!params.empty()) {
+		// A bad argument is a real SQL error (InvalidInputException). DuckDB 2.0
+		// turns an error from a function not marked fallible into an INTERNAL
+		// error (#372); SetErrorMode exists on 1.5.6 and 2.0 alike.
+		f.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
+	}
+	if (reads_tables) {
+		f.SetVolatile(); // never folded, never reused
+	}
+	CreateScalarFunctionInfo info(std::move(f));
 	FunctionDescription desc;
-	desc.description = "The version of this extension. The renderer bundle that flAPI serves must have the same.";
-	desc.examples = {"anofox_visualization_version()"};
-	desc.categories = {"metadata"};
+	desc.description = description;
+	for (auto &param : params) {
+		desc.parameter_names.emplace_back(param);
+	}
+	desc.parameter_types = types;
+	desc.examples = {example};
+	desc.categories = {category};
 	info.descriptions.push_back(std::move(desc));
 	loader.RegisterFunction(std::move(info));
+}
+
+template <const char *(*TEXT)()>
+static void ConstantTextFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	result.SetVectorType(VectorType::CONSTANT_VECTOR);
+	ConstantVector::GetData<string_t>(result)[0] = StringVector::AddString(result, TEXT());
+}
+
+static const char *ExtensionVersion() {
+	return ANOFOX_VIZ_CARGO_VERSION;
+}
+
+// What flAPI calls to serve dashboards (#1580).
+static void RegisterDashboardFunctions(ExtensionLoader &loader) {
+	RegisterText(loader, "anofox_plan_dashboard", {"script"},
+	             DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_plan_dashboard>),
+	             "visualization",
+	             "The plan of a dashboard script for flAPI (contract version 1), as JSON: setup, variables, tabs and "
+	             "one query per panel. Fails when flAPI can't serve the script: anofox_lint_dashboard says why.",
+	             "anofox_plan_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
+	RegisterText(loader, "anofox_lint_dashboard", {"script"},
+	             DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_lint_dashboard>),
+	             "visualization",
+	             "What keeps flAPI from serving a dashboard script (severity 'error') and what is worth a look "
+	             "('warning'), as a JSON array of {severity, panel, message, code}; NULL when there is nothing.",
+	             "anofox_lint_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
+	RegisterText(loader, "anofox_render_dashboard_svg", {"script", "tab", "view"},
+	             DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardSvgFunction), "visualization",
+	             "One tab of a dashboard as an SVG, without its tables: flAPI's fallback where the host blocks "
+	             "WebAssembly. Runs the dashboard on a connection of its own. The view is JSON with the variables' "
+	             "values and the columns to hide, which must be given.",
+	             "anofox_render_dashboard_svg('SELECT 42::METRIC, ''Answer''::LABEL;', 'main', "
+	             "'{\"vars\": {}, \"redact\": []}')",
+	             true);
+	RegisterText(loader, "anofox_visualization_version", {}, ConstantTextFunction<ExtensionVersion>, "metadata",
+	             "The version of this extension. The renderer bundle that flAPI serves must have the same.",
+	             "anofox_visualization_version()");
 }
 
 void LoadInternal(ExtensionLoader &loader) {
@@ -591,49 +592,24 @@ void LoadInternal(ExtensionLoader &loader) {
 	// Guarded: anofox_render is the single user-facing entry point. Every
 	// anofox_bar/_line/_scatter/_area/_xy/_xyc macro below expands to a call to
 	// it, so one guard puts the issue link on a failure from any of them.
-	ScalarFunction render("anofox_render", {LogicalType::VARCHAR}, LogicalType::VARCHAR,
-	                      DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, AnofoxRenderFunction));
-	NameParameter(render, 0, "spec", HasSignature<ScalarFunction> {});
-	// A bad spec is a real SQL error (InvalidInputException). DuckDB 2.0
-	// turns an error from a function not marked fallible into an INTERNAL
-	// error (#372); SetErrorMode exists on 1.5.6 and 2.0 alike.
-	render.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
-	{
-		CreateScalarFunctionInfo info(std::move(render));
-		FunctionDescription desc;
-		desc.description =
-		    "Render a chart specification to an SVG string. The spec is JSON carrying 'rows' (the data), "
-		    "'roles' (which column plays which part: XAXIS, BARCHART, CATEGORY, ...) and optional 'width' "
-		    "and 'height' -- or 'plot' (terms, prediction, curve, summary, obs, diagnostics, tests, compare, "
-		    "partial, auto) with rows "
-		    "named by the anofox contract. The anofox_bar/_xy/... and anofox_plot_* macros build this spec for you.";
-		desc.parameter_names = {"spec"};
-		desc.parameter_types = {LogicalType::VARCHAR};
-		desc.examples = {"anofox_render(json_object('rows', to_json([{c0: 'Jan', c1: 10}]), "
-		                 "'roles', '[[0,\"XAXIS\"],[1,\"BARCHART\"]]'::JSON))"};
-		desc.categories = {"visualization"};
-		info.descriptions.push_back(std::move(desc));
-		loader.RegisterFunction(std::move(info));
-	}
+	RegisterText(loader, "anofox_render", {"spec"}, DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, AnofoxRenderFunction),
+	             "visualization",
+	             "Render a chart specification to an SVG string. The spec is JSON carrying 'rows' (the data), "
+	             "'roles' (which column plays which part: XAXIS, BARCHART, CATEGORY, ...) and optional 'width' "
+	             "and 'height' -- or 'plot' (terms, prediction, curve, summary, obs, diagnostics, tests, compare, "
+	             "partial, auto) with rows "
+	             "named by the anofox contract. The anofox_bar/_xy/... and anofox_plot_* macros build this spec for you.",
+	             "anofox_render(json_object('rows', to_json([{c0: 'Jan', c1: 10}]), "
+	             "'roles', '[[0,\"XAXIS\"],[1,\"BARCHART\"]]'::JSON))");
 
 	// anofox_contract_version() is shared by the anofox family (statistics,
 	// forecast, visualization): whichever extension loads first registers it.
 	// The version itself lives in the Rust core (src/contract.rs).
 	if (!loader.TryGetFunction("anofox_contract_version")) {
-		ScalarFunction version("anofox_contract_version", {}, LogicalType::VARCHAR,
-		                       [](DataChunk &args, ExpressionState &state, Vector &result) {
-			                       result.SetVectorType(VectorType::CONSTANT_VECTOR);
-			                       ConstantVector::GetData<string_t>(result)[0] =
-			                           StringVector::AddString(result, anofox_viz_contract_version());
-		                       });
-		CreateScalarFunctionInfo info(std::move(version));
-		FunctionDescription desc;
-		desc.description = "Returns the version of the anofox integration contract (output schemas and "
-		                   "duckdb_functions() tags) whose tables the anofox_plot_* macros consume.";
-		desc.examples = {"anofox_contract_version()"};
-		desc.categories = {"metadata"};
-		info.descriptions.push_back(std::move(desc));
-		loader.RegisterFunction(std::move(info));
+		RegisterText(loader, "anofox_contract_version", {}, ConstantTextFunction<anofox_viz_contract_version>, "metadata",
+		             "Returns the version of the anofox integration contract (output schemas and "
+		             "duckdb_functions() tags) whose tables the anofox_plot_* macros consume.",
+		             "anofox_contract_version()");
 	}
 
 	RegisterDashboardFunctions(loader);

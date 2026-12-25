@@ -135,33 +135,18 @@ unsafe extern "C" fn anofox_render_fn(
     input: duckdb_data_chunk,
     output: duckdb_vector,
 ) {
-    guarded(info, || {
-        let n = capi!(duckdb_data_chunk_get_size)(input);
-        let (data, validity) = input_col(input, 0);
-        let data = data as *const duckdb_string_t;
-        let limits = anofox_visualization::host::RenderLimits::default();
-        for i in 0..n {
-            if data.is_null() || !db::row_valid(validity, i) {
-                set_null(output, i);
-                continue;
-            }
-            let svg = anofox_visualization::host::render_spec_bytes_checked(
-                read_string_at(data, i),
-                &limits,
-            )?;
-            assign_str(output, i, &svg)?;
-        }
-        Ok(())
+    let limits = anofox_visualization::host::RenderLimits::default();
+    text_fn(info, input, output, |spec| {
+        anofox_visualization::host::render_spec_bytes_checked(spec, &limits).map(Some)
     })
 }
 
-/// `anofox_plan_dashboard(script)` and `anofox_lint_dashboard(script)`, the calls
-/// of flAPI (#1580). NULL → NULL.
-unsafe fn dashboard_text_fn(
+/// A function of one text that returns a text or NULL. NULL → NULL.
+unsafe fn text_fn(
     info: duckdb_function_info,
     input: duckdb_data_chunk,
     output: duckdb_vector,
-    f: impl Fn(&str) -> Result<Option<String>, String>,
+    f: impl Fn(&[u8]) -> Result<Option<String>, String>,
 ) {
     guarded(info, || {
         let n = capi!(duckdb_data_chunk_get_size)(input);
@@ -171,9 +156,7 @@ unsafe fn dashboard_text_fn(
             let answer = if data.is_null() || !db::row_valid(validity, i) {
                 None
             } else {
-                let script = std::str::from_utf8(read_string_at(data, i))
-                    .map_err(|_| "the script is not valid UTF-8".to_string())?;
-                f(script)?
+                f(read_string_at(data, i))?
             };
             match answer {
                 Some(s) => assign_str(output, i, &s)?,
@@ -184,13 +167,19 @@ unsafe fn dashboard_text_fn(
     })
 }
 
+/// The script of `anofox_plan_dashboard` and `anofox_lint_dashboard`, the calls
+/// of flAPI (#1580).
+fn script(bytes: &[u8]) -> Result<&str, String> {
+    std::str::from_utf8(bytes).map_err(|_| "the script is not valid UTF-8".to_string())
+}
+
 unsafe extern "C" fn anofox_plan_dashboard_fn(
     info: duckdb_function_info,
     input: duckdb_data_chunk,
     output: duckdb_vector,
 ) {
-    dashboard_text_fn(info, input, output, |s| {
-        anofox_visualization::flapi::plan_dashboard(s).map(Some)
+    text_fn(info, input, output, |s| {
+        anofox_visualization::flapi::plan_dashboard(script(s)?).map(Some)
     })
 }
 
@@ -199,8 +188,8 @@ unsafe extern "C" fn anofox_lint_dashboard_fn(
     input: duckdb_data_chunk,
     output: duckdb_vector,
 ) {
-    dashboard_text_fn(info, input, output, |s| {
-        Ok(anofox_visualization::flapi::lint_dashboard(s))
+    text_fn(info, input, output, |s| {
+        Ok(anofox_visualization::flapi::lint_dashboard(script(s)?))
     })
 }
 

@@ -32,8 +32,6 @@ typedef int (*anofox_viz_query_fn)(void *db, const char *sql, size_t len, anofox
 int anofox_viz_render_dashboard_svg(const char *script, size_t script_len, const char *tab, size_t tab_len,
                                     const char *view, size_t view_len, anofox_viz_query_fn query, void *db,
                                     char **out);
-/* This build's release version (anofox_visualization_version()). Static. */
-const char *anofox_viz_version(void);
 /* The bundled SQL macros (single source: src/macros.rs). All returned strings
  * are static: never free them. */
 size_t anofox_viz_macro_count(void);

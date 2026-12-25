@@ -44,55 +44,35 @@ pub unsafe extern "C" fn anofox_viz_render(
     len: usize,
     out: *mut *mut c_char,
 ) -> i32 {
-    if out.is_null() {
-        return ANOFOX_VIZ_ERROR;
-    }
-    let bytes: &[u8] = if spec.is_null() || len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(spec as *const u8, len)
-    };
-    let res = anofox_visualization::host::catch_panic(|| {
+    answer(out, || {
         anofox_visualization::host::render_spec_bytes_checked(
-            bytes,
+            bytes(spec, len),
             &anofox_visualization::host::RenderLimits::default(),
         )
-    });
-    match res {
-        Ok(svg) => {
-            *out = to_c_string(svg);
-            ANOFOX_VIZ_OK
-        }
-        Err(e) => {
-            *out = to_c_string(e);
-            ANOFOX_VIZ_ERROR
-        }
+        .map(Some)
+    })
+}
+
+/// The caller's `p[0..len]`; null is empty.
+unsafe fn bytes<'a>(p: *const c_char, len: usize) -> &'a [u8] {
+    if p.is_null() || len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(p as *const u8, len)
     }
 }
 
-/// The SQL functions flAPI calls with a dashboard script (#1580): `*out` as
-/// in [`anofox_viz_render`], or [`ANOFOX_VIZ_NULL`] for a NULL answer.
-///
-/// # Safety
-/// As [`anofox_viz_render`].
-unsafe fn text_function(
-    script: *const c_char,
-    len: usize,
-    out: *mut *mut c_char,
-    f: impl FnOnce(&str) -> Result<Option<String>, String>,
-) -> i32 {
+unsafe fn text<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a str, String> {
+    std::str::from_utf8(bytes(p, len)).map_err(|_| format!("the {what} is not valid UTF-8"))
+}
+
+/// Runs `f`, a panic included, and hands its answer or error to `*out`;
+/// `None` is SQL NULL ([`ANOFOX_VIZ_NULL`], `*out` null).
+unsafe fn answer(out: *mut *mut c_char, f: impl FnOnce() -> Result<Option<String>, String>) -> i32 {
     if out.is_null() {
         return ANOFOX_VIZ_ERROR;
     }
-    let bytes: &[u8] = if script.is_null() || len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(script as *const u8, len)
-    };
-    let res = anofox_visualization::host::catch_panic(|| {
-        f(std::str::from_utf8(bytes).map_err(|_| "the script is not valid UTF-8".to_string())?)
-    });
-    let (rc, text) = match res {
+    let (rc, text) = match anofox_visualization::host::catch_panic(f) {
         Ok(Some(s)) => (ANOFOX_VIZ_OK, to_c_string(s)),
         Ok(None) => (ANOFOX_VIZ_NULL, std::ptr::null_mut()),
         Err(e) => (ANOFOX_VIZ_ERROR, to_c_string(e)),
@@ -111,8 +91,8 @@ pub unsafe extern "C" fn anofox_viz_plan_dashboard(
     len: usize,
     out: *mut *mut c_char,
 ) -> i32 {
-    text_function(script, len, out, |s| {
-        anofox_visualization::flapi::plan_dashboard(s).map(Some)
+    answer(out, || {
+        anofox_visualization::flapi::plan_dashboard(text(script, len, "script")?).map(Some)
     })
 }
 
@@ -126,8 +106,10 @@ pub unsafe extern "C" fn anofox_viz_lint_dashboard(
     len: usize,
     out: *mut *mut c_char,
 ) -> i32 {
-    text_function(script, len, out, |s| {
-        Ok(anofox_visualization::flapi::lint_dashboard(s))
+    answer(out, || {
+        Ok(anofox_visualization::flapi::lint_dashboard(text(
+            script, len, "script",
+        )?))
     })
 }
 
@@ -146,12 +128,7 @@ pub type QueryFn = unsafe extern "C" fn(
 ) -> i32;
 
 unsafe extern "C" fn take_answer(sink: *mut c_void, text: *const c_char, len: usize) {
-    let bytes = if text.is_null() || len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(text as *const u8, len)
-    };
-    *(sink as *mut String) = String::from_utf8_lossy(bytes).into_owned();
+    *(sink as *mut String) = String::from_utf8_lossy(bytes(text, len)).into_owned();
 }
 
 /// `anofox_render_dashboard_svg(script, tab, view)` (#1578), with the caller's
@@ -173,14 +150,7 @@ pub unsafe extern "C" fn anofox_viz_render_dashboard_svg(
     db: *mut c_void,
     out: *mut *mut c_char,
 ) -> i32 {
-    let text = |p: *const c_char, len: usize| -> Result<&str, String> {
-        if p.is_null() || len == 0 {
-            return Ok("");
-        }
-        std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, len))
-            .map_err(|_| "the tab or view is not valid UTF-8".to_string())
-    };
-    text_function(script, script_len, out, |script| {
+    answer(out, || {
         let mut run = |sql: &str| {
             let mut answer = String::new();
             let sink = &mut answer as *mut String as *mut c_void;
@@ -197,19 +167,14 @@ pub unsafe extern "C" fn anofox_viz_render_dashboard_svg(
                 Err(answer)
             }
         };
-        let (tab, view) = (text(tab, tab_len)?, text(view, view_len)?);
-        anofox_visualization::flapi::svg::render_dashboard_svg(script, tab, view, &mut run)
-            .map(Some)
+        anofox_visualization::flapi::svg::render_dashboard_svg(
+            text(script, script_len, "script")?,
+            text(tab, tab_len, "tab")?,
+            text(view, view_len, "view")?,
+            &mut run,
+        )
+        .map(Some)
     })
-}
-
-/// The release this build is from (`2026.12.26`), as in the renderer bundle's
-/// `manifest.json`. Static.
-#[no_mangle]
-pub extern "C" fn anofox_viz_version() -> *const c_char {
-    static V: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
-    V.get_or_init(|| cstr(anofox_visualization::flapi::VERSION))
-        .as_ptr()
 }
 
 /// Owner decision (#333): default `DATAZOO_DISABLE_TELEMETRY` to "1" for this
@@ -423,8 +388,6 @@ mod tests {
         let (rc, e) = run(anofox_viz_lint_dashboard, b"\xff\xfe");
         assert_eq!(rc, ANOFOX_VIZ_ERROR);
         assert!(e.contains("UTF-8"), "{e}");
-        let v = unsafe { CStr::from_ptr(anofox_viz_version()) };
-        assert_eq!(v.to_str().unwrap(), env!("CARGO_PKG_VERSION"));
     }
 
     #[test]
