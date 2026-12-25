@@ -464,6 +464,99 @@ pub(crate) fn code_tokens(sql: &str) -> Vec<Token> {
         .collect()
 }
 
+/// The name DuckDB gives a column selected as `expr`: that of the column it
+/// names (`margin`, `s.margin`, `(margin)`), or an alias without an `AS name`
+/// (`cost margin`, `margin: cost`, `cost AS 'margin'`). `None`: its text, as
+/// for `margin + 1`.
+pub(crate) fn column_name(expr: &str) -> Option<String> {
+    /// What stands before an operand, and what ends an expression: no aliases.
+    const BEFORE: &[&str] = &[
+        "and", "or", "not", "in", "is", "like", "ilike", "when", "then", "else", "from", "collate",
+        "time",
+    ];
+    const ENDS: &[&str] = &[
+        "end",
+        "null",
+        "true",
+        "false",
+        "isnull",
+        "notnull",
+        "precision",
+    ];
+    /// `INTERVAL 1 day`, `… 2 weeks`
+    const UNITS: &[&str] = &[
+        "microsecond",
+        "millisecond",
+        "second",
+        "minute",
+        "hour",
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "year",
+        "decade",
+        "century",
+        "centurie",
+        "millennium",
+        "millennia",
+    ];
+    let toks = code_tokens(expr);
+    let punct = |t: &Token, c: char| t.is_punct(expr, c);
+    let any = |t: &Token, words: &[&str]| words.iter().any(|w| t.is_word(expr, w));
+    let ident = |t: &Token| simple_ident(t.text(expr));
+    let open = toks.iter().take_while(|t| punct(t, '(')).count();
+    let path = toks.get(open..toks.len().saturating_sub(open))?;
+    let closed = toks[open + path.len()..].iter().all(|t| punct(t, ')'));
+    let dotted = path
+        .chunks(2)
+        .all(|c| ident(&c[0]).is_some() && c.get(1).is_none_or(|t| punct(t, '.')));
+    if closed && dotted && path.len() % 2 == 1 {
+        return ident(path.last()?);
+    }
+    if let [name, colon, next, ..] = toks.as_slice() {
+        if punct(colon, ':') && !punct(next, ':') {
+            return ident(name);
+        }
+    }
+    let [.., before, last] = toks.as_slice() else {
+        return None;
+    };
+    if before.is_word(expr, "as") {
+        return string_text(expr, last);
+    }
+    let value = match before.kind {
+        TokKind::Punct => punct(before, ')') || punct(before, ']'),
+        _ => !any(before, BEFORE),
+    };
+    let name = ident(last).filter(|_| value && !any(last, ENDS))?;
+    let unit = name.to_lowercase();
+    let unit = last.kind == TokKind::Word && UNITS.contains(&unit.trim_end_matches('s'));
+    (!unit).then_some(name)
+}
+
+/// The text of a string literal: `'…'`, `E'…'`, `$$…$$`. `None` when it has
+/// `\` escapes.
+pub(crate) fn string_text(sql: &str, t: &Token) -> Option<String> {
+    let s = t.text(sql);
+    match t.kind {
+        TokKind::String => {
+            let plain = match s.strip_prefix(['e', 'E']) {
+                Some(rest) if rest.contains('\\') => return None,
+                Some(rest) => rest,
+                None => s,
+            };
+            let inner = plain.strip_prefix('\'')?.strip_suffix('\'')?;
+            Some(inner.replace("''", "'"))
+        }
+        TokKind::DollarString => {
+            let tag = &s[..s[1..].find('$')? + 2];
+            Some(s.strip_prefix(tag)?.strip_suffix(tag)?.to_string())
+        }
+        _ => None,
+    }
+}
+
 /// `Some(name)` if `s` is exactly one bare or quoted identifier.
 pub fn simple_ident(s: &str) -> Option<String> {
     let toks: Vec<Token> = tokenize(s).into_iter().filter(|t| !t.is_trivia()).collect();

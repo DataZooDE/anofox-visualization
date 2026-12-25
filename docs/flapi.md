@@ -63,7 +63,7 @@ session: first the setup, then the viewer's choices, then the panel. It knows va
 | `flapi/requires` | `-- @requires` | leave it out |
 | `flapi/server-only` | what needs anofox's own server: `::SUBMIT`, `viewer_state`, … | [the locked server](secure-serving.md) |
 | `flapi/setup` | setup that can't run for every request (`CREATE … IF NOT EXISTS`, `ATTACH`, …), or writes to a table the script did not create | the message says what |
-| `flapi/many-columns` | columns whose names the plan can't tell: `unnest(s)`, `COLUMNS(…)` or `(s).*` next to others, `*` next to a column with a role | select them by name, from a subquery or view if need be |
+| `flapi/many-columns` | a chart's columns whose names the plan can't tell: `*` next to a named column, `COLUMNS(…)`, `unnest(…)`, `#2`; any `UNION … BY NAME` | select them by name, from a subquery or view if need be |
 | `flapi/tab` | a tab whose title comes from data, or is that of another tab | a constant title of its own |
 
 A `SET VARIABLE x = 'south'` for an input `x` is left out: the input's own default counts.
@@ -77,9 +77,9 @@ Errors of `dashboard --check` that show without the data are reported too. Warni
 - **Never the SQL.** The page gets the layout, the constant texts and the rows flAPI answers with; not a query, a table
   name or a path. Tab titles, option lists and other constants are in the page for everyone who may open the dashboard.
 - **`redact-columns`** match a column by the name in your `SELECT` (its alias). So an expression needs an alias (without
-  one it goes out as `c0`, `c1`, …), and a column that a view renames is matched by its new name only. A title or text
-  built from a redacted column shows it: flAPI replaces whole columns, not parts of a text. A constant you write into the
-  `SELECT` is layout, not data, and stays in the page under any name.
+  one it goes out as `c0`, `c1`, …), and a column that a view renames is matched by its new name only. What you make of a
+  redacted column shows it: a text, a sum, a struct, a list, `SUMMARIZE`. A constant you write into the `SELECT` is
+  layout, not data, and stays in the page under any name.
 - **Row limit.** flAPI cuts a panel at `max-rows` (default 1000); a line under the page names the panels.
 - **Whole numbers beyond 2^53** lose their last digits, as everywhere in JSON: cast them to `VARCHAR`.
 - **Maps** load their boundaries from the bundle; tile backgrounds are off.

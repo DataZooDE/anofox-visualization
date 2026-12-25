@@ -302,7 +302,9 @@ fn money_scale_statements(panels: &mut [Panel]) {
             continue;
         };
         let next = &mut panels[j];
-        if next.contract.is_some() || next.roles.iter().any(|(_, r)| *r == Role::MoneyScale) {
+        // (a tab or an input has nothing to scale)
+        let own = |r: &Role| matches!(r, Role::MoneyScale | Role::Tab | Role::Input(_));
+        if next.contract.is_some() || next.roles.iter().any(|(_, r)| own(r)) {
             continue;
         }
         // the new column goes last: after every item of the outer select list
@@ -326,17 +328,27 @@ fn money_scale_statements(panels: &mut [Panel]) {
     }
 }
 
+/// The statements of `script` with their comments, and the position of each
+/// in [`plan`] (`None`: comments only).
+pub(crate) fn raw_statements(script: &str) -> impl Iterator<Item = (Option<usize>, String)> {
+    let mut n = 0;
+    split_statements(script).into_iter().map(move |raw| {
+        let planned = !strip_comments(&raw).trim().is_empty();
+        n += usize::from(planned);
+        (planned.then(|| n - 1), raw)
+    })
+}
+
 /// Each planned statement's own text (comments stripped), in [`plan`]'s
 /// order — what the author wrote, before the role rewrite (#1081).
 pub fn source_statements(script: &str) -> Vec<String> {
-    split_statements(script)
-        .into_iter()
-        .map(|raw| {
+    raw_statements(script)
+        .filter(|(at, _)| at.is_some())
+        .map(|(_, raw)| {
             normalize_role_alias(strip_comments(&raw).trim())
                 .trim()
                 .to_string()
         })
-        .filter(|s| !s.is_empty())
         .collect()
 }
 
@@ -1093,7 +1105,7 @@ fn main_select_list(stmt: &str) -> Option<(usize, usize)> {
 /// one SELECT list across every branch (#294): locate each branch's own
 /// item-list span (`byte start, byte end`), outermost (main) branch first.
 /// For a plain query (no set operation) this is just `[main_select_list]`.
-fn select_list_spans(stmt: &str) -> Vec<(usize, usize)> {
+pub(crate) fn select_list_spans(stmt: &str) -> Vec<(usize, usize)> {
     const SET_OPS: &[&str] = &["UNION", "INTERSECT", "EXCEPT"];
     let mut spans = Vec::new();
     let mut from = 0usize;
@@ -1185,9 +1197,10 @@ pub(crate) struct SelectItem {
 }
 
 impl SelectItem {
-    /// The column's name: the alias, else that of a bare column.
+    /// The column's name: the alias, else that of the column it selects.
     pub fn name(&self) -> Option<String> {
-        self.alias.clone().or_else(|| lex::simple_ident(&self.expr))
+        let alias = self.alias.clone();
+        alias.or_else(|| lex::column_name(&self.expr))
     }
 
     pub fn is_star(&self) -> bool {
@@ -1689,15 +1702,22 @@ fn order_by_aliases(tail: &str, aliases: &[Option<String>], rewritten: &str) -> 
     changed.then(|| format!("{} {} {}", &tail[..start], items.join(", "), &tail[end..]))
 }
 
-/// Strip a leading `DISTINCT` keyword (as DuckDB itself ignores it when
-/// naming the column): `"DISTINCT channel"` → `"channel"`. Anything else is
-/// returned unchanged.
+/// Strip a leading `DISTINCT`, `DISTINCT ON (…)` or `ALL` (as DuckDB itself
+/// ignores it when naming the column): `"DISTINCT channel"` → `"channel"`.
+/// Anything else is returned unchanged.
 fn strip_leading_distinct(expr: &str) -> &str {
-    let toks = lex::tokenize(expr);
-    match toks.iter().find(|t| !t.is_trivia()) {
-        Some(t) if t.is_word(expr, "DISTINCT") => expr[t.end..].trim_start(),
-        _ => expr,
-    }
+    let toks = lex::code_tokens(expr);
+    let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(expr, w));
+    let mut depth = 0;
+    let end = match (word(0, "DISTINCT"), word(1, "ON")) {
+        (true, true) => toks.iter().find(|t| {
+            depth += i32::from(t.is_punct(expr, '(')) - i32::from(t.is_punct(expr, ')'));
+            t.is_punct(expr, ')') && depth == 0
+        }),
+        (true, false) => toks.first(),
+        _ => toks.first().filter(|_| word(0, "ALL")),
+    };
+    end.map_or(expr, |t| expr[t.end..].trim_start())
 }
 
 /// Do the SQL-type tokens (DATE/TEXT/…) read as input roles in a list
@@ -2029,7 +2049,7 @@ fn rewrite_list(list: &str) -> Rewritten {
             items.push(rewritten);
             continue;
         }
-        if lex::is_star_item(item) {
+        if lex::is_star_item(strip_leading_distinct(item)) {
             items.push(item.to_string()); // `*`, `t.*`, COLUMNS(…) expand in place
         } else if let Some(name) = markdown
             .then(|| {

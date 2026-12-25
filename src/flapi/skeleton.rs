@@ -7,10 +7,9 @@
 //! variables the statement reads. It never runs: [`crate::sql::plan`] of both
 //! scripts is the same but for the SQL.
 
-use crate::host::serving::quote_ident;
+use crate::host::serving::{quote_ident, sql_string_literal};
 use crate::sql::deps::Deps;
 use crate::sql::{self, lex, Panel, SelectItem};
-use crate::Role;
 
 /// Header and comment lines the page itself reads (`web/app.js`).
 const LINES: &[&str] = &[
@@ -30,23 +29,16 @@ const LINES: &[&str] = &[
     "tour_autostart",
 ];
 
-/// `script` without its data SQL. `panels`: its plan, and `deps` the variables
-/// that each statement reads.
-pub fn script(script: &str, panels: &[Panel], deps: &[Deps]) -> String {
+/// `script` without its data SQL. Per statement: `sources` as written,
+/// `panels` as planned, and `deps` the variables that it reads.
+pub fn script(script: &str, sources: &[String], panels: &[Panel], deps: &[Deps]) -> String {
     let mut out = String::new();
-    let mut at = 0;
-    for raw in sql::split_statements(script) {
+    for (at, raw) in sql::raw_statements(script) {
         out.push_str(&lines(&raw));
-        let own = sql::strip_comments(&raw);
-        let stmt = sql::normalize_role_alias(own.trim());
-        if stmt.trim().is_empty() {
-            continue;
-        }
-        if let (Some(p), Some(d)) = (panels.get(at), deps.get(at)) {
-            out.push_str(&statement(at, stmt.trim(), p, d));
+        if let Some(at) = at {
+            out.push_str(&statement(at, &sources[at], &panels[at], &deps[at]));
             out.push_str(";\n");
         }
-        at += 1;
     }
     out
 }
@@ -131,8 +123,10 @@ fn statement(at: usize, stmt: &str, p: &Panel, deps: &Deps) -> String {
     let mut out = format!("SELECT {} WHERE {at} = {at}", items.join(", "));
     if let Deps::Vars(names) = deps {
         for n in names {
-            let n = n.replace('\'', "''");
-            out.push_str(&format!(" AND getvariable('{n}') IS NULL"));
+            out.push_str(&format!(
+                " AND getvariable({}) IS NULL",
+                sql_string_literal(n)
+            ));
         }
     }
     out
@@ -186,14 +180,4 @@ fn contract_items(stmt: &str, macro_name: &str) -> Vec<String> {
             item(it)
         })
         .collect()
-}
-
-/// Is `role` one whose panel shows data (and so is a panel of its own, even
-/// when its rows are constant)?
-pub(super) fn shows_data(role: Role) -> bool {
-    role.category() == "chart"
-        || matches!(
-            role,
-            Role::Metric(_) | Role::Table | Role::Record | Role::PagedTable
-        )
 }

@@ -9,7 +9,6 @@
 use crate::sql::lex::{self, code_tokens, TokKind, Token};
 
 /// What a setup statement does, for the caller's checks.
-#[derive(Debug, PartialEq, Eq)]
 pub enum Setup {
     /// Reads its sources now (a table, a variable, an `INSERT`).
     Now(String),
@@ -19,7 +18,7 @@ pub enum Setup {
     Skip,
 }
 
-/// `stmt` for `setup_sql`. `created`: the tables and views (lower case) that
+/// `stmt` for `setup_sql`. `created`: the tables (lower case) that
 /// setup statements before it made; it adds its own.
 pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
     let toks = code_tokens(stmt);
@@ -56,9 +55,11 @@ pub fn convert(stmt: &str, created: &mut Vec<String>) -> Result<Setup, String> {
             as_is()
         };
     };
-    let target = if (word(at, "insert") && word(at + 1, "into"))
-        || (word(at, "delete") && word(at + 1, "from"))
-    {
+    let target = if word(at, "insert") {
+        // `INSERT OR REPLACE INTO t`
+        let into = (at + 1..at + 4).find(|&i| word(i, "into"));
+        into.and_then(|i| object(stmt, &toks, i + 1))
+    } else if word(at, "delete") && word(at + 1, "from") {
         object(stmt, &toks, at + 2)
     } else if word(at, "update") {
         object(stmt, &toks, at + 1)

@@ -28,7 +28,7 @@
 //! Names are compared in lower case (DuckDB's variables are
 //! case-insensitive); a name that is not ASCII is All.
 
-use super::lex::{code_tokens, TokKind, Token};
+use super::lex::{code_tokens, string_text, TokKind};
 use super::requires::{all_vars, Requirement};
 use std::collections::{BTreeSet, HashMap};
 
@@ -99,13 +99,6 @@ const DYNAMIC: &[&str] = &[
     "json_execute_serialized_sql",
 ];
 
-/// A plain `'…'` literal's text (`''` unescaped).
-fn plain_string(sql: &str, t: &Token) -> Option<String> {
-    let s = t.text(sql);
-    (t.kind == TokKind::String && s.len() >= 2 && s.starts_with('\'') && s.ends_with('\''))
-        .then(|| s[1..s.len() - 1].replace("''", "'"))
-}
-
 /// A `"quoted identifier"`'s name.
 fn unquote(s: &str) -> String {
     let inner = s.strip_prefix('"').unwrap_or(s);
@@ -140,7 +133,7 @@ pub fn reads(sql: &str, implicit: &HashMap<String, Deps>) -> Deps {
                         .then(|| {
                             (toks.get(k + 1).is_some_and(|n| n.is_punct(sql, '('))
                                 && toks.get(k + 3).is_some_and(|n| n.is_punct(sql, ')')))
-                            .then(|| toks.get(k + 2).and_then(|t2| plain_string(sql, t2)))
+                            .then(|| toks.get(k + 2).and_then(|t2| string_text(sql, t2)))
                             .flatten()
                         })
                         .flatten();

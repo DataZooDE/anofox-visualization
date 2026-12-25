@@ -8,7 +8,7 @@
 //! accepted statement of the example dashboards with DuckDB.
 
 use crate::host::serving::valid_iso_date;
-use crate::sql::lex::{code_tokens, TokKind, Token};
+use crate::sql::lex::{self, code_tokens, TokKind, Token};
 use serde_json::{Map, Number, Value as Json};
 use std::cmp::Ordering;
 
@@ -44,6 +44,7 @@ pub fn rows(sql: &str) -> Option<Vec<Map<String, Json>>> {
         sql,
         toks: code_tokens(sql),
         at: 0,
+        depth: 0,
     };
     p.word("select").then_some(())?;
     let items = p.items()?;
@@ -199,6 +200,7 @@ struct Parser<'a> {
     sql: &'a str,
     toks: Vec<Token>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -238,13 +240,8 @@ impl Parser<'_> {
     fn ident(&mut self) -> Option<String> {
         let t = self.toks.get(self.at)?;
         let s = t.text(self.sql);
-        let name = match t.kind {
-            TokKind::Word if !RESERVED.contains(&s.to_ascii_lowercase().as_str()) => s.to_string(),
-            TokKind::QuotedIdent if s.len() > 2 && s.ends_with('"') => {
-                s[1..s.len() - 1].replace("\"\"", "\"")
-            }
-            _ => return None,
-        };
+        let name = lex::simple_ident(s)
+            .filter(|n| !n.is_empty() && !RESERVED.contains(&s.to_ascii_lowercase().as_str()))?;
         self.at += 1;
         Some(name)
     }
@@ -288,6 +285,14 @@ impl Parser<'_> {
     }
 
     fn concat(&mut self) -> Option<Cell> {
+        // (every bracket comes back here: what goes deeper is no constant)
+        self.depth += 1;
+        let cell = if self.depth < 100 { self.texts() } else { None };
+        self.depth -= 1;
+        cell
+    }
+
+    fn texts(&mut self) -> Option<Cell> {
         let mut cell = self.cast()?;
         while self.pair('|') {
             let right = self.cast()?;
@@ -361,17 +366,7 @@ impl Parser<'_> {
 
     fn string(&mut self) -> Option<String> {
         let t = self.toks.get(self.at)?;
-        let s = t.text(self.sql);
-        let text = match t.kind {
-            TokKind::String if s.len() >= 2 && s.starts_with('\'') && s.ends_with('\'') => {
-                s[1..s.len() - 1].replace("''", "'")
-            }
-            TokKind::DollarString => {
-                let tag = &s[..s[1..].find('$')? + 2];
-                s.strip_prefix(tag)?.strip_suffix(tag)?.to_string()
-            }
-            _ => return None,
-        };
+        let text = lex::string_text(self.sql, t)?;
         self.at += 1;
         Some(text)
     }

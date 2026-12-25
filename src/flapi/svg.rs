@@ -9,7 +9,7 @@ use super::{kind, planned, Built};
 use crate::dashboard::{render_dashboard, DashboardOptions, DataProvider};
 use crate::host::serving::{scalar_literal, set_variable, sql_string_literal};
 use crate::roles::is_directive_panel;
-use crate::sql::lex::{code_tokens, simple_ident, TokKind};
+use crate::sql::lex::{code_tokens, simple_ident, string_text, TokKind};
 use crate::sql::{self, Panel};
 use crate::Value;
 use serde_json::{Map, Value as Json};
@@ -169,10 +169,10 @@ fn names_one(p: &Panel, source: &str, redact: &HashSet<String>) -> bool {
                 simple_ident(t.text(text)).is_some_and(|n| redact.contains(&n.to_lowercase()))
             }
             // `struct_extract(t, 'margin')`, `t['margin']`; a title may say the word
-            TokKind::String if depth > 0 => {
-                let inner = t.text(text).trim_matches(['\'', '$']);
-                redact.contains(&inner.to_lowercase()) || (plot && names(inner, false, redact))
-            }
+            TokKind::String | TokKind::DollarString if depth > 0 => string_text(text, t)
+                .is_none_or(|inner| {
+                    redact.contains(&inner.to_lowercase()) || (plot && names(&inner, false, redact))
+                }),
             TokKind::Punct => {
                 match t.text(text) {
                     "(" | "[" => depth += 1,
@@ -195,15 +195,12 @@ fn with_cards(script: &str, cards: &HashMap<usize, &str>) -> String {
         return script.to_string();
     }
     let mut out = String::new();
-    let mut at = 0;
-    for raw in sql::split_statements(script) {
-        let empty = sql::strip_comments(&raw).trim().is_empty();
-        match cards.get(&at).filter(|_| !empty) {
+    for (at, raw) in sql::raw_statements(script) {
+        match at.and_then(|at| cards.get(&at)) {
             Some(text) => out.push_str(&format!("SELECT {} ::MARKDOWN", sql_string_literal(text))),
             None => out.push_str(&raw),
         }
         out.push_str("\n;\n");
-        at += usize::from(!empty);
     }
     out
 }
