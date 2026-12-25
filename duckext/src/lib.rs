@@ -193,6 +193,22 @@ unsafe extern "C" fn anofox_lint_dashboard_fn(
     })
 }
 
+/// The body of a scalar function without arguments that answers `text`.
+unsafe fn constant_fn(
+    info: duckdb_function_info,
+    input: duckdb_data_chunk,
+    output: duckdb_vector,
+    text: &str,
+) {
+    guarded(info, || {
+        let n = capi!(duckdb_data_chunk_get_size)(input).max(1);
+        for i in 0..n {
+            assign_str(output, i, text)?;
+        }
+        Ok(())
+    })
+}
+
 /// `anofox_visualization_version()`: the renderer bundle flAPI serves must
 /// have the same version.
 unsafe extern "C" fn anofox_visualization_version_fn(
@@ -200,13 +216,7 @@ unsafe extern "C" fn anofox_visualization_version_fn(
     input: duckdb_data_chunk,
     output: duckdb_vector,
 ) {
-    guarded(info, || {
-        let n = capi!(duckdb_data_chunk_get_size)(input).max(1);
-        for i in 0..n {
-            assign_str(output, i, anofox_visualization::flapi::VERSION)?;
-        }
-        Ok(())
-    })
+    constant_fn(info, input, output, anofox_visualization::flapi::VERSION)
 }
 
 /// `anofox_contract_version()` → the integration-contract version the plot
@@ -216,13 +226,8 @@ unsafe extern "C" fn anofox_contract_version_fn(
     input: duckdb_data_chunk,
     output: duckdb_vector,
 ) {
-    guarded(info, || {
-        let n = capi!(duckdb_data_chunk_get_size)(input).max(1);
-        for i in 0..n {
-            assign_str(output, i, anofox_visualization::macros::CONTRACT_VERSION)?;
-        }
-        Ok(())
-    })
+    let version = anofox_visualization::macros::CONTRACT_VERSION;
+    constant_fn(info, input, output, version)
 }
 
 /// Register `anofox_contract_version()` unless an anofox extension loaded
