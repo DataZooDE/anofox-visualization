@@ -70,7 +70,8 @@ A `SET VARIABLE x = 'south'` for an input `x` is left out: the input's own defau
 
 Errors of `dashboard --check` that show without the data are reported too. Warnings don't stop flAPI:
 `flapi/unnamed-panel` (name panels with `-- @name`, else the model sees `panel_7` and the number moves),
-`flapi/duplicate-column` and `flapi/packed-rows` (columns `redact-columns` can't match).
+`flapi/duplicate-column` and `flapi/packed-rows` (columns `redact-columns` can't match), `flapi/setup-reads-viewer`
+(when the variable's name is computed).
 
 ## What the viewer gets
 

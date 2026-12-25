@@ -2098,14 +2098,15 @@ mod alias_tests {
     fn column_labels_cover_every_role() {
         let l = column_labels(
             "SELECT employee ::CATEGORY, sum(x) AS \"Sales\" ::BARCHART, 'T' ::TITLE, \
-             DISTINCT region ::XAXIS FROM t",
+             DISTINCT region ::XAXIS, s.email ::TOOLTIP FROM t",
         );
         assert_eq!(
             l,
             vec![
                 (0, "employee".into()),
                 (1, "Sales".into()),
-                (3, "region".into())
+                (3, "region".into()),
+                (4, "email".into())
             ]
         );
         assert!(column_labels("CREATE TABLE t AS SELECT 1").is_empty());

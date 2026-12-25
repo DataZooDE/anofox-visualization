@@ -359,8 +359,9 @@ pub fn find_top_level_any<'k>(s: &str, kws: &[&'k str], from: usize) -> Option<(
         }
         let after_cast = matches!(prev, [Some(a), Some(b)]
             if a.is_punct(s, ':') && b.is_punct(s, ':') && a.end == b.start);
-        // `a IS DISTINCT FROM b` is an operator
-        let distinct = matches!(prev, [_, Some(b)] if b.is_word(s, "DISTINCT"));
+        // `a IS [NOT] DISTINCT FROM b` is an operator
+        let distinct = matches!(prev, [Some(a), Some(b)]
+            if (a.is_word(s, "IS") || a.is_word(s, "NOT")) && b.is_word(s, "DISTINCT"));
         let operator = distinct && t.is_word(s, "FROM");
         match t.kind {
             TokKind::Punct => match t.text(s) {
@@ -475,7 +476,7 @@ pub(crate) fn column_name(expr: &str) -> Option<String> {
     /// What stands before an operand, and what ends an expression: no aliases.
     const BEFORE: &[&str] = &[
         "and", "or", "not", "in", "is", "like", "ilike", "glob", "to", "when", "then", "else",
-        "from", "collate", "time",
+        "from", "collate",
     ];
     const ENDS: &[&str] = &[
         "end",
@@ -528,9 +529,10 @@ pub(crate) fn column_name(expr: &str) -> Option<String> {
     if before.is_word(expr, "as") {
         return string_text(expr, last);
     }
+    let zone = before.is_word(expr, "time") && last.is_word(expr, "zone"); // TIMESTAMP WITH …
     let value = match before.kind {
-        TokKind::Punct => punct(before, ')') || punct(before, ']'),
-        _ => !any(before, BEFORE),
+        TokKind::Punct => [')', ']', '}'].iter().any(|c| punct(before, *c)),
+        _ => !zone && !any(before, BEFORE),
     };
     let name = ident(last).filter(|_| value && !any(last, ENDS))?;
     let unit = name.to_lowercase();
@@ -629,6 +631,19 @@ mod tests {
             unterminated("SELECT 1 /* a /* b */"),
             Some(("block comment", 9))
         );
+    }
+
+    #[test]
+    fn distinct_from_is_an_operator_and_distinct_a_name() {
+        for (sql, clause) in [
+            ("SELECT a IS DISTINCT FROM b FROM t", "FROM t"),
+            ("SELECT a IS NOT DISTINCT FROM b FROM t", "FROM t"),
+            ("SELECT count(DISTINCT a) AS distinct FROM t", "FROM t"),
+            ("SELECT s.distinct FROM t s", "FROM t s"),
+        ] {
+            let at = find_top_level_keyword(sql, "FROM", 0).unwrap();
+            assert_eq!(&sql[at..], clause, "{sql}");
+        }
     }
 
     #[test]

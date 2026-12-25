@@ -310,29 +310,13 @@ pub(crate) fn rowselect_key(panels: &[Panel], at: usize) -> Vec<String> {
         {
             return Vec::new();
         }
-        let Some((start, end)) = super::main_select_list(&p.sql) else {
-            return Vec::new();
+        let skip = |i: usize| {
+            let mut roles = p.roles.iter();
+            roles.any(|(at, r)| *at == i && matches!(r, Role::Title | Role::Info))
         };
-        let skip: Vec<usize> = p
-            .roles
-            .iter()
-            .filter(|(_, r)| matches!(r, Role::Title | Role::Info))
-            .map(|(i, _)| *i)
-            .collect();
-        for (i, item) in lex::split_top_commas(&p.sql[start..end]).iter().enumerate() {
-            if skip.contains(&i) {
-                continue;
-            }
-            let item = item.trim();
-            if lex::is_star_item(item) {
-                continue;
-            }
-            let (core, alias) = lex::trailing_alias(item);
-            if let Some(name) = alias.or_else(|| lex::simple_ident(core)) {
-                return vec![name];
-            }
-        }
-        return Vec::new();
+        let items = super::select_items(&p.sql).into_iter().enumerate();
+        let mut names = items.filter_map(|(i, it)| it.name().filter(|_| !skip(i)));
+        return names.next().into_iter().collect();
     }
     Vec::new()
 }

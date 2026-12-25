@@ -146,11 +146,9 @@ fn all_findings(script: &str, built: &Built) -> Vec<Finding> {
     let mut out: Vec<Finding> = lint::check_opts(script, run, opts)
         .into_iter()
         .filter(|d| FROM_TEXT.iter().any(|c| d.code.starts_with(c)))
-        .map(|d| Finding {
-            error: d.severity == lint::Severity::Error,
-            stmt: d.stmt.checked_sub(1),
-            code: d.code,
-            message: d.message,
+        .map(|d| {
+            let error = d.severity == lint::Severity::Error;
+            Finding::new(error, d.stmt.checked_sub(1), (d.code, d.message))
         })
         .collect();
     out.extend(built.findings.iter().cloned());
@@ -496,59 +494,69 @@ fn is_table(p: &Panel) -> bool {
     p.roles.iter().any(|(_, r)| sql::keeps_columns(*r))
 }
 
-/// Is there a `UNION [ALL] BY NAME` outside of brackets?
-fn union_by_name(source: &str) -> bool {
-    let mut depth = 0;
-    let mut outside = String::new();
-    for t in lex::code_tokens(source) {
-        depth += i32::from(t.is_punct(source, '(')) - i32::from(t.is_punct(source, ')'));
-        if depth == 0 {
-            outside.push_str(&t.text(source).to_uppercase());
-            outside.push(' ');
+/// The code tokens of `sql` that are in no subquery (whose brackets stay).
+fn outside_subqueries(sql: &str) -> Vec<lex::Token> {
+    let toks = lex::code_tokens(sql);
+    let query = |t: &lex::Token| {
+        let starts = ["select", "from", "with", "values"];
+        starts.iter().any(|w| t.is_word(sql, w))
+    };
+    let mut inside = 0; // brackets open since a subquery began
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        let before = inside;
+        if t.is_punct(sql, '(') && (inside > 0 || toks.get(i + 1).is_some_and(query)) {
+            inside += 1;
+        } else if t.is_punct(sql, ')') && inside > 0 {
+            inside -= 1;
+        }
+        if before == 0 || inside == 0 {
+            out.push(*t);
         }
     }
+    out
+}
+
+/// Is there a `UNION [ALL] BY NAME` outside of subqueries?
+fn union_by_name(source: &str) -> bool {
+    let words = outside_subqueries(source);
+    let words: Vec<String> = words
+        .iter()
+        .map(|t| t.text(source).to_uppercase())
+        .collect();
+    let words = words.join(" ");
     ["", "ALL ", "DISTINCT "]
         .iter()
-        .any(|all| outside.contains(&format!("UNION {all}BY NAME ")))
+        .any(|all| words.contains(&format!("UNION {all}BY NAME ")))
 }
 
 /// May DuckDB turn `expr` into several columns, or (`#2`) name it like another?
 fn several(expr: &str) -> bool {
-    let toks = lex::code_tokens(expr);
-    let is = |i: usize, c: char| toks.get(i).is_some_and(|t| t.is_punct(expr, c));
-    let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(expr, w));
-    // brackets open since a subquery began: that is one column
-    let mut inside = 0;
-    (0..toks.len()).any(|i| {
-        let subquery = ["select", "from", "with", "values"]
-            .iter()
-            .any(|w| word(i + 1, w));
-        if is(i, '(') && (inside > 0 || subquery) {
-            inside += 1;
-        } else if is(i, ')') && inside > 0 {
-            inside -= 1;
-        }
-        let called = is(i + 1, '(')
-            && lex::simple_ident(toks[i].text(expr)).is_some_and(|n| {
-                ["unnest", "unlist", "columns"]
-                    .iter()
-                    .any(|f| n.eq_ignore_ascii_case(f))
-            });
-        inside == 0 && (called || is(i, '#'))
-    }) || lex::is_star_item(expr.trim_start_matches(['(', ' ']))
+    let toks = outside_subqueries(expr);
+    let called = |w: &[lex::Token]| {
+        let name = lex::simple_ident(w[0].text(expr)).unwrap_or_default();
+        let several = ["unnest", "unlist", "columns"];
+        w[1].is_punct(expr, '(') && several.iter().any(|f| name.eq_ignore_ascii_case(f))
+    };
+    toks.windows(2).any(called)
+        || toks.iter().any(|t| t.is_punct(expr, '#'))
+        || lex::is_star_item(expr.trim_start_matches(['(', ' ']))
 }
 
-/// May the `*` of `source` bring a second column of a name?
+/// May a `*` or the like of `source` bring a second column of a name?
 fn star_twins(source: &str) -> bool {
     let items = sql::select_items(source);
-    let stars = items.iter().filter(|it| it.is_star()).count();
+    let (stars, others): (Vec<_>, Vec<_>) = items
+        .iter()
+        .partition(|it| it.is_star() || several(&it.expr));
     let from = lex::find_top_level_keyword(source, "FROM", 0).map_or("", |at| &source[at + 4..]);
     // `FROM a, b`: a comma ahead of the clauses that have some of their own
     let tables = lex::split_top_commas(from);
     let clauses = ["SELECT", "GROUP", "ORDER", "WINDOW"];
     let comma = tables.len() > 1 && lex::find_top_level_any(&tables[0], &clauses, 0).is_none();
-    let joined = comma || lex::find_top_level_keyword(from, "JOIN", 0).is_some();
-    stars > 1 || (stars == 1 && (joined || items.iter().any(|it| it.name().is_some())))
+    let toks = outside_subqueries(source);
+    let joined = comma || toks.iter().any(|t| t.is_word(source, "JOIN"));
+    stars.len() > 1 || (stars.len() == 1 && (joined || others.iter().any(|it| it.name().is_some())))
 }
 
 /// What is worth a look on panel `p`; `renamed`: its columns that got another
@@ -576,8 +584,8 @@ fn warnings(p: &Panel, i: usize, source: &str, renamed: &[(String, String)]) -> 
     if star_twins(source) {
         warn(
             "flapi/duplicate-column",
-            "`*` may bring a second column of a name: it is sent as `<name>_1`, which `redact-columns: [<name>]` \
-             does not match. Select the columns by name, or use `* REPLACE (…)`"
+            "`*`, `unnest` or `#2` may bring a second column of a name: it is sent as `<name>_1`, which \
+             `redact-columns: [<name>]` does not match. Select the columns by name, or use `* REPLACE (…)`"
                 .into(),
         );
     }
@@ -765,10 +773,11 @@ fn input(
     }
     let idx = inputs::input_index(&p.roles);
     let cell = |r: &Map<String, Json>| r.values().nth(idx).cloned().unwrap_or(Json::Null);
-    let sets = inputs::input_defaults_with(kind, idx, inputs::default_index(&p.roles), rows);
+    let mark = inputs::default_index(&p.roles);
+    let sets = inputs::input_defaults_with(kind, idx, mark, rows);
     let choice = matches!(kind, InputKind::Dropdown | InputKind::Buttons);
     // the value the default statement sets: the marked row's, else the first
-    let mark = inputs::default_index(&p.roles).filter(|_| choice);
+    let mark = mark.filter(|_| choice);
     let marked = |r: &&Map<String, Json>| r.values().nth(mark?).map(inputs::truthy);
     let first = rows
         .iter()
@@ -881,7 +890,7 @@ fn panel(p: &Panel, name: &str, source: &str) -> PlannedPanel {
             let list: Vec<String> = columns.iter().map(|n| quote_ident(n)).collect();
             format!("SELECT * FROM ({sql_text}) AS t({})", list.join(", "))
         }
-        None => name_expressions(sql_text, p, &items),
+        None => name_expressions(sql_text, p, &items, &columns),
     };
     for (i, r) in &p.roles {
         let column = columns.get(*i).cloned();
@@ -899,11 +908,17 @@ fn panel(p: &Panel, name: &str, source: &str) -> PlannedPanel {
     (panel, own, renamed)
 }
 
-/// The SQL of a table, whose columns have the author's names, with `AS c<i>` at
+/// The SQL of a table, whose `columns` have the author's names, with an `AS` at
 /// its expressions: DuckDB would name them by their text. (If one has a name
 /// that `items` misses, this is a syntax error and not a column that
 /// redact-columns misses.)
-fn name_expressions(sql: &str, p: &Panel, items: &[sql::SelectItem]) -> String {
+fn name_expressions(sql: &str, p: &Panel, items: &[sql::SelectItem], columns: &[String]) -> String {
+    // a ::MONEY_SCALE statement has put its SELECT around the table's
+    let from = lex::find_top_level_keyword(sql, "FROM", 0).map(|at| at + "FROM (".len());
+    if let (Some(own), Some(at)) = (sql.strip_suffix(") __ms"), from) {
+        let own = name_expressions(&own[at..], p, items, columns);
+        return format!("{}{own}) __ms", &sql[..at]);
+    }
     let span = sql::select_list_spans(sql).first().copied();
     let Some((from, to)) = span.filter(|_| is_table(p)) else {
         return sql.to_string();
@@ -915,7 +930,9 @@ fn name_expressions(sql: &str, p: &Panel, items: &[sql::SelectItem]) -> String {
     let named = list.iter().zip(items).enumerate().map(|(i, (text, it))| {
         let text = text.trim();
         match it.name() {
-            None if !it.is_star() && !several(&it.expr) => format!("{text} AS c{i}"),
+            None if !it.is_star() && !several(&it.expr) => {
+                format!("{text} AS {}", quote_ident(&columns[i]))
+            }
             _ => text.to_string(),
         }
     });
@@ -934,8 +951,7 @@ fn own_columns(p: &Panel, items: &[sql::SelectItem]) -> Option<Vec<String>> {
     let scale = p
         .roles
         .iter()
-        .find(|(i, r)| *r == Role::MoneyScale && *i == items.len())
-        .is_some();
+        .any(|(i, r)| *r == Role::MoneyScale && *i == items.len());
     let n = items.len() + usize::from(scale) + usize::from(p.contract.is_some());
     let markdown = p.roles.iter().any(|(_, r)| *r == Role::Markdown);
     Some(

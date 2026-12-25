@@ -91,20 +91,29 @@ fn shared(stmt: &str) -> String {
     )
 }
 
-/// Refuses a write in brackets, as in `WITH w AS (INSERT INTO t …) SELECT …`.
+/// Refuses a write in brackets, as in `WITH w AS (INSERT INTO t …) SELECT …`:
+/// each statement that DuckDB takes there but a query.
 pub fn no_nested_write(stmt: &str) -> Result<(), String> {
     let toks = code_tokens(stmt);
     let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(stmt, w));
+    let named = |i: usize| {
+        let kind = toks.get(i).map(|t| t.kind);
+        matches!(kind, Some(TokKind::Word | TokKind::QuotedIdent))
+    };
+    let later = |i: usize, w: &str| (i..toks.len()).any(|j| word(j, w));
+    let mut depth = 0;
     let writes = (0..toks.len()).any(|i| {
-        toks[i].is_punct(stmt, '(')
-            && ((word(i + 1, "insert") && (word(i + 2, "into") || word(i + 2, "or")))
-                || (word(i + 1, "delete") && word(i + 2, "from"))
-                || (word(i + 1, "merge") && word(i + 2, "into"))
-                || (word(i + 1, "update")
-                    && toks
-                        .get(i + 2)
-                        .is_some_and(|t| matches!(t.kind, TokKind::Word | TokKind::QuotedIdent))
-                    && (i + 3..toks.len()).any(|j| word(j, "set"))))
+        let (open, close) = (toks[i].is_punct(stmt, '('), toks[i].is_punct(stmt, ')'));
+        depth += i32::from(open) - i32::from(close);
+        // (behind a `)`: one with a WITH of its own)
+        let next = i + 1;
+        depth > 0
+            && (open || close)
+            && ((word(next, "insert") && (word(next + 1, "into") || word(next + 1, "or")))
+                || (word(next, "delete") && word(next + 1, "from"))
+                || (word(next, "truncate") && named(next + 1))
+                || (word(next, "update") && named(next + 1) && later(next + 2, "set"))
+                || (word(next, "copy") && later(next + 2, "to")))
     });
     if writes {
         Err(shared(stmt))
