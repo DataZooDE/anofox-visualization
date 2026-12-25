@@ -397,14 +397,15 @@ m(row, col, value)",
     MacroSpec {
         name: "anofox_plot_diagram",
         params: &["tbl"],
-        named: &[("edges", "NULL"), ("id", "NULL"), ("mainstat", "NULL"), ("format", "NULL"), ("source", "NULL"), ("target", "NULL"), ("value", "NULL"), ("direction", "NULL"), ("style", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "800"), ("height", "400")],
-        body: contract_body!("diagram", "'edges', edges, 'id', id, 'mainstat', mainstat, 'format', format, 'source', source, 'target', target, 'value', value, 'direction', direction, 'style', style"),
+        named: &[("edges", "NULL"), ("id", "NULL"), ("mainstat", "NULL"), ("format", "NULL"), ("source", "NULL"), ("target", "NULL"), ("value", "NULL"), ("direction", "NULL"), ("style", "NULL"), ("edge_routing", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "800"), ("height", "400")],
+        body: contract_body!("diagram", "'edges', edges, 'id', id, 'mainstat', mainstat, 'format', format, 'source', source, 'target', target, 'value', value, 'direction', direction, 'style', style, 'edge_routing', edge_routing"),
         description: "A pipeline, lineage or process diagram from a `graph` table (one row per node: id, title, \
 mainstat, status, group, lane, story, x, y, sparkline, seq) and its edges := a LIST of edge STRUCTs (source, \
 target, value, label, style, status) — a subquery (SELECT list(e) FROM edges e). Grafana node-graph names; \
 producer spellings are read too (stage / label / from_stage / to_stage / count, …), or name the columns: \
 id :=, mainstat :=, source :=, target :=, value :=. format := 'compact' (default) | 'money' | \
-'percent' | 'metric' for mainstat; direction := 'LR' | 'TB'; style := the edges' default ('flow', \
+'percent' | 'metric' for mainstat; direction := 'LR' | 'TB'; edge_routing := 'straight' (default) | 'orthogonal' (right-angled edges with rounded \
+corners, labels on their longest run); style := the edges' default ('flow', \
 'flow-volume', …). Edges are as wide as their value and coloured by status; loops run back.",
         example: "SELECT anofox_plot_diagram(n, edges := [{'source': 'a', 'target': 'b', 'value': 3}]) \
 FROM (VALUES ('a', 'Load', 10), ('b', 'Clean', 8)) n(id, title, mainstat)",
