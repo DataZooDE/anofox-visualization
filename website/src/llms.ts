@@ -12,7 +12,7 @@ const ORDER = ["start/overview", "start/install", "start/first-dashboard", "gall
   "gallery/tables", "gallery/maps", "gallery/features", "gallery/statistics", "gallery/forecast", "gallery/tabular", "gallery/optimize",
   "gallery/decide", "build", "build/kpis-tables", "build/inputs", "build/layout",
   "build/model-output", "build/theming", "build/design", "build/charts", "deploy", "deploy/browser", "deploy/cli", "deploy/static-site",
-  "deploy/authoring", "deploy/locked-server", "deploy/security", "deploy/embedding", "deploy/agent", "deploy/recipes", "deploy/checklist", "integrate",
+  "deploy/authoring", "deploy/locked-server", "deploy/security", "deploy/embedding", "deploy/agent", "deploy/flapi", "deploy/recipes", "deploy/checklist", "integrate",
   "integrate/statistics", "integrate/forecast", "integrate/tabular", "integrate/optimize", "integrate/decide", "connect", "connect/files", "connect/remote", "connect/databases", "reference", "reference/roles", "releases", "releases/faq"];
 
 const clean = (body: string) =>

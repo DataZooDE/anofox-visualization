@@ -302,7 +302,9 @@ fn money_scale_statements(panels: &mut [Panel]) {
             continue;
         };
         let next = &mut panels[j];
-        if next.contract.is_some() || next.roles.iter().any(|(_, r)| *r == Role::MoneyScale) {
+        // (a tab or an input has nothing to scale)
+        let own = |r: &Role| matches!(r, Role::MoneyScale | Role::Tab | Role::Input(_));
+        if next.contract.is_some() || next.roles.iter().any(|(_, r)| own(r)) {
             continue;
         }
         // the new column goes last: after every item of the outer select list
@@ -326,17 +328,27 @@ fn money_scale_statements(panels: &mut [Panel]) {
     }
 }
 
+/// The statements of `script` with their comments, and the position of each
+/// in [`plan`] (`None`: comments only).
+pub(crate) fn raw_statements(script: &str) -> impl Iterator<Item = (Option<usize>, String)> {
+    let mut n = 0;
+    split_statements(script).into_iter().map(move |raw| {
+        let planned = !strip_comments(&raw).trim().is_empty();
+        n += usize::from(planned);
+        (planned.then(|| n - 1), raw)
+    })
+}
+
 /// Each planned statement's own text (comments stripped), in [`plan`]'s
 /// order — what the author wrote, before the role rewrite (#1081).
 pub fn source_statements(script: &str) -> Vec<String> {
-    split_statements(script)
-        .into_iter()
-        .map(|raw| {
+    raw_statements(script)
+        .filter(|(at, _)| at.is_some())
+        .map(|(_, raw)| {
             normalize_role_alias(strip_comments(&raw).trim())
                 .trim()
                 .to_string()
         })
-        .filter(|s| !s.is_empty())
         .collect()
 }
 
@@ -1093,7 +1105,7 @@ fn main_select_list(stmt: &str) -> Option<(usize, usize)> {
 /// one SELECT list across every branch (#294): locate each branch's own
 /// item-list span (`byte start, byte end`), outermost (main) branch first.
 /// For a plain query (no set operation) this is just `[main_select_list]`.
-fn select_list_spans(stmt: &str) -> Vec<(usize, usize)> {
+pub(crate) fn select_list_spans(stmt: &str) -> Vec<(usize, usize)> {
     const SET_OPS: &[&str] = &["UNION", "INTERSECT", "EXCEPT"];
     let mut spans = Vec::new();
     let mut from = 0usize;
@@ -1172,6 +1184,64 @@ fn item_role(item: &str, inputs_ok: bool) -> Option<(&str, Role)> {
         return None;
     }
     Some((expr, role))
+}
+
+/// One item of a statement's (first) select list, as the author wrote it.
+pub(crate) struct SelectItem {
+    /// The expression, without its alias, `::ROLE` cast and `DISTINCT`.
+    pub expr: String,
+    /// Its explicit `AS alias`.
+    pub alias: Option<String>,
+    /// The `::ROLE` it carries, canonical.
+    pub role: Option<Role>,
+}
+
+impl SelectItem {
+    /// The column's name: the alias, else that of the column it selects.
+    pub fn name(&self) -> Option<String> {
+        let alias = self.alias.clone();
+        alias.or_else(|| lex::column_name(&self.expr).filter(|_| !self.is_star()))
+    }
+
+    pub fn is_star(&self) -> bool {
+        lex::is_star_item(&self.expr)
+    }
+}
+
+/// The items of `stmt`'s first select list (see [`rewrite`] for which casts
+/// are roles); empty for a statement that has none.
+pub(crate) fn select_items(stmt: &str) -> Vec<SelectItem> {
+    let stmt = &*normalize_role_alias(stmt);
+    if !is_query_statement(stmt) {
+        return Vec::new();
+    }
+    let Some(&(s, e)) = select_list_spans(stmt).first() else {
+        return Vec::new();
+    };
+    let split = split_top_commas(&stmt[s..e]);
+    let unambiguous: Vec<Role> = split
+        .iter()
+        .filter_map(|it| lex::trailing_cast(it.trim()))
+        .filter(|(_, tok)| !is_sql_type_token(tok))
+        .filter_map(|(_, tok)| parse_role(tok))
+        .collect();
+    let ok = inputs_ok(&unambiguous);
+    split
+        .iter()
+        .map(|it| {
+            let it = it.trim();
+            let (rest, role) = match item_role(it, ok) {
+                Some((rest, role)) => (rest, Some(role)),
+                None => (it, None),
+            };
+            let (core, alias) = trailing_alias(rest);
+            SelectItem {
+                expr: strip_leading_distinct(core.trim()).trim().to_string(),
+                alias,
+                role,
+            }
+        })
+        .collect()
 }
 
 /// The raw text of the expression behind role `want` in `stmt`'s select
@@ -1632,15 +1702,22 @@ fn order_by_aliases(tail: &str, aliases: &[Option<String>], rewritten: &str) -> 
     changed.then(|| format!("{} {} {}", &tail[..start], items.join(", "), &tail[end..]))
 }
 
-/// Strip a leading `DISTINCT` keyword (as DuckDB itself ignores it when
-/// naming the column): `"DISTINCT channel"` → `"channel"`. Anything else is
-/// returned unchanged.
+/// Strip a leading `DISTINCT`, `DISTINCT ON (…)` or `ALL` (as DuckDB itself
+/// ignores it when naming the column): `"DISTINCT channel"` → `"channel"`.
+/// Anything else is returned unchanged.
 fn strip_leading_distinct(expr: &str) -> &str {
-    let toks = lex::tokenize(expr);
-    match toks.iter().find(|t| !t.is_trivia()) {
-        Some(t) if t.is_word(expr, "DISTINCT") => expr[t.end..].trim_start(),
-        _ => expr,
-    }
+    let toks = lex::code_tokens(expr);
+    let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.is_word(expr, w));
+    let mut depth = 0;
+    let end = match (word(0, "DISTINCT"), word(1, "ON")) {
+        (true, true) => toks.iter().find(|t| {
+            depth += i32::from(t.is_punct(expr, '(')) - i32::from(t.is_punct(expr, ')'));
+            t.is_punct(expr, ')') && depth == 0
+        }),
+        (true, false) => toks.first(),
+        _ => toks.first().filter(|_| word(0, "ALL")),
+    };
+    end.map_or(expr, |t| expr[t.end..].trim_start())
 }
 
 /// Do the SQL-type tokens (DATE/TEXT/…) read as input roles in a list
@@ -1666,32 +1743,28 @@ fn inputs_ok(unambiguous: &[Role]) -> bool {
 /// covers every role (`::TABLE`, `::CATEGORY`, `::LINK`, …): Ask's masking
 /// reads column names (#195).
 pub fn column_labels(stmt: &str) -> Vec<(usize, String)> {
-    let stmt = &*normalize_role_alias(stmt);
-    if !is_query_statement(stmt) {
-        return Vec::new();
-    }
-    let Some(&(s, e)) = select_list_spans(stmt).first() else {
-        return Vec::new();
-    };
-    let split = split_top_commas(&stmt[s..e]);
-    let unambiguous: Vec<Role> = split
-        .iter()
-        .filter_map(|it| lex::trailing_cast(it.trim()))
-        .filter(|(_, tok)| !is_sql_type_token(tok))
-        .filter_map(|(_, tok)| parse_role(tok))
-        .collect();
-    let ok = inputs_ok(&unambiguous);
-    split
-        .iter()
+    select_items(stmt)
+        .into_iter()
         .enumerate()
-        .filter_map(|(i, it)| {
-            let (expr, _) = item_role(it.trim(), ok)?;
-            let (core, alias) = trailing_alias(expr);
-            alias
-                .or_else(|| lex::simple_ident(strip_leading_distinct(core)))
-                .map(|n| (i, n))
-        })
+        .filter(|(_, it)| it.role.is_some())
+        .filter_map(|(i, it)| Some((i, it.name()?)))
         .collect()
+}
+
+/// ::TABLE, ::DATERANGE and ::DOWNLOAD_* keep every column and its name — the
+/// whole result is the payload; [`rewrite`] strips only the casts.
+pub(crate) fn keeps_columns(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Table
+            | Role::Record
+            | Role::PagedTable
+            | Role::Input(InputKind::DateRange)
+            | Role::DiagramPalette
+            | Role::DiagramCheck
+            | Role::Input(InputKind::Form)
+            | Role::Download(_)
+    )
 }
 
 /// Rewrite one SELECT list's items (`<expr>::ROLE` → `<expr> AS c{i}`, same
@@ -1710,22 +1783,7 @@ fn rewrite_list(list: &str) -> Rewritten {
         .collect();
     let inputs_ok = inputs_ok(&unambiguous);
 
-    // ::TABLE, ::DATERANGE and ::DOWNLOAD_* keep every column and its name — the
-    // whole result is the payload; strip only the casts.
-    let keep_intact = |r: Role| {
-        matches!(
-            r,
-            Role::Table
-                | Role::Record
-                | Role::PagedTable
-                | Role::Input(InputKind::DateRange)
-                | Role::DiagramPalette
-                | Role::DiagramCheck
-                | Role::Input(InputKind::Form)
-                | Role::Download(_)
-        )
-    };
-    let intact = unambiguous.iter().copied().find(|r| keep_intact(*r));
+    let intact = unambiguous.iter().copied().find(|r| keeps_columns(*r));
     if let Some(role) = intact {
         // Keep every column and its name; strip the recognised (unambiguous)
         // role casts — real casts like `name::TEXT` stay. A ::TITLE column is
@@ -1991,7 +2049,7 @@ fn rewrite_list(list: &str) -> Rewritten {
             items.push(rewritten);
             continue;
         }
-        if lex::is_star_item(item) {
+        if lex::is_star_item(strip_leading_distinct(item)) {
             items.push(item.to_string()); // `*`, `t.*`, COLUMNS(…) expand in place
         } else if let Some(name) = markdown
             .then(|| {
@@ -2040,14 +2098,15 @@ mod alias_tests {
     fn column_labels_cover_every_role() {
         let l = column_labels(
             "SELECT employee ::CATEGORY, sum(x) AS \"Sales\" ::BARCHART, 'T' ::TITLE, \
-             DISTINCT region ::XAXIS FROM t",
+             DISTINCT region ::XAXIS, s.email ::TOOLTIP FROM t",
         );
         assert_eq!(
             l,
             vec![
                 (0, "employee".into()),
                 (1, "Sales".into()),
-                (3, "region".into())
+                (3, "region".into()),
+                (4, "email".into())
             ]
         );
         assert!(column_labels("CREATE TABLE t AS SELECT 1").is_empty());

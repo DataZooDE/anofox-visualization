@@ -905,7 +905,8 @@ where
             }
             // #1582: a query without a role — its rows go nowhere (a mistyped
             // role is already reported as `unknown-cast`)
-            if sql::is_undrawn_query(&p.sql)
+            if p.roles.is_empty()
+                && sql::is_undrawn_query(&p.sql)
                 && !has_role_cast(&p.sql)
                 && raws.get(i).is_none_or(|r| unknown_casts(r).is_empty())
             {
