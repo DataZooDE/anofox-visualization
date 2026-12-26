@@ -8,7 +8,8 @@
 //! `::UPSTREAM` (an id or a list of ids feeding the row's node) and/or
 //! `::EDGES` (a list of structs `{from, to [, value, label, style]}`, usually a
 //! scalar subquery — `source`/`target` are accepted for `from`/`to`).
-//! `::DIRECTION` picks `'LR'` (default) or `'TB'`.
+//! `::DIRECTION` picks `'LR'` (default) or `'TB'`; `::EDGE_ROUTING`
+//! `'orthogonal'` runs the edges at right angles (`routing`).
 //!
 //! The layout and the drawing are ggplot-rs's (`graph_layout::layered`,
 //! `graph::draw`; #1153): a deterministic layered (Sugiyama) layout, ties
@@ -21,11 +22,12 @@ use crate::format::{escape_xml as esc, format_number_l, Locale};
 use crate::theme::hex;
 use crate::thresholds::{Rules, Status};
 use crate::{key_text, svg_open, with_root_attr, Column, MetricFmt, Place, RenderOptions, Role};
-use ggplot_rs::prelude::Value;
+use ggplot_rs::prelude::{Aes, GGPlot, GeomRect, GeomText, Value};
 use serde_json::Value as J;
 
 mod density;
 mod policy;
+mod routing;
 pub use density::Density;
 
 /// At most this many nodes are drawn (the first ones in row order).
@@ -227,6 +229,8 @@ pub struct Diagram {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub dir: Dir,
+    /// `'orthogonal'::EDGE_ROUTING`: edges run horizontally and vertically.
+    pub orthogonal: bool,
     /// Swimlane names (`::LANE`), in first-appearance order.
     pub lanes: Vec<String>,
     /// Every node has `::XAXIS` and `::YAXIS`: drawn where it is placed.
@@ -654,6 +658,20 @@ impl Diagram {
                 }
             },
         };
+        let orthogonal = match first_text(Role::EdgeRouting) {
+            None => false,
+            Some(r) => match r.to_ascii_lowercase().as_str() {
+                "straight" => false,
+                "orthogonal" => true,
+                _ => {
+                    problem(
+                        "diagram/bad-routing",
+                        format!("::EDGE_ROUTING `{r}` is not 'straight' or 'orthogonal' — drawn straight"),
+                    );
+                    false
+                }
+            },
+        };
         let rules = match first_text(Role::Thresholds).map(|s| Rules::parse(&s)) {
             Some(Ok(r)) => Some(r),
             _ => None, // a malformed rule set is reported by the thresholds lint
@@ -1060,6 +1078,7 @@ impl Diagram {
             nodes,
             edges,
             dir,
+            orthogonal,
             lanes,
             explicit,
             animate,
@@ -1210,6 +1229,8 @@ fn quoted(v: &[String]) -> String {
 struct Placed {
     g: ggplot_rs::graph_layout::GraphLayout,
     lines: Vec<Vec<String>>,
+    /// Where a right-angled edge's label goes.
+    labels: Vec<Option<(f64, f64)>>,
 }
 
 impl std::ops::Deref for Placed {
@@ -1305,7 +1326,7 @@ fn layout(d: &Diagram) -> Placed {
         lanes: d.lanes.len(),
         ..Default::default()
     };
-    let g = if d.factor_graph() {
+    let mut g = if d.factor_graph() {
         // #1151: a factor graph's layers as straight bands (a chain on one
         // row, a branch dropping into its band)
         let banded = gl::BandedParams {
@@ -1322,10 +1343,139 @@ fn layout(d: &Diagram) -> Placed {
     } else {
         gl::layered(&nodes, &edges, &params)
     };
+    let mut labels = Vec::new();
+    // a factor graph keeps its own bus routing
+    if d.orthogonal && !d.factor_graph() {
+        labels = orthogonalize(d, &mut g);
+    }
     Placed {
         g,
         lines: boxes.into_iter().map(|b| b.lines).collect(),
+        labels,
     }
+}
+
+/// `g`'s edges replaced by right-angled ones with rounded corners, and where
+/// each edge label goes. The drawing's own label placement is switched off
+/// (`routed`); [`draw_labels`] sets them.
+fn orthogonalize(
+    d: &Diagram,
+    g: &mut ggplot_rs::graph_layout::GraphLayout,
+) -> Vec<Option<(f64, f64)>> {
+    let ends: Vec<(usize, usize)> = d.edges.iter().map(|e| (e.from, e.to)).collect();
+    let widths: Vec<Option<f64>> = d
+        .edges
+        .iter()
+        .map(|e| e.label.as_deref().map(ggplot_rs::graph::edge_label_width))
+        .collect();
+    let routes = routing::route(g, &ends, &widths, d.dir == Dir::LR, d.explicit);
+    let sizes: Vec<_> = d
+        .edges
+        .iter()
+        .map(|e| e.label.as_deref().map(label_size))
+        .collect();
+    // a short edge's label prefers its roomier end, a longer one's its
+    // longest run
+    let sides: Vec<_> = routing::label_at_source(&ends)
+        .into_iter()
+        .zip(&ends)
+        .map(|(side, &(u, v))| (g.nodes[u].layer.abs_diff(g.nodes[v].layer) == 1).then_some(side))
+        .collect();
+    let at = routing::place_labels(&routes, &sizes, &sides, &g.nodes);
+    g.edges = routes
+        .iter()
+        .map(|r| routing::rounded(r, routing::RADIUS))
+        .collect();
+    for (k, l) in at.iter().enumerate() {
+        g.routed[k] = l.is_some();
+    }
+    at
+}
+
+/// The card behind an edge label (11 px lines).
+fn label_size(label: &str) -> (f64, f64) {
+    let lines = label.split('\n').count() as f64;
+    (
+        ggplot_rs::graph::edge_label_width(label) + 6.0,
+        lines * 11.0 * 1.2 + 3.0,
+    )
+}
+
+/// The labels of right-angled edges, each on its placed spot: the same marks
+/// (card and text, classes and `data-*`) the straight drawing makes.
+fn draw_labels(d: &Diagram, p: &Placed, mut plot: GGPlot, o: &RenderOptions) -> GGPlot {
+    let h = p.h.ceil().max(1.0);
+    let (mut x, mut y, mut x0, mut x1, mut y0, mut y1) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let (mut text, mut from, mut to) = (Vec::new(), Vec::new(), Vec::new());
+    for (e, at) in d.edges.iter().zip(&p.labels) {
+        let (Some(label), Some((cx, cy))) = (&e.label, at) else {
+            continue;
+        };
+        let (w, lh) = label_size(label);
+        x.push(Value::Float(*cx));
+        y.push(Value::Float(h - cy));
+        x0.push(Value::Float(cx - w / 2.0));
+        x1.push(Value::Float(cx + w / 2.0));
+        y0.push(Value::Float(h - cy - lh / 2.0));
+        y1.push(Value::Float(h - cy + lh / 2.0));
+        text.push(Value::Str(label.clone()));
+        from.push(Value::Str(d.nodes[e.from].id.clone()));
+        to.push(Value::Str(d.nodes[e.to].id.clone()));
+    }
+    if x.is_empty() {
+        return plot;
+    }
+    let inert = [("pointer-events", "none"), ("aria-hidden", "true")];
+    let col = |n: &str, v: Vec<Value>| (n.to_string(), v);
+    plot = plot
+        .geom_rect_with(
+            GeomRect {
+                fill: o.theme.colors.card,
+                alpha: 1.0,
+                line_width: 0.0,
+                ..Default::default()
+            }
+            .with_radius(3.0),
+        )
+        .layer_data(vec![
+            col("x0", x0),
+            col("x1", x1),
+            col("y0", y0),
+            col("y1", y1),
+        ])
+        .layer_aes(Aes::new().xmin("x0").xmax("x1").ymin("y0").ymax("y1"))
+        .decorative()
+        .layer_svg_attrs(inert)
+        .layer_svg_attrs([("class", "dp-edge-label-box")]);
+    plot.geom_text_with(GeomText {
+        size: 11.0,
+        color: o.theme.colors.muted,
+        ..Default::default()
+    })
+    .layer_data(vec![
+        col("x", x),
+        col("y", y),
+        col("label", text),
+        col("from", from),
+        col("to", to),
+    ])
+    .layer_aes(
+        Aes::new()
+            .x("x")
+            .y("y")
+            .label("label")
+            .data_attr("from", "from")
+            .data_attr("to", "to"),
+    )
+    .layer_svg_attrs(inert)
+    .layer_svg_attrs([("class", "dp-edge-label")])
 }
 
 /// An edge as read, before its ids are resolved.
@@ -2377,7 +2527,7 @@ fn draw(d: &Diagram, p: &Placed, pw: u32, ph: u32, o: &RenderOptions) -> String 
         style.glyph_ink = Some(f.line);
         style.math_font = Some(MATH_FONT.to_string());
     }
-    graph::draw(
+    let plot = graph::draw(
         &p.g,
         &d.lanes,
         &[],
@@ -2385,9 +2535,10 @@ fn draw(d: &Diagram, p: &Placed, pw: u32, ph: u32, o: &RenderOptions) -> String 
         &edges,
         &style,
         crate::void_theme(o),
-    )
-    .render_svg_native_at(0.0, 0.0, pw, ph)
-    .unwrap_or_default()
+    );
+    draw_labels(d, p, plot, o)
+        .render_svg_native_at(0.0, 0.0, pw, ph)
+        .unwrap_or_default()
 }
 
 /// Render the diagram as a whole `<svg>` (or a nested fragment at `place`)
@@ -3737,5 +3888,108 @@ mod tests {
         assert!(class("build>step").ends_with(" dp-flow dp-dots flow-speed-5"));
         assert!(!svg.contains("animation-duration"));
         assert_eq!(speed_class(0.5, 1.0), "flow-speed-2");
+    }
+
+    /// The points of each `<polyline data-edge>`, by edge.
+    fn edge_points(svg: &str) -> Vec<(String, Vec<(f64, f64)>)> {
+        let doc = roxmltree::Document::parse(svg).expect("well-formed");
+        doc.descendants()
+            .filter(|n| n.has_tag_name("polyline") && n.attribute("data-edge").is_some())
+            .map(|n| {
+                let pts = n
+                    .attribute("points")
+                    .unwrap()
+                    .split_whitespace()
+                    .map(|p| {
+                        let (x, y) = p.split_once(',').unwrap();
+                        (x.parse().unwrap(), y.parse().unwrap())
+                    })
+                    .collect();
+                (n.attribute("data-edge").unwrap().to_string(), pts)
+            })
+            .collect()
+    }
+
+    /// The share of the drawn length that is neither horizontal nor vertical.
+    fn slanted(svg: &str) -> f64 {
+        let (mut all, mut off) = (0.0, 0.0);
+        for (_, pts) in edge_points(svg) {
+            for w in pts.windows(2) {
+                let (dx, dy) = ((w[1].0 - w[0].0).abs(), (w[1].1 - w[0].1).abs());
+                all += dx.hypot(dy);
+                if dx > 0.05 && dy > 0.05 {
+                    off += dx.hypot(dy);
+                }
+            }
+        }
+        off / all
+    }
+
+    #[test]
+    fn edge_routing_orthogonal_turns_at_right_angles_and_keeps_the_marks() {
+        let mut cols = pipeline();
+        cols.push(Column::new(
+            "c4",
+            Role::Edges,
+            vec![s(r#"[{"from":"ingest","to":"build","value":5400,"label":"5.4K orders","status":"delayed","style":"flow"}]"#)]
+                .into_iter()
+                .chain((1..7).map(|_| Value::Na))
+                .collect(),
+        ));
+        let straight = render_with(&cols, 900, 320, &RenderOptions::default()).unwrap();
+        cols.push(Column::new(
+            "c9",
+            Role::EdgeRouting,
+            vec![s("orthogonal"); 7],
+        ));
+        for dir in ["LR", "TB"] {
+            let mut cols = cols.clone();
+            cols.push(Column::new("cd", Role::Direction, vec![s(dir); 7]));
+            let svg = render_with(&cols, 900, 500, &RenderOptions::default()).unwrap();
+            let edges = edge_points(&svg);
+            assert_eq!(edges.len(), 8, "{dir}");
+            // only the rounded corners (radius 6) are off the two axes
+            assert!(slanted(&svg) < 0.15, "{dir}: {}", slanted(&svg));
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let edge = doc
+                .descendants()
+                .find(|n| n.attribute("data-edge") == Some("ingest>build"))
+                .unwrap();
+            assert_eq!(edge.attribute("data-status"), Some("warn"));
+            assert!(edge.attribute("class").unwrap().contains("dp-flow"));
+            assert!(edge.children().any(|c| c.has_tag_name("title")));
+            // one label, its own halo, tagged with its ends
+            let labels: Vec<_> = doc
+                .descendants()
+                .filter(|n| n.text() == Some("5.4K orders") && n.is_text())
+                .collect();
+            assert_eq!(labels.len(), 1, "{dir}");
+            assert!(svg.contains("dp-edge-label-box"), "{dir}");
+            let text = labels[0].parent().unwrap();
+            assert!(
+                text.ancestors()
+                    .any(|a| a.attribute("data-from") == Some("ingest"))
+                    || text.attribute("data-from") == Some("ingest"),
+                "{dir}"
+            );
+        }
+        assert!(slanted(&straight) > 0.15, "{}", slanted(&straight));
+    }
+
+    #[test]
+    fn edge_routing_is_straight_by_default_and_reports_an_unknown_word() {
+        let cols = pipeline();
+        let plain = render_with(&cols, 900, 320, &RenderOptions::default()).unwrap();
+        let mut named = cols.clone();
+        named.push(Column::new("c9", Role::EdgeRouting, vec![s("straight"); 7]));
+        assert_eq!(
+            plain,
+            render_with(&named, 900, 320, &RenderOptions::default()).unwrap()
+        );
+        let mut bad = cols;
+        bad.push(Column::new("c9", Role::EdgeRouting, vec![s("curvy"); 7]));
+        let d = Diagram::from_columns(&bad, &Locale::default()).unwrap();
+        assert!(!d.orthogonal);
+        assert_eq!(d.problems[0].code, "diagram/bad-routing");
     }
 }

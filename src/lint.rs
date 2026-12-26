@@ -51,7 +51,7 @@ pub struct Diagnostic {
     /// `animate/reveal-no-xline` | `linestyle/unknown` | `story/bad-by` |
     /// `transition/unknown` | `hover-focus/unknown` | `points/unknown` (warnings) | `diagram/null-id` |
     /// `diagram/duplicate-node` | `diagram/unknown-node` | `diagram/bad-edges` |
-    /// `diagram/bad-style` | `diagram/bad-direction` | `diagram/too-large`
+    /// `diagram/bad-style` | `diagram/bad-direction` | `diagram/bad-routing` | `diagram/too-large`
     /// (warnings) | `box/missing` (error: a box from statistics without
     /// ::Q1 / ::MEDIAN / ::Q3, unpaired whiskers, no ::XAXIS, or beside a chart
     /// measure) | `box/unordered` | `box/null` (warnings) |
@@ -8069,6 +8069,7 @@ fn role_ignored_diags(roles: &[(usize, Role)], rows: &[Map<String, Value>]) -> V
         ignored(Role::GaugeColors, "on a chart it maps ::CATEGORY levels (or the series several measure columns name) to colours ('below:bad; above:#9aa3af'); add the ::CATEGORY column");
     }
     ignored(Role::Direction, "it lays out a ::DIAGRAM");
+    ignored(Role::EdgeRouting, "it routes a ::DIAGRAM's edges");
     if !matches!(kind, Waterfall) {
         ignored(
             Role::LowerGood,
