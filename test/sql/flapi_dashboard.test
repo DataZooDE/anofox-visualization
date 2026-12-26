@@ -1,0 +1,138 @@
+# name: test/sql/flapi_dashboard.test
+# description: The functions flAPI calls to serve a dashboard (#1576, #1577)
+# group: [anofox_visualization]
+
+require anofox_visualization
+
+require json
+
+statement ok
+LOAD anofox_visualization
+
+# The renderer bundle's manifest.json must name the same version.
+query I
+SELECT regexp_full_match(anofox_visualization_version(), '20[0-9]{2}\.[0-9]+\.[0-9]+');
+----
+true
+
+# flAPI prepares each call with one parameter.
+statement ok
+PREPARE plan AS SELECT anofox_plan_dashboard(?) AS p;
+
+statement ok
+PREPARE lint AS SELECT anofox_lint_dashboard(?) AS l;
+
+statement ok
+CREATE TEMP TABLE plans AS SELECT anofox_plan_dashboard('
+-- @name by_region
+SELECT region::XAXIS, amount::BARCHART FROM (VALUES (''EU'', 1), (''US'', 2)) t(region, amount);
+SELECT v AS strategy ::BUTTONS FROM (VALUES (''a''), (''b'')) t(v);
+') AS p;
+
+query TTT
+SELECT p->>'$.version', p->>'$.tabs[0].panels[0].name', p->>'$.vars[0].default' FROM plans;
+----
+1	by_region	a
+
+# clean: NULL; a finding: a JSON array
+query I
+EXECUTE lint('-- @name a
+SELECT 1::METRIC;');
+----
+NULL
+
+query TT
+SELECT l->>'$[0].severity', l->>'$[0].panel'
+FROM (SELECT anofox_lint_dashboard('SELECT 1::METRIC;') AS l);
+----
+warning	panel_1
+
+query II
+SELECT anofox_plan_dashboard(NULL), anofox_lint_dashboard(NULL);
+----
+NULL	NULL
+
+# what flAPI can't serve isn't planned
+statement error
+EXECUTE plan('CREATE TABLE t AS SELECT 1 AS region; SELECT region ::DROPDOWN FROM t;');
+----
+the input `region` takes its values from a query
+
+# a script per row, not one answer for all
+query I
+SELECT count(DISTINCT anofox_plan_dashboard('SELECT ' || i || '::METRIC;')) FROM range(5) r(i);
+----
+5
+
+# The fallback where the host blocks WebAssembly (#1578): flAPI calls it with
+# the script, the tab and the view, after it ran the setup on its connection.
+statement ok
+CREATE TABLE scripts AS SELECT '
+CREATE TABLE sales AS SELECT * FROM (VALUES (''EU'', 10, 777111), (''US'', 20, 777222)) t(region, amount, margin);
+SELECT v AS region ::DROPDOWN FROM (VALUES (''EU''), (''US'')) t(v);
+SELECT ''Overview''::TAB;
+-- @name chosen
+SELECT sum(amount)::METRIC, ''Chosen: '' || getvariable(''region'')::LABEL FROM sales WHERE region = getvariable(''region'');
+-- @name margins
+SELECT margin::METRIC, ''Margin of '' || region::LABEL FROM sales LIMIT 1;
+' AS s;
+
+statement ok
+PREPARE svg AS SELECT anofox_render_dashboard_svg((SELECT s FROM scripts), ?, ?) AS svg;
+
+# The viewer's choice, not the input's default
+query II
+SELECT svg LIKE '<svg%' AND svg LIKE '%region = US%', svg LIKE '%777111%'
+FROM (SELECT anofox_render_dashboard_svg(s, 'overview', '{"vars": {"region": "US"}, "redact": []}') AS svg FROM scripts);
+----
+true	false
+
+query I
+SELECT regexp_replace(anofox_render_dashboard_svg(s, 'overview', '{"vars": {}, "redact": []}'), '[^0-9]', '', 'g') LIKE '%777111%' FROM scripts;
+----
+true
+
+query II
+SELECT regexp_replace(svg, '[^0-9]', '', 'g') LIKE '%777111%', svg LIKE '%not shown to you%'
+FROM (SELECT anofox_render_dashboard_svg(s, 'overview', '{"vars": {}, "redact": ["margin"]}') AS svg FROM scripts);
+----
+false	true
+
+# Its tables and variables stay in the call
+statement error
+SELECT * FROM sales;
+----
+does not exist
+
+query I
+SELECT getvariable('region');
+----
+NULL
+
+# An older flAPI doesn't say what it redacts
+statement error
+EXECUTE svg('overview', '{"vars": {}}');
+----
+redact
+
+query I
+SELECT anofox_render_dashboard_svg(s, NULL, '{}') FROM scripts;
+----
+NULL
+
+# A whole dashboard, every tab but the ones of tables only
+query I
+SELECT bool_and(svg LIKE '<svg%' AND svg NOT LIKE '%could not be loaded%' AND octet_length(encode(svg)) < 2097152)
+FROM (SELECT anofox_render_dashboard_svg(content, tab->>'$.id', '{"vars": {}, "redact": []}') AS svg
+      FROM read_text('tests/fixtures/flapi/carrier-decision.sql'),
+           LATERAL (SELECT unnest((anofox_plan_dashboard(content)::JSON->'$.tabs[*]')) AS tab));
+----
+true
+
+# Many calls at once stay apart
+query II
+SELECT count(*), count(DISTINCT svg) FROM (
+  SELECT anofox_render_dashboard_svg('CREATE TABLE t AS SELECT ' || i || ' AS n; -- @name a
+SELECT n::METRIC, ''n'' || n ::LABEL FROM t;', 'main', '{"vars": {}, "redact": []}') AS svg FROM range(5000) r(i) WHERE i % 250 = 0);
+----
+20	20

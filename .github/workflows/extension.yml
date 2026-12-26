@@ -154,6 +154,11 @@ jobs:
         if: matrix.platform == 'linux_amd64'
         run: scripts/release/build-web.sh
 
+      # #1579: what flAPI serves to MCP hosts; also platform-independent.
+      - name: Package the renderer bundle for flAPI
+        if: matrix.platform == 'linux_amd64'
+        run: scripts/release/build-flapi.sh
+
       # #1389: the agent skills of this release (and a version check).
       - name: Package the skills
         if: matrix.platform == 'linux_amd64'

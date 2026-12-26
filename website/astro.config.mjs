@@ -124,6 +124,7 @@ export default defineConfig({
           { label: "Login and row policies", slug: "deploy/security", badge: { text: "Locked server", variant: "tip" } },
           { label: "Embedding in your app", slug: "deploy/embedding", badge: { text: "Locked server", variant: "tip" } },
           { label: "Agents and MCP", slug: "deploy/agent", badge: { text: "Locked server", variant: "tip" } },
+          { label: "In Claude or ChatGPT (flAPI)", slug: "deploy/flapi", badge: { text: "Extension", variant: "note" } },
           { label: "Platform recipes", slug: "deploy/recipes" },
           { label: "Checklist", slug: "deploy/checklist" },
         ] },

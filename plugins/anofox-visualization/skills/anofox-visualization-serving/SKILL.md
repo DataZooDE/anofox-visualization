@@ -33,6 +33,8 @@ user-invocable: false
 
 Rule of thumb: explore your own data → authoring; hand a dashboard to others → A (interactive) or B (no data API at all). Never expose authoring beyond loopback.
 
+**In an MCP host (Claude, ChatGPT):** [flAPI](https://flapi.io) serves the dashboard as an MCP App, with this extension (also the community build) and the release's `anofox-visualization-flapi-v<version>.tar.gz` of the same version as `dashboards.ui-assets-dir`. `SELECT anofox_lint_dashboard(script)` lists what flAPI can't serve (`NULL`: nothing): inputs need constant options and one value (`::DROPDOWN`, `::BUTTONS`), setup that reads an input must be a view or macro, `-- @load` goes to the connection's `init`; name panels with `-- @name`. Guide: `docs/flapi.md`.
+
 ## Functions (extension)
 
 | Function | Behaviour |

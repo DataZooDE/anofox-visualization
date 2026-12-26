@@ -5646,6 +5646,12 @@ For the full trust model, the static-render alternative (`serve` bin), and
 deployment (reverse proxy, TLS, auth), see
 [`secure-serving.md`](secure-serving.md).
 
+### e) In an MCP host, through flAPI
+
+[flAPI](https://github.com/DataZooDE/flapi) shows a dashboard inside Claude or ChatGPT as an MCP App: see
+[flapi.md](flapi.md) for the setup, what such a dashboard may use, and `anofox_lint_dashboard`,
+`anofox_plan_dashboard`, `anofox_render_dashboard_svg` and `anofox_visualization_version`.
+
 ### Telemetry of the anofox extensions
 
 anofox-visualization sends nothing. The anofox extensions whose results it
