@@ -13,6 +13,7 @@ use anofox_visualization::sql;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 type Rows = Vec<serde_json::Map<String, serde_json::Value>>;
 
@@ -50,13 +51,40 @@ fn lint_step_matches_the_native_lint() {
     if Command::new("duckdb").arg("-version").output().is_err() {
         return common::skip_without("duckdb", "lint_step_matches_the_native_lint");
     }
+    // The scripts don't depend on each other: a few workers take them in turn
+    // (one after another, this was half of the CI job's time, #1611).
+    let scripts = scripts();
+    let next = AtomicUsize::new(0);
+    let seen_input_steps = AtomicBool::new(false);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                while let Some(path) = scripts.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if both_lints_agree(path) {
+                        seen_input_steps.store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    assert!(
+        seen_input_steps.into_inner(),
+        "the inputs-chain fixture was not linted"
+    );
+}
+
+/// Lints one script both ways in every mode; true for the fixture that needs
+/// a step per input.
+fn both_lints_agree(path: &Path) -> bool {
     let mut seen_input_steps = false;
-    for path in scripts() {
+    {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let script = std::fs::read_to_string(&path).unwrap();
+        let script = std::fs::read_to_string(path).unwrap();
         // Every answer, so each query runs once (the queries are the same
         // with and without the design pass).
         let mut cache: HashMap<String, Result<Rows, String>> = HashMap::new();
+        let mut design_answers = None;
         for (design, strict) in [(true, false), (true, true), (false, false)] {
             let native = lint::check_opts(
                 &script,
@@ -81,11 +109,17 @@ fn lint_step_matches_the_native_lint() {
             let want: Vec<serde_json::Value> = native.iter().map(|d| d.to_json()).collect();
 
             let opts = serde_json::json!({ "design": design, "strict": strict }).to_string();
-            let mut known = serde_json::Map::new();
+            // `strict` only decides `ok`, never which queries are asked: that
+            // mode starts from the answers the same design pass just gathered.
+            let mut known = if strict {
+                design_answers.take().unwrap()
+            } else {
+                serde_json::Map::new()
+            };
             let mut steps = 0;
             let got = loop {
                 steps += 1;
-                assert!(steps <= 20, "{name}: lint_step did not settle");
+                assert!(steps <= 40, "{name}: lint_step did not settle");
                 let r: serde_json::Value = serde_json::from_str(&lint::step_json(
                     &script,
                     &serde_json::Value::Object(known.clone()).to_string(),
@@ -101,7 +135,10 @@ fn lint_step_matches_the_native_lint() {
                 for q in need {
                     let q = q.as_str().unwrap();
                     assert!(!known.contains_key(q), "{name}: asked again for {q}");
-                    let answer = cache.get(q).cloned().unwrap_or_else(|| duckdb(q));
+                    let answer = cache
+                        .entry(q.to_string())
+                        .or_insert_with(|| duckdb(q))
+                        .clone();
                     let v = match answer {
                         Ok(rows) => {
                             serde_json::json!({ "rows": serde_json::to_string(&rows).unwrap() })
@@ -111,6 +148,10 @@ fn lint_step_matches_the_native_lint() {
                     known.insert(q.to_string(), v);
                 }
             };
+            assert!(!strict || steps == 1, "{name}: strict asked for more");
+            if design && !strict {
+                design_answers = Some(known);
+            }
             assert_eq!(
                 got["diagnostics"].as_array().unwrap(),
                 &want,
@@ -145,7 +186,7 @@ fn lint_step_matches_the_native_lint() {
                     i + 1
                 );
             }
-            if name == "inputs-chain.sql" {
+            if name == "inputs-chain.sql" && !strict {
                 // Its second input and its panels read the first input's
                 // default: one step to learn each default, one to finish.
                 assert!(steps >= 3, "{name}: {steps} steps");
@@ -153,7 +194,7 @@ fn lint_step_matches_the_native_lint() {
             }
         }
     }
-    assert!(seen_input_steps, "the inputs-chain fixture was not linted");
+    seen_input_steps
 }
 
 #[test]
@@ -172,4 +213,46 @@ fn lint_step_rejects_bad_arguments() {
     assert_eq!(r["done"], true);
     assert_eq!(r["diagnostics"][0]["code"], "sql-error", "{r}");
     assert_eq!(r["ok"], false);
+}
+
+/// #1611: a failing setup statement changes the text of every later query.
+/// The lint asks each of them about once, not again per failure.
+#[test]
+fn failing_setup_does_not_ask_everything_again() {
+    let mut script = String::from("LOAD missing_extension;\n");
+    for i in 0..15 {
+        script += &format!("CREATE TEMP TABLE t{i} AS SELECT * FROM missing_fn({i});\n");
+    }
+    for i in 0..15 {
+        script += &format!("SELECT {i} ::METRIC;\n");
+    }
+    // LOAD and all that builds on it fail; so does whatever replays a failure.
+    let run = |q: &str| {
+        if q.contains("missing_") {
+            serde_json::json!({ "error": "Catalog Error: missing" })
+        } else {
+            serde_json::json!({ "rows": "[{\"c0\": 1}]" })
+        }
+    };
+    let mut known = serde_json::Map::new();
+    let mut steps = 0;
+    loop {
+        steps += 1;
+        assert!(steps <= 40, "did not settle");
+        let r: serde_json::Value = serde_json::from_str(&lint::step_json(
+            &script,
+            &serde_json::Value::Object(known.clone()).to_string(),
+            "{}",
+        ))
+        .unwrap();
+        if r["done"].as_bool().unwrap() {
+            break;
+        }
+        for q in r["need"].as_array().unwrap() {
+            let q = q.as_str().unwrap();
+            known.insert(q.to_string(), run(q));
+        }
+    }
+    // 31 statements: one hopeful round, then each about once more.
+    assert!(known.len() <= 2 * 31 + 5, "{} queries", known.len());
 }
