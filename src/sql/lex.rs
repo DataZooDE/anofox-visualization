@@ -529,12 +529,19 @@ pub(crate) fn column_name(expr: &str) -> Option<String> {
     if before.is_word(expr, "as") {
         return string_text(expr, last);
     }
-    let zone = before.is_word(expr, "time") && last.is_word(expr, "zone"); // TIMESTAMP WITH …
+    // `TIMESTAMP WITH TIME ZONE`
+    let zone = before.is_word(expr, "time") && last.is_word(expr, "zone");
+    // `sum(x) OVER w` names a window, `ts AT TIME ZONE tz` a zone
+    let two_before = toks.len().checked_sub(3).map(|i| &toks[i]);
+    let operand = two_before.is_some_and(|t| {
+        (punct(t, ')') && before.is_word(expr, "over"))
+            || (t.is_word(expr, "time") && before.is_word(expr, "zone"))
+    });
     let value = match before.kind {
         TokKind::Punct => [')', ']', '}'].iter().any(|c| punct(before, *c)),
         _ => !zone && !any(before, BEFORE),
     };
-    let name = ident(last).filter(|_| value && !any(last, ENDS))?;
+    let name = ident(last).filter(|_| value && !operand && !any(last, ENDS))?;
     let unit = name.to_lowercase();
     let unit = last.kind == TokKind::Word && UNITS.contains(&unit.trim_end_matches('s'));
     (!unit).then_some(name)
@@ -643,6 +650,21 @@ mod tests {
         ] {
             let at = find_top_level_keyword(sql, "FROM", 0).unwrap();
             assert_eq!(&sql[at..], clause, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_window_or_time_zone_is_no_column_name() {
+        for (expr, name) in [
+            ("sum(x) OVER w", None),
+            ("sum(x) FILTER (x > 0) OVER w", None),
+            ("ts AT TIME ZONE tz", None),
+            ("sum(x) OVER w total", Some("total")),
+            ("ts AT TIME ZONE tz local_ts", Some("local_ts")),
+            ("over w", Some("w")),
+            ("zone z", Some("z")),
+        ] {
+            assert_eq!(column_name(expr).as_deref(), name, "{expr}");
         }
     }
 

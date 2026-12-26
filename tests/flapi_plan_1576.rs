@@ -238,10 +238,12 @@ fn a_column_has_the_name_duckdb_gives_it() {
         "now()::TIMESTAMP WITH TIME ZONE",
         "INTERVAL (margin) day",
         "now() - INTERVAL 2 WEEKS",
+        "sum(margin) OVER win",
+        "now() AT TIME ZONE current_schema",
     ];
     let mut queries = Vec::new();
     let mut ask = |sql: &str| queries.push(format!("SELECT column_name FROM (DESCRIBE {sql})"));
-    let from = "FROM sales s";
+    let from = "FROM sales s WINDOW win AS (ORDER BY cost)";
     let both = [COLUMNS, EXPRESSIONS].concat();
     let written: Vec<(&str, &str, String)> = [COLUMNS, TABLES, EXPRESSIONS]
         .concat()
