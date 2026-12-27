@@ -47,9 +47,11 @@ export function truth(task, sql) {
   return v;
 }
 
-// A number in what the audience reads ("68 %", "14.5", "14,5"), not in the SQL.
-export function says(md, value) {
+// A number in what the audience reads ("68 %", "14.5", "14,5", "half of" for 50 %),
+// not in the SQL.
+export function says(md, value, what = "") {
   const prose = md.replace(/```[\s\S]*?```/g, "").replace(/(\d),(\d)/g, "$1.$2");
+  if (value === 50 && /%/.test(what) && /\bhalf of\b/i.test(prose)) return true;
   return [...prose.matchAll(/(?<![\d.])\d+(?:\.\d+)?/g)].some((m) => Math.abs(Number(m[0]) - value) < 0.051);
 }
 
@@ -77,7 +79,7 @@ export function grade(task, dir, dashboard) {
   r.native = native ? Number(native[1]) : 0;
   rmSync(tmp, { recursive: true, force: true });
   r.missing = task.must.filter((m) => !new RegExp(m, "im").test(md));
-  r.wrong = task.truth.filter((q) => !says(md, truth(task, q.sql))).map((q) => q.what);
+  r.wrong = task.truth.filter((q) => !says(md, truth(task, q.sql), q.what)).map((q) => q.what);
   const notes = (md.match(/^::: *\{?\.?notes/gm) || []).length;
   r.size =
     r.slides >= (task.slides_min ?? 1) && r.slides <= (task.slides_max ?? 99) &&
