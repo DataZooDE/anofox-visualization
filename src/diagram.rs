@@ -1389,7 +1389,47 @@ fn orthogonalize(
     for (k, l) in at.iter().enumerate() {
         g.routed[k] = l.is_some();
     }
-    at
+    make_room(g, at, &sizes)
+}
+
+/// Grows the canvas where a way round the outermost boxes, or a label on it,
+/// runs past its edge (the drawing would cut it off). Returns the labels'
+/// spots on the grown canvas.
+fn make_room(
+    g: &mut ggplot_rs::graph_layout::GraphLayout,
+    mut labels: Vec<Option<(f64, f64)>>,
+    sizes: &[Option<(f64, f64)>],
+) -> Vec<Option<(f64, f64)>> {
+    /// Half of the widest edge, and a little air.
+    const AIR: f64 = 8.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (0.0f64, 0.0f64, g.w, g.h);
+    let mut hold = |x: f64, y: f64, dx: f64, dy: f64| {
+        (x0, y0) = (x0.min(x - dx), y0.min(y - dy));
+        (x1, y1) = (x1.max(x + dx), y1.max(y + dy));
+    };
+    for &(x, y) in g.edges.iter().flatten() {
+        hold(x, y, AIR, AIR);
+    }
+    for (at, size) in labels.iter().zip(sizes) {
+        if let (Some((x, y)), Some((w, h))) = (at, size) {
+            hold(*x, *y, w / 2.0, h / 2.0);
+        }
+    }
+    let (dx, dy) = ((-x0).ceil(), (-y0).ceil());
+    (g.w, g.h) = ((x1 + dx).ceil(), (y1 + dy).ceil());
+    for n in &mut g.nodes {
+        (n.cx, n.cy) = (n.cx + dx, n.cy + dy);
+    }
+    for p in g.edges.iter_mut().flatten() {
+        *p = (p.0 + dx, p.1 + dy);
+    }
+    for b in &mut g.bands {
+        (b.1, b.2, b.3, b.4) = (b.1 + dx, b.2 + dy, b.3 + dx, b.4 + dy);
+    }
+    for p in labels.iter_mut().flatten() {
+        *p = (p.0 + dx, p.1 + dy);
+    }
+    labels
 }
 
 /// The card behind an edge label (11 px lines).
@@ -3974,6 +4014,46 @@ mod tests {
             );
         }
         assert!(slanted(&straight) > 0.15, "{}", slanted(&straight));
+    }
+
+    #[test]
+    fn edge_routing_stays_on_the_canvas_around_placed_boxes() {
+        // three boxes in a row: a > c and c > a have to go round b, over the
+        // outermost boxes
+        let n = 3;
+        let cols = vec![
+            Column::new("c0", Role::Diagram, vec![s("a"), s("b"), s("c")]),
+            Column::new(
+                "c1",
+                Role::X,
+                (0..n).map(|i| Value::Float(i as f64)).collect(),
+            ),
+            Column::new("c2", Role::Y, vec![Value::Float(0.0); n]),
+            Column::new(
+                "c3",
+                Role::Edges,
+                vec![
+                    s(
+                        r#"[{"from":"a","to":"c","label":"over"},{"from":"c","to":"a","label":"back"}]"#
+                    );
+                    n
+                ],
+            ),
+            Column::new("c4", Role::EdgeRouting, vec![s("orthogonal"); n]),
+        ];
+        let d = Diagram::from_columns(&cols, &Locale::default()).unwrap();
+        assert!(d.explicit);
+        let p = layout(&d);
+        for &(x, y) in p.edges.iter().flatten() {
+            assert!(
+                x >= 4.0 && y >= 4.0 && x <= p.w - 4.0 && y <= p.h - 4.0,
+                "{x},{y}"
+            );
+        }
+        for (e, at) in d.edges.iter().zip(&p.labels) {
+            let ((x, y), (w, h)) = (at.unwrap(), label_size(e.label.as_deref().unwrap()));
+            assert!(x >= w / 2.0 && y >= h / 2.0 && x <= p.w - w / 2.0 && y <= p.h - h / 2.0);
+        }
     }
 
     #[test]
