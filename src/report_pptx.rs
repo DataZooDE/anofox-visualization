@@ -3080,9 +3080,10 @@ impl Deck {
         if let Some(tot) = &t.totals {
             rows.push((tot.clone(), true));
         }
-        // a filled (slide) table: columns as wide as their text needs, rows
-        // as tall as their longest cell wraps to
-        let col_w: Vec<f64> = if filled {
+        // columns as wide as their text needs, rows as tall as their longest
+        // cell wraps to (#1618: a table from SQL too, or it grows over the
+        // text below)
+        let col_w: Vec<f64> = {
             let weight = |k: usize| {
                 let longest = std::iter::once(t.heads.get(k).map_or(0, |h| h.chars().count()))
                     .chain(
@@ -3096,22 +3097,24 @@ impl Deck {
             let ws: Vec<f64> = (0..ncol).map(weight).collect();
             let sum: f64 = ws.iter().sum::<f64>().max(1.0);
             ws.iter().map(|x| w * x / sum).collect()
-        } else {
-            vec![w / ncol as f64; ncol]
         };
+        // a cell's margins, both sides together (in)
+        let (pad_x, pad_y) = if filled { (0.25, 0.12) } else { (0.14, 0.08) };
         let height_of = |r: &[String]| {
-            if !filled {
-                return row_h;
-            }
             let lines = (0..ncol)
                 .map(|k| {
                     let n = r.get(k).map_or(0, |c| c.chars().count()) as f64;
-                    (n * pt * 0.5 / 72.0 / (col_w[k] - 0.25).max(0.3))
+                    (n * pt * 0.5 / 72.0 / (col_w[k] - pad_x).max(0.3))
                         .ceil()
                         .max(1.0)
                 })
                 .fold(1.0, f64::max);
-            lines * pt * 1.2 / 72.0 + 0.12
+            let h = lines * pt * 1.2 / 72.0 + pad_y;
+            if filled {
+                h
+            } else {
+                h.max(row_h)
+            }
         };
         let head_h = height_of(&t.heads);
         let mut start = 0;
@@ -3125,7 +3128,8 @@ impl Deck {
                 used += height_of(&rows[end].0);
                 end += 1;
             }
-            let cell = |deck: &Deck, v: &[Run], k: usize, head: bool, band: bool| {
+            let cell = |deck: &Deck, v: &[Run], k: usize, head: bool, row: usize| {
+                let band = row % 2 == 1;
                 let al = align
                     .get(k)
                     .copied()
@@ -3142,11 +3146,20 @@ impl Deck {
                     deck.look.ink.clone()
                 };
                 // no grid but the rules drawn here (a viewer's default table style has one)
-                let no_lines = if filled {
-                    "<a:lnL><a:noFill/></a:lnL><a:lnR><a:noFill/></a:lnR><a:lnT><a:noFill/></a:lnT>"
-                } else {
-                    ""
+                let rule = |side: &str| {
+                    format!(
+                        "<a:{side} w=\"12700\"><a:solidFill>{}</a:solidFill></a:{side}>",
+                        clr(&deck.look.line)
+                    )
                 };
+                // (the rule under the header is its cells' bottom and the
+                // first row's top: viewers differ in which one wins)
+                let top = if !filled && !head && row == 0 {
+                    rule("lnT")
+                } else {
+                    "<a:lnT><a:noFill/></a:lnT>".to_string()
+                };
+                let no_lines = format!("<a:lnL><a:noFill/></a:lnL><a:lnR><a:noFill/></a:lnR>{top}");
                 let fill = if head && filled {
                     format!("<a:solidFill>{}</a:solidFill>", clr(&deck.look.accent))
                 } else if band && filled {
@@ -3155,14 +3168,9 @@ impl Deck {
                     "<a:noFill/>".to_string()
                 };
                 let border = if head && !filled {
-                    format!(
-                        "<a:lnB w=\"12700\"><a:solidFill>{}</a:solidFill></a:lnB>",
-                        clr(&deck.look.line)
-                    )
-                } else if filled {
-                    "<a:lnB><a:noFill/></a:lnB>".to_string()
+                    rule("lnB")
                 } else {
-                    String::new()
+                    "<a:lnB><a:noFill/></a:lnB>".to_string()
                 };
                 format!(
                     "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn=\"{}\"/>{}</a:p></a:txBody><a:tcPr marL=\"{m}\" marR=\"{m}\" marT=\"{mv}\" marB=\"{mv}\" anchor=\"ctr\">{no_lines}{border}{fill}</a:tcPr></a:tc>",
@@ -3175,7 +3183,7 @@ impl Deck {
             let mut x = String::new();
             x.push_str(&format!("<a:tr h=\"{}\">", e(head_h)));
             for (k, h) in t.heads.iter().enumerate() {
-                x.push_str(&cell(self, &[run(h, true, false, false)], k, true, false));
+                x.push_str(&cell(self, &[run(h, true, false, false)], k, true, 0));
             }
             x.push_str("</a:tr>");
             for (ri, (r, bold)) in rows[start..end].iter().enumerate() {
@@ -3191,7 +3199,7 @@ impl Deck {
                         .get(start + ri)
                         .and_then(|r| r.get(k))
                         .map_or(&plain[..], |c| c);
-                    x.push_str(&cell(self, v, k, false, ri % 2 == 1));
+                    x.push_str(&cell(self, v, k, false, ri));
                 }
                 x.push_str("</a:tr>");
             }
@@ -5473,6 +5481,57 @@ mod tests {
             );
         }
         assert!(get("docProps/core.xml").contains("Churn review"));
+    }
+
+    /// #1618: a table from SQL whose cells wrap is as tall as its rows need,
+    /// so the text after it starts below it.
+    #[test]
+    fn a_sql_table_with_wrapped_cells_stays_above_the_text() {
+        let long = "No growth or lengthening delays that call for more staff, so nothing changes; \
+                    we look again when the numbers for the next quarter are in";
+        let doc = Doc {
+            title: "Deck".into(),
+            slides: true,
+            blocks: vec![
+                Block::Part("Options".into()),
+                Block::Table {
+                    text: TableText {
+                        heads: vec!["Option".into(), "Cost".into(), "Why".into()],
+                        numeric: vec![false, true, false],
+                        rows: vec![vec!["Hire".into(), "90".into(), long.into()]; 3],
+                        totals: None,
+                    },
+                    name: None,
+                },
+                Block::Prose(None, html_nodes("<p>After the table.</p>")),
+            ],
+            ..Default::default()
+        };
+        let files = unzip(&pptx(&doc).expect("a deck")).expect("a zip");
+        let s2 = files
+            .iter()
+            .find(|(f, _)| f == "ppt/slides/slide2.xml")
+            .map(|(_, d)| String::from_utf8_lossy(d).into_owned())
+            .unwrap();
+        let num = |s: &str, key: &str| -> f64 {
+            let at = s.find(key).expect(key) + key.len();
+            s[at..].split('"').next().unwrap().parse().unwrap()
+        };
+        let cols: Vec<f64> = s2
+            .split("<a:gridCol ")
+            .skip(1)
+            .map(|c| num(c, "w=\""))
+            .collect();
+        assert!(cols[2] > 2.0 * cols[1], "widths by content: {cols:?}");
+        let rows: Vec<f64> = s2.split("<a:tr ").skip(1).map(|c| num(c, "h=\"")).collect();
+        // two lines of 13 pt at least
+        assert!(rows[1] > 2.0 * 13.0 * 1.2 * 12700.0, "{rows:?}");
+        let (frame, after) = s2.split_once("</p:graphicFrame>").unwrap();
+        let frame = &frame[frame.rfind("<p:graphicFrame>").unwrap()..];
+        let bottom = num(frame, " y=\"") + rows.iter().sum::<f64>();
+        let text = &after[..after.find("After the table.").unwrap()];
+        let text = &text[text.rfind("<p:sp>").unwrap()..];
+        assert!(num(text, " y=\"") >= bottom, "{bottom} {text}");
     }
 
     /// #1521: `{layout="…" subtitle="…"}` puts a heading's slide on that
