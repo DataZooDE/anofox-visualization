@@ -99,6 +99,21 @@ FROM (SELECT anofox_plot_diagram(n, edges := [{'source': 'a', 'target': 'b', 'va
 ----
 true
 
+# edge_routing := 'orthogonal': right-angled edges. A diagonal edge between
+# two boxes is two points; a routed one turns (more points) and keeps its
+# data-edge and class.
+query III
+SELECT o LIKE '<svg%data-node="a"%',
+       len(string_split(regexp_extract(o, '<polyline[^>]*points="([^"]*)"[^>]*data-edge="a&gt;c"', 1), ' ')) > 4,
+       len(string_split(regexp_extract(s, '<polyline[^>]*points="([^"]*)"[^>]*data-edge="a&gt;c"', 1), ' ')) > 4
+FROM (SELECT anofox_plot_diagram(n, edges := e, edge_routing := 'orthogonal') AS o,
+             anofox_plot_diagram(n, edges := e) AS s
+      FROM (VALUES ('a', 'Load', 10), ('b', 'Clean', 8), ('c', 'Store', 8)) n(id, title, mainstat),
+           (SELECT [{'source': 'a', 'target': 'b', 'value': 3}, {'source': 'a', 'target': 'c', 'value': 2}] AS e)
+      GROUP BY e);
+----
+true	true	false
+
 statement error
 SELECT anofox_plot_diagram(n) FROM (VALUES (1, 2)) n(what, ever);
 ----

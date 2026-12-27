@@ -163,6 +163,11 @@ pub(super) fn columns(rows: &[Row], options: &Row) -> Result<Vec<Column>, String
         super::opt_str(options, "direction"),
     ));
     cols.extend(constant(
+        "edge_routing",
+        Role::EdgeRouting,
+        super::opt_str(options, "edge_routing"),
+    ));
+    cols.extend(constant(
         "style",
         Role::LineStyle,
         super::opt_str(options, "style"),
