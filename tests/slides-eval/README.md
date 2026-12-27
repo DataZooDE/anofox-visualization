@@ -20,4 +20,17 @@ node scripts/slides-eval.mjs --out DIR --yes           # asks an agent ten times
 Compare two versions of the skill with two runs, `--skills` pointing at each;
 three repeats each, since one run varies. The score says nothing about whether
 a heading is a good finding or a slide is nice to look at: read the decks too.
-No live run has been made yet.
+
+## Results
+
+2026-12-27, three rounds of the ten tasks each, Claude Opus 5.6, `dashboard` v2026.12.26:
+
+| Skills | Round 1 | Round 2 | Round 3 | Time per deck |
+|---|---|---|---|---|
+| with `anofox-visualization-slides` (v2026.12.26) | 10 | 10 | 10 | 69 s |
+| before it (the commit before #1607) | 8 | 7 | 8 | 77 s |
+
+Without the skill, decks failed on `--check --strict`, on text that was shrunk
+to fit, or on a decision deck without a callout for the recommendation. With
+all tasks passed, the eval shows when the skill gets worse, but no longer
+whether it gets better: that needs harder tasks.
