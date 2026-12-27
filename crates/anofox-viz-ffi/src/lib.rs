@@ -8,11 +8,13 @@
 //! `catch_unwind` (the crate is built with the default `panic = "unwind"`).
 
 use std::ffi::CString;
-use std::os::raw::c_char;
+use std::os::raw::{c_char, c_void};
 
 /// Status codes returned by [`anofox_viz_render`].
 pub const ANOFOX_VIZ_OK: i32 = 0;
 pub const ANOFOX_VIZ_ERROR: i32 = 1;
+/// The answer is SQL NULL (`*out` is null).
+pub const ANOFOX_VIZ_NULL: i32 = 2;
 
 fn to_c_string(s: String) -> *mut c_char {
     // Interior NULs cannot occur in SVG; strip them from error text defensively.
@@ -42,30 +44,137 @@ pub unsafe extern "C" fn anofox_viz_render(
     len: usize,
     out: *mut *mut c_char,
 ) -> i32 {
+    answer(out, || {
+        anofox_visualization::host::render_spec_bytes_checked(
+            bytes(spec, len),
+            &anofox_visualization::host::RenderLimits::default(),
+        )
+        .map(Some)
+    })
+}
+
+/// The caller's `p[0..len]`; null is empty.
+unsafe fn bytes<'a>(p: *const c_char, len: usize) -> &'a [u8] {
+    if p.is_null() || len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(p as *const u8, len)
+    }
+}
+
+unsafe fn text<'a>(p: *const c_char, len: usize, what: &str) -> Result<&'a str, String> {
+    std::str::from_utf8(bytes(p, len)).map_err(|_| format!("the {what} is not valid UTF-8"))
+}
+
+/// Runs `f`, a panic included, and hands its answer or error to `*out`;
+/// `None` is SQL NULL ([`ANOFOX_VIZ_NULL`], `*out` null).
+unsafe fn answer(out: *mut *mut c_char, f: impl FnOnce() -> Result<Option<String>, String>) -> i32 {
     if out.is_null() {
         return ANOFOX_VIZ_ERROR;
     }
-    let bytes: &[u8] = if spec.is_null() || len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(spec as *const u8, len)
+    let (rc, text) = match anofox_visualization::host::catch_panic(f) {
+        Ok(Some(s)) => (ANOFOX_VIZ_OK, to_c_string(s)),
+        Ok(None) => (ANOFOX_VIZ_NULL, std::ptr::null_mut()),
+        Err(e) => (ANOFOX_VIZ_ERROR, to_c_string(e)),
     };
-    let res = anofox_visualization::host::catch_panic(|| {
-        anofox_visualization::host::render_spec_bytes_checked(
-            bytes,
-            &anofox_visualization::host::RenderLimits::default(),
+    *out = text;
+    rc
+}
+
+/// `anofox_plan_dashboard(script)`: the contract-v1 plan of a dashboard.
+///
+/// # Safety
+/// As [`anofox_viz_render`].
+#[no_mangle]
+pub unsafe extern "C" fn anofox_viz_plan_dashboard(
+    script: *const c_char,
+    len: usize,
+    out: *mut *mut c_char,
+) -> i32 {
+    answer(out, || {
+        anofox_visualization::flapi::plan_dashboard(text(script, len, "script")?).map(Some)
+    })
+}
+
+/// `anofox_lint_dashboard(script)`: what flAPI logs or refuses to load.
+///
+/// # Safety
+/// As [`anofox_viz_render`].
+#[no_mangle]
+pub unsafe extern "C" fn anofox_viz_lint_dashboard(
+    script: *const c_char,
+    len: usize,
+    out: *mut *mut c_char,
+) -> i32 {
+    answer(out, || {
+        Ok(anofox_visualization::flapi::lint_dashboard(text(
+            script, len, "script",
+        )?))
+    })
+}
+
+/// Takes the text of an answer (or error) from [`QueryFn`]; copies it.
+pub type AnswerFn = unsafe extern "C" fn(sink: *mut c_void, text: *const c_char, len: usize);
+
+/// The caller's database: runs `sql`, hands the answer (see
+/// `anofox_visualization::flapi::svg::Run`) or the error message to `answer`,
+/// and returns [`ANOFOX_VIZ_OK`] or [`ANOFOX_VIZ_ERROR`]. Must not unwind.
+pub type QueryFn = unsafe extern "C" fn(
+    db: *mut c_void,
+    sql: *const c_char,
+    len: usize,
+    answer: AnswerFn,
+    sink: *mut c_void,
+) -> i32;
+
+unsafe extern "C" fn take_answer(sink: *mut c_void, text: *const c_char, len: usize) {
+    *(sink as *mut String) = String::from_utf8_lossy(bytes(text, len)).into_owned();
+}
+
+/// `anofox_render_dashboard_svg(script, tab, view)` (#1578), with the caller's
+/// database behind `query`.
+///
+/// # Safety
+/// `script`, `tab`, `view` and `out` as in [`anofox_viz_render`]; `query` is
+/// called with `db` on this thread, during this call only.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn anofox_viz_render_dashboard_svg(
+    script: *const c_char,
+    script_len: usize,
+    tab: *const c_char,
+    tab_len: usize,
+    view: *const c_char,
+    view_len: usize,
+    query: QueryFn,
+    db: *mut c_void,
+    out: *mut *mut c_char,
+) -> i32 {
+    answer(out, || {
+        let mut run = |sql: &str| {
+            let mut answer = String::new();
+            let sink = &mut answer as *mut String as *mut c_void;
+            let rc = query(
+                db,
+                sql.as_ptr() as *const c_char,
+                sql.len(),
+                take_answer,
+                sink,
+            );
+            if rc == ANOFOX_VIZ_OK {
+                Ok(answer)
+            } else {
+                Err(answer)
+            }
+        };
+        anofox_visualization::flapi::svg::render_dashboard_svg(
+            text(script, script_len, "script")?,
+            text(tab, tab_len, "tab")?,
+            text(view, view_len, "view")?,
+            &mut run,
         )
-    });
-    match res {
-        Ok(svg) => {
-            *out = to_c_string(svg);
-            ANOFOX_VIZ_OK
-        }
-        Err(e) => {
-            *out = to_c_string(e);
-            ANOFOX_VIZ_ERROR
-        }
-    }
+        .map(Some)
+    })
 }
 
 /// Owner decision (#333): default `DATAZOO_DISABLE_TELEMETRY` to "1" for this
@@ -248,6 +357,37 @@ mod tests {
     fn contract_version() {
         let v = unsafe { CStr::from_ptr(anofox_viz_contract_version()) };
         assert_eq!(v.to_str().unwrap(), "1");
+    }
+
+    #[test]
+    fn dashboard_functions() {
+        type Call = unsafe extern "C" fn(*const c_char, usize, *mut *mut c_char) -> i32;
+        let run = |f: Call, script: &[u8]| {
+            let mut out: *mut c_char = std::ptr::null_mut();
+            let rc = unsafe { f(script.as_ptr() as *const c_char, script.len(), &mut out) };
+            let s = (!out.is_null()).then(|| {
+                unsafe { CStr::from_ptr(out) }
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            unsafe { anofox_viz_free(out) };
+            (rc, s.unwrap_or_default())
+        };
+        let ok = b"-- @name a\nSELECT 1::METRIC;";
+        let (rc, plan) = run(anofox_viz_plan_dashboard, ok);
+        assert_eq!(rc, ANOFOX_VIZ_OK);
+        assert!(plan.contains("\"version\":\"1\""), "{plan}");
+        // nothing found: SQL NULL
+        assert_eq!(
+            run(anofox_viz_lint_dashboard, ok),
+            (ANOFOX_VIZ_NULL, String::new())
+        );
+        let (rc, e) = run(anofox_viz_plan_dashboard, b"LOAD spatial;");
+        assert_eq!(rc, ANOFOX_VIZ_ERROR);
+        assert!(e.contains("init"), "{e}");
+        let (rc, e) = run(anofox_viz_lint_dashboard, b"\xff\xfe");
+        assert_eq!(rc, ANOFOX_VIZ_ERROR);
+        assert!(e.contains("UTF-8"), "{e}");
     }
 
     #[test]

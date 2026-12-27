@@ -1854,7 +1854,8 @@ async function servedRequest(sql, page, kind, at, size) {
   try {
     let r;
     for (let attempt = 1; ; attempt++) {
-      r = await fetch("/api/panel", { method: "POST", headers, body: JSON.stringify(body), signal: ac?.signal });
+      // (#1579: web/flapi/page.mjs asks flAPI instead)
+      r = await (window.__served.fetch || fetch)("/api/panel", { method: "POST", headers, body: JSON.stringify(body), signal: ac?.signal });
       // 503: the server has too many results in flight or queries waiting;
       // try again after its Retry-After (twice at most).
       if (r.status !== 503 || attempt > 2) break;
@@ -2976,7 +2977,8 @@ function wireAssist() {
 
 async function boot() {
   appBrandReady = appBrandLoad(); // the app bar (in parallel; the bar shows when it's known) — #204: kept, for the CSP's imgOrigins
-  await init(); // anofox-visualization wasm (plan + render_panel — used in both modes)
+  // (#1579: in flAPI's MCP App the page and the wasm have different origins)
+  await init(window.__served?.wasmUrl ? { module_or_path: window.__served.wasmUrl } : undefined); // anofox-visualization wasm (plan + render_panel — used in both modes)
   const sideVer = document.getElementById("side-ver");
   if (sideVer) sideVer.textContent = wasmVersion(); // "v2026.10.18" or "v2026.10.18+37 · 739aba4" (#216)
   // #1592: a short public form; the link carries the version and nothing else.
@@ -2988,7 +2990,7 @@ async function boot() {
     tell.hidden = false;
   }
   // #1213: runtime plugins (plugins.json) before the roles are read
-  await loadPlugins(register_plugin, "plugins.json", pageSession());
+  if (!window.__served?.fetch) await loadPlugins(register_plugin, "plugins.json", pageSession());
   loadRoleSets();
   loadModuleAssets();
 
@@ -3406,7 +3408,7 @@ async function boot() {
   });
   syncHL();
   // Movable editor / dashboard boundary (persisted)
-  let ew = parseInt(localStorage.getItem("dp_editor_w") || "400");
+  let ew = parseInt(lsSafe.getItem("dp_editor_w") || "400");
   document.documentElement.style.setProperty("--editor-w", ew + "px");
   $("splitter").addEventListener("mousedown", (e) => {
     e.preventDefault();
@@ -3419,7 +3421,7 @@ async function boot() {
     };
     const up = () => {
       $("splitter").classList.remove("dragging");
-      localStorage.setItem("dp_editor_w", ew);
+      lsSafe.setItem("dp_editor_w", ew);
       document.removeEventListener("mousemove", move);
       document.removeEventListener("mouseup", up);
     };
@@ -9696,12 +9698,13 @@ let dpViewDefault = Object.create(null); // ::VIEW group id -> its default (firs
 // shared link lands on the same page.
 function getTabParam() {
   try {
-    return new URLSearchParams(location.search).get("tab");
+    return new URLSearchParams(window.__served?.search ?? location.search).get("tab");
   } catch (e) {
     return null;
   }
 }
 function setTabParam(name) {
+  window.__served?.onView?.({ tab: name, vars: { ...servedVars } }); // #1579
   if (preview) return; // #244: the URL never carries the preview's state
   try {
     const u = new URL(location.href);
@@ -9804,7 +9807,7 @@ function frameUrlParams() {
 // restores the view. Only variable VALUES travel — never SQL — so a locked
 // server binds them as typed literals like any other input.
 const URL_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-let dpUrlSeed = readUrlSeed(); // variable -> [values] from ?v.* (consumed by the first run)
+let dpUrlSeed = readUrlSeed(window.__served?.search); // variable -> [values] from ?v.* (consumed by the first run)
 let dpVarDefault = {}; // input variable -> its default (JSON text): only changes go into the URL
 let dpPeriodUrl = {}; // ::PERIOD column -> {prefix, def} (def = its resolved default) for the URL
 let dpSeedRerun = false; // a seeded table selection changed shape: re-run once after this run
@@ -10146,6 +10149,7 @@ function embedPost(type, detail) {
 }
 let embedReady = false;
 function embedState() {
+  window.__served?.onView?.({ tab: dpTab, vars: { ...servedVars } }); // #1579
   if (!embedHost) return;
   const vars = {};
   for (const [k, v] of urlStateParams()) {
@@ -26475,4 +26479,5 @@ initHeaderMenu();
 sitePrepare()
   .catch((e) => status("site boot failed: " + e))
   .then(() => boot())
+  .then(() => window.__served?.onReady?.({ follow: followLink, forget: () => servedCache.clear() })) // #1579
   .catch((e) => status("boot failed: " + e));

@@ -28,7 +28,7 @@
 //! Names are compared in lower case (DuckDB's variables are
 //! case-insensitive); a name that is not ASCII is All.
 
-use super::lex::{tokenize, TokKind, Token};
+use super::lex::{code_tokens, TokKind, Token};
 use super::requires::{all_vars, Requirement};
 use std::collections::{BTreeSet, HashMap};
 
@@ -98,13 +98,6 @@ const DYNAMIC: &[&str] = &[
     "query_table",
     "json_execute_serialized_sql",
 ];
-
-fn code_tokens(sql: &str) -> Vec<Token> {
-    tokenize(sql)
-        .into_iter()
-        .filter(|t| !t.is_trivia())
-        .collect()
-}
 
 /// A plain `'…'` literal's text (`''` unescaped).
 fn plain_string(sql: &str, t: &Token) -> Option<String> {

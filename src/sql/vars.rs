@@ -273,7 +273,7 @@ pub(crate) fn literal_value(p: &Panel) -> Option<String> {
 /// being applied by the caller — `None` for any other setup shape (a TEMP
 /// view/table/macro, `RESET`, a quoted or computed name this analysis can't
 /// read statically).
-fn set_variable_name(sql: &str) -> Option<String> {
+pub(crate) fn set_variable_name(sql: &str) -> Option<String> {
     let toks: Vec<lex::Token> = lex::tokenize(sql)
         .into_iter()
         .filter(|t| !t.is_trivia())
@@ -298,7 +298,7 @@ fn set_variable_name(sql: &str) -> Option<String> {
 /// the next table-shaped statement (skipping other directives in between,
 /// the same statements `show_if::is_modifier` treats as pass-through),
 /// read from its own SQL text.
-fn rowselect_key(panels: &[Panel], at: usize) -> Vec<String> {
+pub(crate) fn rowselect_key(panels: &[Panel], at: usize) -> Vec<String> {
     for p in panels.iter().skip(at + 1) {
         if p.setup || crate::roles::is_directive_panel(&p.roles) {
             continue;
@@ -328,7 +328,7 @@ fn rowselect_key(panels: &[Panel], at: usize) -> Vec<String> {
                 continue;
             }
             let (core, alias) = lex::trailing_alias(item);
-            if let Some(name) = alias.or_else(|| lex::simple_ident(core)) {
+            if let Some(name) = alias.or_else(|| lex::column_name(core)) {
                 return vec![name];
             }
         }
@@ -419,5 +419,10 @@ mod tests {
     fn rowselect_key_column_name() {
         let p = plan("SELECT 1::ROWSELECT; SELECT customer_id, n::TABLE FROM t;");
         assert!(declared(&p).contains(&"customer_id".to_string()));
+        let p = plan("SELECT 1::ROWSELECT; SELECT t.customer_id, n::TABLE FROM t;");
+        assert!(declared(&p).contains(&"customer_id".to_string()));
+        // its column has no name of its own
+        let p = plan("SELECT 1::ROWSELECT; SELECT customer_id::TEXT, n::TABLE FROM t;");
+        assert!(!declared(&p).contains(&"customer_id".to_string()));
     }
 }

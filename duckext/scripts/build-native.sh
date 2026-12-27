@@ -72,6 +72,15 @@ if "$DUCKDB" -unsigned -c "LOAD '$EXT'; SELECT anofox_render('not json');" >/dev
   echo "FAIL: a bad spec must raise a SQL error"; exit 1
 fi
 echo "OK: bad spec raises a SQL error"
+# The functions flAPI calls at startup (#1580).
+FLAPI="$("$DUCKDB" -unsigned -noheader -list -c "
+LOAD '$EXT';
+SELECT CASE WHEN anofox_plan_dashboard(s) LIKE '{%\"version\":%' AND anofox_lint_dashboard(s) IS NULL
+             AND anofox_plan_dashboard(NULL) IS NULL AND anofox_visualization_version() = '$VERSION'
+  THEN 'OK: plans a dashboard for flAPI' ELSE 'FAIL' END
+FROM (SELECT '-- @name a' || chr(10) || 'SELECT 1::METRIC;' AS s);" | tr -d '\r')"
+echo "$FLAPI"
+[ "$FLAPI" = "OK: plans a dashboard for flAPI" ] || { echo "FAIL: the flAPI functions returned '$FLAPI'" >&2; exit 1; }
 # #333/#335: DATAZOO_DISABLE_TELEMETRY defaults to "1" on LOAD, whatever this
 # script's own environment has (CI sets it; strip it here so the check is of
 # the extension's default, not an inherited value).

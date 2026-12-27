@@ -14,6 +14,7 @@ The same `.sql` dashboards run everywhere below; what changes is who reads them,
   <a href="security/"><strong>Login and row policies</strong><span>OIDC, JWT, API keys; rows and columns per reader.</span></a>
   <a href="embedding/"><strong>Embedding</strong><span>Signed links and a web component in your own app.</span></a>
   <a href="agent/"><strong>Agents and MCP</strong><span>A dashboard's questions answered over REST and MCP.</span></a>
+  <a href="flapi/"><strong>In Claude or ChatGPT</strong><span>The dashboard itself in the chat, served by flAPI.</span></a>
 </div>
 
 ## Compare them
@@ -27,6 +28,7 @@ The same `.sql` dashboards run everywhere below; what changes is who reads them,
 | [The locked server](locked-server/) | the full toolkit, a reverse proxy | ✔ snapshot, refreshed | ✔ | ✔ | sharing dashboards with others |
 | [Embedding](embedding/) | a locked server | ✔ | ✔ (signed links, keys) | ✔ | dashboards inside your own app |
 | [Agents and MCP](agent/) | a locked server in agent mode | ✔ | ✔ | — (questions and answers) | AI assistants and tools asking a dashboard's questions |
+| [In Claude or ChatGPT](flapi/) | [flAPI](https://flapi.io), the extension | ✔ | flAPI's (roles, redacted columns) | ✔ | a dashboard inside a chat with a model |
 
 Two rules of thumb:
 

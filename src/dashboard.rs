@@ -78,6 +78,9 @@ pub struct DashboardOptions {
     pub single: bool,
     /// #760: the host's tile basemap for `::MAPTILES` maps (`None`: none).
     pub basemap: Option<crate::Basemap>,
+    /// What a viewer chose (#1578): a variable's lower-case name and its value
+    /// as a SQL literal, bound where its input would bind its default.
+    pub vars: std::collections::HashMap<String, String>,
 }
 
 impl Default for DashboardOptions {
@@ -95,6 +98,7 @@ impl Default for DashboardOptions {
             only: None,
             single: false,
             basemap: None,
+            vars: Default::default(),
         }
     }
 }
@@ -352,7 +356,7 @@ pub fn render_dashboard_doc(
     opts: &DashboardOptions,
 ) -> Result<crate::report_pdf::Doc, String> {
     use crate::report_pdf::{html_nodes, Block, Doc, KPI_PX, PDF_PX};
-    let (steps, chrome, filters) = execute(script, provider, opts.only.as_deref());
+    let (steps, chrome, filters) = execute(script, provider, opts.only.as_deref(), &opts.vars);
     let compact = compact_flags(&steps);
     let set = chrome.resolve_over(opts.theme_set.as_deref(), opts.theme.as_deref())?;
     let theme = set.pick(opts.variant).clone();
@@ -719,7 +723,7 @@ pub fn site_map_tiles(
     attribution: &str,
     max_zoom: u32,
 ) -> Vec<(u32, u32, u32)> {
-    let (steps, _, _) = execute(script, provider, None);
+    let (steps, _, _) = execute(script, provider, None, &Default::default());
     let opts = RenderOptions {
         basemap: Some(crate::Basemap {
             attribution: attribution.to_string(),
@@ -828,6 +832,7 @@ fn execute(
     script: &str,
     provider: &mut dyn DataProvider,
     only: Option<&[usize]>,
+    chosen: &std::collections::HashMap<String, String>,
 ) -> (Vec<Step>, DashboardChrome, Vec<(String, String)>) {
     let mut filters: Vec<(String, String)> = Vec::new();
     // #517 S1: a dashboard reading `viewer_state` (read-back, S3) or
@@ -947,6 +952,12 @@ fn execute(
         if crate::inputs::input_kind(&panel.roles).is_some() {
             if let Ok(rows) = provider.query(&panel.sql) {
                 for set in crate::inputs::panel_defaults(&panel.roles, &rows) {
+                    let set = sql::vars::set_variable_name(&set)
+                        .and_then(|n| {
+                            let value = chosen.get(&n.to_lowercase())?;
+                            Some(crate::host::serving::set_variable(&n, value))
+                        })
+                        .unwrap_or(set);
                     if provider.execute(&set).is_ok() {
                         filters.extend(filter_of(&set));
                     }
@@ -1093,7 +1104,7 @@ fn render_inner(
     provider: &mut dyn DataProvider,
     opts: &DashboardOptions,
 ) -> Result<RenderOutput, String> {
-    let (steps, chrome, filters) = execute(script, provider, opts.only.as_deref());
+    let (steps, chrome, filters) = execute(script, provider, opts.only.as_deref(), &opts.vars);
     let dropped = dropped_panels(&steps);
     let compact = compact_flags(&steps);
     // `::GUIDE_STEP` (#516): `steps` only ever holds what `execute()` kept

@@ -15,7 +15,12 @@
 // implicit string<->Identifier conversions) and v2.0.0 (where those
 // conversions are explicit) -- see the comments on AnofoxMacroInfo() below.
 #include "duckdb/common/identifier.hpp"
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <string>
+#include <thread>
 #ifdef _WIN32
 #include <cctype>
 #include <cstdlib>
@@ -43,6 +48,18 @@ const datazoo::BannerInfo ANOFOX_VISUALIZATION_BANNER {
 
 namespace duckdb {
 
+// The text of an FFI answer, which is released (empty for ANOFOX_VIZ_NULL); an
+// error is thrown.
+static std::string TakeAnswer(int rc, char *out) {
+	const bool failed = rc == ANOFOX_VIZ_ERROR || (rc == ANOFOX_VIZ_OK && !out);
+	const std::string text = out ? std::string(out) : std::string(failed ? "out of memory" : "");
+	anofox_viz_free(out);
+	if (failed) {
+		throw InvalidInputException(text);
+	}
+	return text;
+}
+
 // anofox_render(spec VARCHAR) -> VARCHAR (SVG). Delegates to the Rust FFI.
 // NULL in -> NULL out (UnaryExecutor skips invalid rows). A bad spec, an
 // oversize spec (rows / width / height caps) or an internal renderer failure is
@@ -50,16 +67,32 @@ namespace duckdb {
 static void AnofoxRenderFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	UnaryExecutor::Execute<string_t, string_t>(args.data[0], result, args.size(), [&](string_t spec) {
 		char *out = nullptr;
-		int rc = anofox_viz_render(spec.GetData(), spec.GetSize(), &out);
-		std::string text = out ? std::string(out) : std::string("anofox_render: out of memory");
-		if (out) {
-			anofox_viz_free(out);
-		}
-		if (rc != ANOFOX_VIZ_OK) {
-			throw InvalidInputException(text);
-		}
-		return StringVector::AddString(result, text);
+		const int rc = anofox_viz_render(spec.GetData(), spec.GetSize(), &out);
+		return StringVector::AddString(result, TakeAnswer(rc, out));
 	});
+}
+
+// anofox_plan_dashboard(script) and anofox_lint_dashboard(script), which flAPI
+// calls at startup (#1580). NULL in -> NULL out; a script that can't be planned
+// is a SQL error. Value by value: a call has one row, and DuckDB 2.0 dropped the
+// executor of 1.5.6 that can return NULL.
+template <int (*CALL)(const char *, size_t, char **)>
+static void DashboardTextFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	const bool constant = args.AllConstant();
+	result.SetVectorType(constant ? VectorType::CONSTANT_VECTOR : VectorType::FLAT_VECTOR);
+	const idx_t count = constant ? 1 : args.size();
+	for (idx_t i = 0; i < count; i++) {
+		auto script = args.data[0].GetValue(i);
+		if (script.IsNull()) {
+			result.SetValue(i, Value(LogicalType::VARCHAR));
+			continue;
+		}
+		auto &text = StringValue::Get(script);
+		char *out = nullptr;
+		const int rc = CALL(text.data(), text.size(), &out);
+		const std::string answer = TakeAnswer(rc, out);
+		result.SetValue(i, rc == ANOFOX_VIZ_NULL ? Value(LogicalType::VARCHAR) : Value(answer));
+	}
 }
 
 // The bundled SQL macros (anofox_bar/_line/_xy/…, anofox_plot_*): the table
@@ -254,55 +287,332 @@ static void EnsureTelemetryDefault(ExtensionLoader &loader) {
 	}
 }
 
+// A name of DuckDB 1.5.6 (a string) or 2.0 (an Identifier).
+static inline const string &NameText(const string &name) {
+	return name;
+}
+template <class T>
+static auto NameText(const T &name) -> decltype(name.GetIdentifierName()) {
+	return name.GetIdentifierName();
+}
+
+// A value as JSON text, as DuckDB's to_json writes it. Written out here: the
+// json extension may not be loaded.
+static void AppendJson(const Value &v, std::string &out);
+
+static void AppendJsonString(const std::string &s, std::string &out) {
+	out += '"';
+	for (const unsigned char c : s) {
+		if (c == '"' || c == '\\') {
+			out += '\\';
+			out += static_cast<char>(c);
+		} else if (c < 0x20) {
+			char buf[8];
+			snprintf(buf, sizeof(buf), "\\u%04x", c);
+			out += buf;
+		} else {
+			out += static_cast<char>(c);
+		}
+	}
+	out += '"';
+}
+
+static void AppendJsonList(const vector<Value> &items, std::string &out) {
+	out += '[';
+	for (idx_t i = 0; i < items.size(); i++) {
+		out += i ? "," : "";
+		AppendJson(items[i], out);
+	}
+	out += ']';
+}
+
+static void AppendJson(const Value &v, std::string &out) {
+	if (v.IsNull()) {
+		out += "null";
+		return;
+	}
+	const auto &type = v.type();
+	switch (type.id()) {
+	case LogicalTypeId::BOOLEAN:
+		out += BooleanValue::Get(v) ? "true" : "false";
+		return;
+	case LogicalTypeId::FLOAT:
+	case LogicalTypeId::DOUBLE: {
+		const double d = v.GetValue<double>();
+		out += std::isfinite(d) ? v.ToString() : "null";
+		return;
+	}
+	case LogicalTypeId::LIST:
+		AppendJsonList(ListValue::GetChildren(v), out);
+		return;
+	case LogicalTypeId::ARRAY:
+		AppendJsonList(ArrayValue::GetChildren(v), out);
+		return;
+	case LogicalTypeId::STRUCT: {
+		auto &children = StructValue::GetChildren(v);
+		out += '{';
+		for (idx_t i = 0; i < children.size(); i++) {
+			out += i ? "," : "";
+			AppendJsonString(NameText(StructType::GetChildName(type, i)), out);
+			out += ':';
+			AppendJson(children[i], out);
+		}
+		out += '}';
+		return;
+	}
+	case LogicalTypeId::MAP: {
+		out += '{';
+		bool first = true;
+		for (auto &entry : MapValue::GetChildren(v)) {
+			auto &pair = StructValue::GetChildren(entry);
+			out += first ? "" : ",";
+			first = false;
+			AppendJsonString(pair[0].ToString(), out);
+			out += ':';
+			AppendJson(pair[1], out);
+		}
+		out += '}';
+		return;
+	}
+	default:
+		if (type.IsNumeric()) {
+			out += v.ToString();
+		} else {
+			AppendJsonString(v.ToString(), out);
+		}
+	}
+}
+
+// The database of one anofox_render_dashboard_svg call: a connection of its
+// own. The caller's is in the middle of a query, and what a dashboard's setup
+// creates must not meet another call's. DuckDB tells the caller of an interrupt
+// (flAPI's timeout) but not this connection, so a thread passes it on.
+class DashboardDatabase {
+public:
+	// A picture of more rows than this shows nothing more.
+	static constexpr idx_t MAX_ROWS = 100000;
+
+	explicit DashboardDatabase(ClientContext &caller) : caller(caller), con(*caller.db) {
+		// what an unqualified name and a timestamp mean, as in the caller
+		for (const char *name : {"search_path", "TimeZone"}) {
+			Value value;
+			if (caller.TryGetCurrentSetting(name, value) && !value.IsNull() && !value.ToString().empty()) {
+				con.Query("SET " + std::string(name) + " = " + value.ToSQLString());
+			}
+		}
+		watch = std::thread([this] {
+			std::unique_lock<std::mutex> lock(done_lock);
+			while (!wake.wait_for(lock, std::chrono::milliseconds(20), [this] { return done; })) {
+				if (this->caller.IsInterrupted()) {
+					con.Interrupt();
+				}
+			}
+		});
+	}
+	DashboardDatabase(const DashboardDatabase &) = delete;
+	DashboardDatabase &operator=(const DashboardDatabase &) = delete;
+	~DashboardDatabase() {
+		{
+			std::lock_guard<std::mutex> lock(done_lock);
+			done = true;
+		}
+		wake.notify_all();
+		watch.join();
+	}
+
+	static int Query(void *db, const char *sql, size_t len, anofox_viz_answer_fn answer, void *sink) {
+		std::string text;
+		int rc = ANOFOX_VIZ_OK;
+		try {
+			static_cast<DashboardDatabase *>(db)->Run(std::string(sql, len), text);
+		} catch (std::exception &e) {
+			text = ErrorData(e).RawMessage();
+			rc = ANOFOX_VIZ_ERROR;
+		} catch (...) {
+			text = "unknown error";
+			rc = ANOFOX_VIZ_ERROR;
+		}
+		answer(sink, text.data(), text.size());
+		return rc;
+	}
+
+private:
+	void Run(const std::string &sql, std::string &out) {
+		if (caller.IsInterrupted()) {
+			throw InterruptException();
+		}
+		auto result = con.Query(sql);
+		if (result->HasError()) {
+			result->ThrowError();
+		}
+		vector<std::string> names;
+		for (idx_t c = 0; c < result->ColumnCount(); c++) {
+			std::string name;
+			AppendJsonString(NameText(result->ColumnName(c)), name);
+			names.push_back(name + ":");
+		}
+		out = "{\"types\":{";
+		std::string rows_json;
+		idx_t rows = 0;
+		while (true) {
+			auto chunk = result->Fetch();
+			if (result->HasError()) {
+				result->ThrowError();
+			}
+			if (!chunk || chunk->size() == 0) {
+				break;
+			}
+			if (rows + chunk->size() > MAX_ROWS) {
+				throw InvalidInputException("a panel has more than %llu rows", MAX_ROWS);
+			}
+			for (idx_t c = 0; rows == 0 && c < names.size(); c++) {
+				out += (c ? "," : "") + names[c];
+				AppendJsonString(chunk->data[c].GetType().ToString(), out);
+			}
+			for (idx_t r = 0; r < chunk->size(); r++, rows++) {
+				rows_json += rows ? ",{" : "{";
+				for (idx_t c = 0; c < names.size(); c++) {
+					rows_json += (c ? "," : "") + names[c];
+					AppendJson(chunk->GetValue(c, r), rows_json);
+				}
+				rows_json += '}';
+			}
+		}
+		out += "},\"rows\":[" + rows_json + "]}";
+	}
+
+	ClientContext &caller;
+	Connection con;
+	// not `mutex`: MSVC takes that for duckdb::mutex inside the lambda
+	std::mutex done_lock;
+	std::condition_variable wake;
+	bool done = false;
+	std::thread watch;
+};
+
+// anofox_render_dashboard_svg(script, tab, view), flAPI's fallback where the
+// host blocks WebAssembly (#1578).
+static void DashboardSvgFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	auto &context = state.GetContext();
+	result.SetVectorType(VectorType::FLAT_VECTOR);
+	for (idx_t i = 0; i < args.size(); i++) {
+		const Value values[3] = {args.data[0].GetValue(i), args.data[1].GetValue(i), args.data[2].GetValue(i)};
+		if (values[0].IsNull() || values[1].IsNull() || values[2].IsNull()) {
+			result.SetValue(i, Value(LogicalType::VARCHAR));
+			continue;
+		}
+		auto &script = StringValue::Get(values[0]);
+		auto &tab = StringValue::Get(values[1]);
+		auto &view = StringValue::Get(values[2]);
+		char *out = nullptr;
+		int rc;
+		{
+			DashboardDatabase db(context);
+			rc = anofox_viz_render_dashboard_svg(script.data(), script.size(), tab.data(), tab.size(), view.data(),
+			                                     view.size(), DashboardDatabase::Query, &db, &out);
+		}
+		if (context.IsInterrupted()) {
+			anofox_viz_free(out);
+			throw InterruptException();
+		}
+		result.SetValue(i, Value(TakeAnswer(rc, out)));
+	}
+}
+
+// A function of texts that returns a text, with its documentation.
+static void RegisterText(ExtensionLoader &loader, const char *name, const vector<string> &params,
+                         scalar_function_t function, const char *category, const char *description,
+                         const char *example, bool reads_tables = false) {
+	const vector<LogicalType> types(params.size(), LogicalType::VARCHAR);
+	ScalarFunction f(name, types, LogicalType::VARCHAR, std::move(function));
+	for (idx_t i = 0; i < params.size(); i++) {
+		NameParameter(f, i, params[i].c_str(), HasSignature<ScalarFunction> {});
+	}
+	if (!params.empty()) {
+		// A bad argument is a real SQL error (InvalidInputException). DuckDB 2.0
+		// turns an error from a function not marked fallible into an INTERNAL
+		// error (#372); SetErrorMode exists on 1.5.6 and 2.0 alike.
+		f.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
+	}
+	if (reads_tables) {
+		f.SetVolatile(); // never folded, never reused
+	}
+	CreateScalarFunctionInfo info(std::move(f));
+	FunctionDescription desc;
+	desc.description = description;
+	for (auto &param : params) {
+		desc.parameter_names.emplace_back(param);
+	}
+	desc.parameter_types = types;
+	desc.examples = {example};
+	desc.categories = {category};
+	info.descriptions.push_back(std::move(desc));
+	loader.RegisterFunction(std::move(info));
+}
+
+template <const char *(*TEXT)()>
+static void ConstantTextFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	result.SetVectorType(VectorType::CONSTANT_VECTOR);
+	ConstantVector::GetData<string_t>(result)[0] = StringVector::AddString(result, TEXT());
+}
+
+static const char *ExtensionVersion() {
+	return ANOFOX_VIZ_CARGO_VERSION;
+}
+
+// What flAPI calls to serve dashboards (#1580).
+static void RegisterDashboardFunctions(ExtensionLoader &loader) {
+	RegisterText(loader, "anofox_plan_dashboard", {"script"},
+	             DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_plan_dashboard>),
+	             "visualization",
+	             "The plan of a dashboard script for flAPI (contract version 1), as JSON: setup, variables, tabs and "
+	             "one query per panel. Fails when flAPI can't serve the script: anofox_lint_dashboard says why.",
+	             "anofox_plan_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
+	RegisterText(loader, "anofox_lint_dashboard", {"script"},
+	             DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardTextFunction<anofox_viz_lint_dashboard>),
+	             "visualization",
+	             "What keeps flAPI from serving a dashboard script (severity 'error') and what is worth a look "
+	             "('warning'), as a JSON array of {severity, panel, message, code}; NULL when there is nothing.",
+	             "anofox_lint_dashboard('SELECT 42::METRIC, ''Answer''::LABEL;')");
+	RegisterText(loader, "anofox_render_dashboard_svg", {"script", "tab", "view"},
+	             DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, DashboardSvgFunction), "visualization",
+	             "One tab of a dashboard as an SVG, without its tables: flAPI's fallback where the host blocks "
+	             "WebAssembly. Runs the dashboard on a connection of its own. The view is JSON with the variables' "
+	             "values and the columns to hide, which must be given.",
+	             "anofox_render_dashboard_svg('SELECT 42::METRIC, ''Answer''::LABEL;', 'main', "
+	             "'{\"vars\": {}, \"redact\": []}')",
+	             true);
+	RegisterText(loader, "anofox_visualization_version", {}, ConstantTextFunction<ExtensionVersion>, "metadata",
+	             "The version of this extension. The renderer bundle that flAPI serves must have the same.",
+	             "anofox_visualization_version()");
+}
+
 void LoadInternal(ExtensionLoader &loader) {
 	EnsureTelemetryDefault(loader);
 	// Guarded: anofox_render is the single user-facing entry point. Every
 	// anofox_bar/_line/_scatter/_area/_xy/_xyc macro below expands to a call to
 	// it, so one guard puts the issue link on a failure from any of them.
-	ScalarFunction render("anofox_render", {LogicalType::VARCHAR}, LogicalType::VARCHAR,
-	                      DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, AnofoxRenderFunction));
-	NameParameter(render, 0, "spec", HasSignature<ScalarFunction> {});
-	// A bad spec is a real SQL error (InvalidInputException). DuckDB 2.0
-	// turns an error from a function not marked fallible into an INTERNAL
-	// error (#372); SetErrorMode exists on 1.5.6 and 2.0 alike.
-	render.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
-	{
-		CreateScalarFunctionInfo info(std::move(render));
-		FunctionDescription desc;
-		desc.description =
-		    "Render a chart specification to an SVG string. The spec is JSON carrying 'rows' (the data), "
-		    "'roles' (which column plays which part: XAXIS, BARCHART, CATEGORY, ...) and optional 'width' "
-		    "and 'height' -- or 'plot' (terms, prediction, curve, summary, obs, diagnostics, tests, compare, "
-		    "partial, auto) with rows "
-		    "named by the anofox contract. The anofox_bar/_xy/... and anofox_plot_* macros build this spec for you.";
-		desc.parameter_names = {"spec"};
-		desc.parameter_types = {LogicalType::VARCHAR};
-		desc.examples = {"anofox_render(json_object('rows', to_json([{c0: 'Jan', c1: 10}]), "
-		                 "'roles', '[[0,\"XAXIS\"],[1,\"BARCHART\"]]'::JSON))"};
-		desc.categories = {"visualization"};
-		info.descriptions.push_back(std::move(desc));
-		loader.RegisterFunction(std::move(info));
-	}
+	RegisterText(loader, "anofox_render", {"spec"}, DATAZOO_GUARD(ANOFOX_VISUALIZATION_BANNER, AnofoxRenderFunction),
+	             "visualization",
+	             "Render a chart specification to an SVG string. The spec is JSON carrying 'rows' (the data), "
+	             "'roles' (which column plays which part: XAXIS, BARCHART, CATEGORY, ...) and optional 'width' "
+	             "and 'height' -- or 'plot' (terms, prediction, curve, summary, obs, diagnostics, tests, compare, "
+	             "partial, auto) with rows "
+	             "named by the anofox contract. The anofox_bar/_xy/... and anofox_plot_* macros build this spec for you.",
+	             "anofox_render(json_object('rows', to_json([{c0: 'Jan', c1: 10}]), "
+	             "'roles', '[[0,\"XAXIS\"],[1,\"BARCHART\"]]'::JSON))");
 
 	// anofox_contract_version() is shared by the anofox family (statistics,
 	// forecast, visualization): whichever extension loads first registers it.
 	// The version itself lives in the Rust core (src/contract.rs).
 	if (!loader.TryGetFunction("anofox_contract_version")) {
-		ScalarFunction version("anofox_contract_version", {}, LogicalType::VARCHAR,
-		                       [](DataChunk &args, ExpressionState &state, Vector &result) {
-			                       result.SetVectorType(VectorType::CONSTANT_VECTOR);
-			                       ConstantVector::GetData<string_t>(result)[0] =
-			                           StringVector::AddString(result, anofox_viz_contract_version());
-		                       });
-		CreateScalarFunctionInfo info(std::move(version));
-		FunctionDescription desc;
-		desc.description = "Returns the version of the anofox integration contract (output schemas and "
-		                   "duckdb_functions() tags) whose tables the anofox_plot_* macros consume.";
-		desc.examples = {"anofox_contract_version()"};
-		desc.categories = {"metadata"};
-		info.descriptions.push_back(std::move(desc));
-		loader.RegisterFunction(std::move(info));
+		RegisterText(loader, "anofox_contract_version", {}, ConstantTextFunction<anofox_viz_contract_version>, "metadata",
+		             "Returns the version of the anofox integration contract (output schemas and "
+		             "duckdb_functions() tags) whose tables the anofox_plot_* macros consume.",
+		             "anofox_contract_version()");
 	}
+
+	RegisterDashboardFunctions(loader);
 
 	for (idx_t i = 0; i < anofox_viz_macro_count(); i++) {
 		auto info = AnofoxMacroInfo(i);
