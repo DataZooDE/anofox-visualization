@@ -13,3 +13,39 @@ reason = "rustybuzz unmaintained; via usvg 0.47 and typst 0.15 (#811)"
 id = "RUSTSEC-2026-0192"
 ignoreUntil = 2027-02-01
 reason = "ttf-parser unmaintained; via usvg 0.47 and typst 0.15 (#811)"
+
+# quick-xml 0.38 through citationberg 0.7 (its latest), which reads CSL style
+# files with it. Reports only use hayagriva's built-in styles, never a file; a
+# ```{=typst} block can name one, but its author can run any Typst code anyway.
+# Drop both once citationberg moves to quick-xml 0.41 or later (#1615).
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0194"
+ignoreUntil = 2027-02-01
+reason = "quick-xml 0.38 via citationberg 0.7; no untrusted XML reaches it (#1615)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0195"
+ignoreUntil = 2027-02-01
+reason = "quick-xml 0.38 via citationberg 0.7; no untrusted XML reaches it (#1615)"
+
+# Unmaintained notices (no vulnerability) for crates of Typst 0.15, hayagriva
+# and serde_yaml (#1615).
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+ignoreUntil = 2027-02-01
+reason = "bincode 1.3 unmaintained; via syntect and typst 0.15 (#1615)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0320"
+ignoreUntil = 2027-02-01
+reason = "yaml-rust unmaintained; via syntect and typst 0.15 (#1615)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+ignoreUntil = 2027-02-01
+reason = "paste unmaintained; via biblatex and hayagriva 0.10 (#1615)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+ignoreUntil = 2027-02-01
+reason = "unsafe-libyaml unmaintained; via serde_yaml (#1615)"
