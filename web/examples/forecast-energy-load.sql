@@ -89,15 +89,17 @@ SELECT * FROM ts_cv_folds_by('el_load', substation, ds, load_mw, 3, 168, MAP{});
 
 -- Backtest: each method forecasts every fold's test week from its training
 -- data. SeasonalNaive (same hour last week) is the benchmark to beat.
+-- (columns named by position: anofox_forecast names the date and the target
+-- after yours since 2026.12.11, `ds` and `y` before)
 CREATE OR REPLACE TABLE el_cv AS
 SELECT 'SeasonalNaive' AS method, fold_id, substation, ds, y AS actual, yhat, yhat_lower, yhat_upper
-FROM ts_cv_forecast_by('el_folds', substation, ds, load_mw, 'SeasonalNaive', MAP{'seasonal_period': '168'})
+FROM ts_cv_forecast_by('el_folds', substation, ds, load_mw, 'SeasonalNaive', MAP{'seasonal_period': '168'}) AS f(fold_id, substation, ds, y)
 UNION ALL
 SELECT 'MSTL', fold_id, substation, ds, y, yhat, yhat_lower, yhat_upper
-FROM ts_cv_forecast_by('el_folds', substation, ds, load_mw, 'MSTL', MAP{'seasonal_periods': '[24,168]'})
+FROM ts_cv_forecast_by('el_folds', substation, ds, load_mw, 'MSTL', MAP{'seasonal_periods': '[24,168]'}) AS f(fold_id, substation, ds, y)
 UNION ALL
 SELECT 'AutoTheta', fold_id, substation, ds, y, yhat, yhat_lower, yhat_upper
-FROM ts_cv_forecast_by('el_folds', substation, ds, load_mw, 'AutoTheta', MAP{'seasonal_period': '168'});
+FROM ts_cv_forecast_by('el_folds', substation, ds, load_mw, 'AutoTheta', MAP{'seasonal_period': '168'}) AS f(fold_id, substation, ds, y);
 
 -- Backtest scores per substation × method; the winner (lowest MAE) forecasts.
 CREATE OR REPLACE TABLE el_score AS

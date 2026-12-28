@@ -104,18 +104,20 @@ FROM cc_contacts WHERE ds > DATE '2026-08-23' GROUP BY queue, isodow(ds), slot;
 CREATE OR REPLACE TABLE cc_folds AS
 SELECT * FROM ts_cv_folds_by('cc_daily', queue, ds, contacts, 4, 21, MAP{});
 
+-- (columns named by position: anofox_forecast names the date and the target
+-- after yours since 2026.12.11, `ds` and `y` before)
 CREATE OR REPLACE TABLE cc_cv AS
 SELECT 'SeasonalNaive' AS method, fold_id, queue, ds::DATE AS ds, y AS actual, greatest(yhat, 0) AS yhat
-FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'SeasonalNaive', MAP{'seasonal_period': '7'})
+FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'SeasonalNaive', MAP{'seasonal_period': '7'}) AS f(fold_id, queue, ds, y)
 UNION ALL
 SELECT 'AutoETS', fold_id, queue, ds::DATE, y, greatest(yhat, 0)
-FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'AutoETS', MAP{'seasonal_period': '7'})
+FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'AutoETS', MAP{'seasonal_period': '7'}) AS f(fold_id, queue, ds, y)
 UNION ALL
 SELECT 'AutoTheta', fold_id, queue, ds::DATE, y, greatest(yhat, 0)
-FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'AutoTheta', MAP{'seasonal_period': '7'})
+FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'AutoTheta', MAP{'seasonal_period': '7'}) AS f(fold_id, queue, ds, y)
 UNION ALL
 SELECT 'MSTL', fold_id, queue, ds::DATE, y, greatest(yhat, 0)
-FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'MSTL', MAP{'seasonal_periods': '[7]'});
+FROM ts_cv_forecast_by('cc_folds', queue, ds, contacts, 'MSTL', MAP{'seasonal_periods': '[7]'}) AS f(fold_id, queue, ds, y);
 
 -- Scores on open days (Sundays are closed, not forecast errors).
 CREATE OR REPLACE TABLE cc_score AS
@@ -249,7 +251,7 @@ SELECT round(sum(agent_hours))::COMPACT, (SELECT sum(rostered_hours) FROM cc_day
        'agent-hours needed — enough hours, in the wrong half-hours'::LABEL,
        'Agents needed per half-hour (Erlang C, with the shrinkage added), summed over the three weeks; rostered = the current shift plan.'::INFO
 FROM cc_day;
-SELECT max(peak_heads)::METRIC, ('agents needed in the busiest half-hour (' || (SELECT queue || ', ' || strftime(ds, '%a %d %b') FROM cc_day ORDER BY peak_heads DESC LIMIT 1) || ')')::LABEL
+SELECT max(peak_heads)::METRIC, ('agents needed in the busiest half-hour (' || (SELECT queue || ', ' || strftime(ds, '%a %d %b') FROM cc_day ORDER BY peak_heads DESC, ds, queue LIMIT 1) || ')')::LABEL
 FROM cc_day;
 SELECT sum(slots_short)::METRIC, 'half-hours the current roster is short'::LABEL, '=0:good; <20:warn; bad'::THRESHOLDS FROM cc_day;
 SELECT round(sum(sl_rostered * contacts) / sum(contacts), 1)::PERCENT,
@@ -394,8 +396,8 @@ SELECT 'Roster recommendation'::TAB;
 SELECT 12::COL;
 SELECT ('**Recommendation.** With the current shift plan ' || (SELECT count(*) FROM cc_day WHERE short_by > 0) || ' of '
         || (SELECT count(*) FROM cc_day) || ' queue-days are short at some point. Biggest gaps: '
-        || (SELECT string_agg('**' || queue || ' ' || strftime(ds, '%a %d %b') || '** (+' || short_by || ' at ' || strftime(DATE '2000-01-01' + worst_slot, '%H:%M') || ')', ', ' ORDER BY short_by DESC)
-            FROM (SELECT * FROM cc_day WHERE short_by > 0 ORDER BY short_by DESC LIMIT 3))
+        || (SELECT string_agg('**' || queue || ' ' || strftime(ds, '%a %d %b') || '** (+' || short_by || ' at ' || strftime(DATE '2000-01-01' + worst_slot, '%H:%M') || ')', ', ' ORDER BY short_by DESC, ds, queue)
+            FROM (SELECT * FROM cc_day WHERE short_by > 0 ORDER BY short_by DESC, ds, queue LIMIT 3))
         || '. Add the agents to the shift that covers the worst half-hour (table below); lower the planning quantile or the service level above to see the cost of a leaner roster.')::MARKDOWN,
        CASE WHEN (SELECT count(*) FROM cc_day WHERE short_by > 0) > 0 THEN 'warning' ELSE 'success' END::CALLOUT,
        'What to do'::TITLE;

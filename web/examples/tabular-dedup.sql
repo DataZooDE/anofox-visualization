@@ -223,5 +223,5 @@ SELECT 'Pairs for review (threshold ≤ score < auto-merge), the most doubtful f
        p.truth AS "Label" ::BADGE
 FROM dd_pairs p JOIN dd_records a ON a.record_id = p.a_id JOIN dd_records b ON b.record_id = p.b_id
 WHERE p.score >= dd_t() AND p.score < dd_auto() AND dd_sys(dd_sysname(p.a_source), dd_sysname(p.b_source))
-ORDER BY p.score, p.a_id
+ORDER BY p.score, p.a_id, p.b_id
 LIMIT 150;

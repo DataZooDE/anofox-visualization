@@ -76,7 +76,7 @@ SELECT anofox_plot(t) FROM ols_tidy_by('d', grp, y, [x1, x2]) t WHERE grp = 'B';
 
 ## Forecasts (anofox_forecast)
 
-`ts_forecast_by(table, id, ds, y, model, horizon, freq)` returns `id, forecast_step, ds, yhat, yhat_lower, yhat_upper, model_name` (no `y`). Union the history so the plot shows actuals, then the forecast fan; several ids become panels, `GROUP BY id` gives one SVG each.
+`ts_forecast_by(table, id, ds, y, model, horizon, freq)` returns `id, forecast_step, ds, yhat, yhat_lower, yhat_upper, model_name` (no `y`). Key and date keep your column names since anofox_forecast 2026.12.11; before, the date was always `ds`. A query for both names them by position: `… AS f(id, step, ds)`. Union the history so the plot shows actuals, then the forecast fan; several ids become panels, `GROUP BY id` gives one SVG each.
 
 ```sql
 LOAD anofox_forecast;

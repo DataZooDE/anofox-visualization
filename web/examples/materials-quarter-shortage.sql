@@ -42,10 +42,12 @@ SELECT sku, date_trunc('week', ds)::DATE AS week, sum(demand)::DOUBLE AS demand
 FROM mq_days GROUP BY ALL HAVING count(DISTINCT ds) = 7;
 
 -- 13 weeks ahead, 95 % intervals; σ per week from the interval's half width.
+-- (columns named by position: anofox_forecast names the date after yours since
+-- 2026.12.11, `ds` before)
 CREATE OR REPLACE TABLE mq_fc AS
-SELECT sku, forecast_step AS step, ds AS week, greatest(yhat, 0) AS yhat,
+SELECT sku, step, week, greatest(yhat, 0) AS yhat,
        (yhat_upper - yhat_lower) / (2 * 1.96) AS sigma
-FROM ts_forecast_by('mq_weeks', sku, week, demand, 'AutoETS', 13, '1w', MAP{'confidence_level': '0.95'});
+FROM ts_forecast_by('mq_weeks', sku, week, demand, 'AutoETS', 13, '1w', MAP{'confidence_level': '0.95'}) AS f(sku, step, week);
 
 -- Standard normal CDF, logistic approximation.
 CREATE OR REPLACE MACRO mq_phi(z) AS 1 / (1 + exp(-1.702 * z));
