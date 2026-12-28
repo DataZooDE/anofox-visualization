@@ -84,7 +84,17 @@ curl -s http://127.0.0.1:8080/healthz
 # {"status":"ok","dashboards":3,"epoch":1,"snapshot_age_s":4,"refresh_s":null,"refreshing":false,"refresh_failed":false}
 ```
 
-The DuckDB CLI must be the version the extension was built for (1.5.6 here).
+The DuckDB CLI must be 2.0.1 or 1.5.6: each release is tested with both.
+
+**From 1.5.6 to 2.0.1.** The container image runs 2.0.1; on your own host you
+swap the CLI when you like. Database files written by 1.5.6 open in 2.0.1 and
+stay readable for 1.5.6 while 2.0.1 writes to them. A file 2.0.1 *creates* does
+not open in 1.5.6, unless you attach it with `(STORAGE_VERSION 'v1.5.0')`. So
+back up the files the server creates before you switch if you may go back.
+Run `dashboard --check` with 2.0.1 on your dashboards first: lambdas written
+`x -> …` are an error there. [DuckDB 2.0](DOCS.md#duckdb-20) lists what else
+is different.
+
 The extension is unsigned, so `run-locked.sh` passes `-unsigned`.
 
 ### Options that matter for deployment

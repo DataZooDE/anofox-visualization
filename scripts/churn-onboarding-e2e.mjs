@@ -6,7 +6,7 @@
 // test checks the fit against it, and that picking a Pro customer re-runs
 // cox_survival (the call keeps fewer extra Pro customers than Basic ones).
 //
-//   scripts/build-wasm-pkg.sh && scripts/fetch-wasm-extensions.sh "$(cat .duckdb-version)"
+//   scripts/build-wasm-pkg.sh && scripts/fetch-wasm-extensions.sh
 //   (cd web && python3 ../serve_nocache.py 8947 &)
 //   NODE_PATH=<dir with playwright>/node_modules node scripts/churn-onboarding-e2e.mjs [--url http://127.0.0.1:8947/] [--shot out.png]
 import { createRequire } from "module";

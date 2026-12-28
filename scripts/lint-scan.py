@@ -13,10 +13,10 @@ served folder against a database built from its own init script, and any
                                [--duckdb duckdb] [--unsigned] [--json out.json]
                                [--plugin file.wasm …]
 
-The `duckdb` CLI must be 1.5.6 with anofox_forecast and anofox_statistics
-installed (signed, from community):
-  duckdb -c "INSTALL anofox_forecast FROM community; INSTALL anofox_statistics FROM community"
---unsigned starts it -unsigned, for locally installed unsigned builds.
+The `duckdb` CLI must be 2.0.1 or 1.5.6 with anofox_forecast and
+anofox_statistics installed:
+  duckdb -unsigned -c "INSTALL anofox_forecast FROM community; INSTALL anofox_statistics FROM 'https://get.erpl.io'"
+--unsigned starts it -unsigned, for the unsigned build from get.erpl.io.
 --plugin (repeatable) loads a runtime plugin, as `dashboard --plugin` (#1218:
 factor graphs, scripts/web-plugins.sh); the dashboard CLI needs `plugins`.
 

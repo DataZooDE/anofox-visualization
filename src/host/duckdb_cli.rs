@@ -1,6 +1,6 @@
 //! Helpers for the `duckdb` CLI children this crate spawns (`src/bin/serve.rs`,
 //! `src/bin/dashboard.rs`): detect the CLI's DuckDB major version once per
-//! process, warn if it differs from this build's pin, and add `-no-agent`
+//! process, warn if this build isn't tested with it, and add `-no-agent`
 //! only when the CLI actually understands it (#352).
 //!
 //! DuckDB 2.0 added CLI "agent mode" (Markdown output, errors as JSON,
@@ -18,8 +18,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// This build's DuckDB pin (`.duckdb-version`, the release pin -- untouched
-/// by #352's groundwork).
+/// This build's DuckDB pin (`.duckdb-version`).
 pub const PINNED_DUCKDB_VERSION: &str =
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/.duckdb-version"));
 
@@ -47,9 +46,20 @@ pub fn parse_duckdb_major(output: &str) -> Option<u32> {
     None
 }
 
-/// This build's pinned major version (parsed from `.duckdb-version`).
-pub fn pinned_major() -> Option<u32> {
-    parse_duckdb_major(PINNED_DUCKDB_VERSION)
+/// Supported next to the pin: the test suite and the locked server run on it
+/// too (`duckdb-1-5-compat` in ci.yml), and releases are offered for it.
+pub const ALSO_SUPPORTED_DUCKDB: &str = "v1.5.6";
+
+/// The DuckDB versions this build is tested with, the pin first.
+pub fn supported_versions() -> [&'static str; 2] {
+    [PINNED_DUCKDB_VERSION.trim(), ALSO_SUPPORTED_DUCKDB]
+}
+
+/// Whether one of [`supported_versions`] has this major version.
+fn supports_major(major: u32) -> bool {
+    supported_versions()
+        .iter()
+        .any(|v| parse_duckdb_major(v) == Some(major))
 }
 
 /// Runs `<bin> --version` and parses its major version; `None` if the binary
@@ -69,28 +79,17 @@ struct CliInfo {
 static CLI_INFO: OnceLock<CliInfo> = OnceLock::new();
 
 /// Detected once per process (first caller pays the `--version` round trip;
-/// every later call reuses it): the CLI major version is compared against
-/// this build's pin and a mismatch is reported on stderr exactly once,
-/// because DuckDB's on-disk format is one-way across major versions -- a 2.0
-/// file cannot be opened by a 1.x CLI, and vice versa (#352) -- so a
-/// mismatched child can silently fail to read or write what the other side
-/// expects.
+/// every later call reuses it). A CLI of a major version this build isn't
+/// tested with is reported on stderr exactly once (#352, #1408).
 fn cli_info(bin: &str) -> &'static CliInfo {
     CLI_INFO.get_or_init(|| {
         let cli_major = detect_major_version(bin);
-        if let (Some(cli_major), Some(pinned)) = (cli_major, pinned_major()) {
-            if cli_major != pinned {
-                eprintln!(
-                    "anofox_visualization: warning: the `{bin}` CLI on PATH reports DuckDB \
-                     major version {cli_major}, but this build is pinned to {pin} \
-                     ({full}). DuckDB's storage format is one-way across major versions -- \
-                     a database written by one cannot be opened by the other -- so mixing \
-                     them can leave a file this process reads or writes unusable on the \
-                     other side.",
-                    pin = pinned,
-                    full = PINNED_DUCKDB_VERSION.trim(),
-                );
-            }
+        if let Some(cli_major) = cli_major.filter(|m| !supports_major(*m)) {
+            eprintln!(
+                "anofox_visualization: warning: the `{bin}` CLI on PATH reports DuckDB \
+                 major version {cli_major}; this build is tested with {}.",
+                supported_versions().join(" and "),
+            );
         }
         CliInfo {
             supports_no_agent: cli_major.is_some_and(|m| m >= 2),
@@ -100,7 +99,7 @@ fn cli_info(bin: &str) -> &'static CliInfo {
 
 /// Call right before spawning/running a `duckdb` CLI child: adds `-no-agent`
 /// if (and only if) the CLI on PATH understands it, and -- the first time
-/// only -- warns on a major-version mismatch against this build's pin.
+/// only -- warns on a major version this build isn't tested with.
 pub fn prepare(bin: &str, cmd: &mut Command) {
     if cli_info(bin).supports_no_agent {
         cmd.arg("-no-agent");
@@ -632,10 +631,11 @@ mod tests {
     }
 
     #[test]
-    fn pinned_major_matches_dot_duckdb_version() {
-        // .duckdb-version is "v1.5.6\n" today; this guards against a future
-        // bump leaving the parser behind, not against changing the pin.
-        assert_eq!(pinned_major(), Some(1));
+    fn supports_the_major_versions_of_both_tested_releases() {
+        // guards against a bump of .duckdb-version leaving the parser behind
+        assert!(parse_duckdb_major(PINNED_DUCKDB_VERSION).is_some());
+        assert!(supports_major(1) && supports_major(2));
+        assert!(!supports_major(0) && !supports_major(3));
     }
 
     /// A fake `duckdb` script that only answers `--version`, to test

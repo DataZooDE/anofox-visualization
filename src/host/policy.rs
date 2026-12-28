@@ -62,11 +62,6 @@ pub const CTE_PREFIX: &str = "__anofox_cte_";
 /// function still has to be reviewed by name (sec-review-362.md L-1).
 pub const FUNCTION_LIST: &str = include_str!("policy_functions.txt");
 
-/// The DuckDB version [`FUNCTION_LIST`] was first reviewed against (and the
-/// release CI pins). Also reclassified against v2.0.0 (#357); see the
-/// comment on [`FUNCTION_LIST`].
-pub const PINNED_DUCKDB: &str = "v1.5.6";
-
 /// The keyed hash behind the `hash` mask: `__anofox_policy_hash(<column id>,
 /// <value>)`, registered by the server with its secret key (HMAC-SHA256), so
 /// the key never appears in SQL, plans, errors or logs.

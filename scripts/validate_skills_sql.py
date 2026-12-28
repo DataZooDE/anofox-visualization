@@ -21,7 +21,7 @@ against the locally built C-API extension (the full toolkit build):
 Blocks are self-contained: each one creates the data it needs. A block that
 contains `LOAD anofox_statistics` / `LOAD anofox_forecast` gets that
 extension (installed once per run from https://get.erpl.io / the community
-repository, which needs network access and DuckDB v1.5.6).
+repository, which needs network access and DuckDB v2.0.1 or v1.5.6).
 
 The harness uses a private extension directory under --workdir, so it never
 touches ~/.duckdb: the built anofox_visualization is installed there from
@@ -71,7 +71,7 @@ NEEDS = {
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--duckdb", default=os.environ.get("DUCKDB", "duckdb"), help="DuckDB CLI (v1.5.6)")
+    p.add_argument("--duckdb", default=os.environ.get("DUCKDB", "duckdb"), help="DuckDB CLI (v2.0.1 or v1.5.6)")
     p.add_argument("--ext", required=True, help="the built C-API anofox_visualization.duckdb_extension")
     p.add_argument(
         "--dashboard",

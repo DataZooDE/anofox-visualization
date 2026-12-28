@@ -6,6 +6,7 @@
 #   VERSION         extension/CLI version: [workspace.package] version in Cargo.toml
 #   TAG             release tag (RELEASE_TAG, default v$VERSION)
 #   DUCKDB_VERSION  the DuckDB release we build/test against: .duckdb-version
+#                   (the browser has its own: .duckdb-wasm-version)
 #   DUCKDB_ALSO     further DuckDB releases the same extension file is tested against and
 #                   offered for (space-separated, #1408): it uses the stable C API
 #   PLATFORM        DuckDB platform string (linux_amd64, osx_arm64, windows_amd64, ...)
@@ -19,7 +20,7 @@ if command -v cygpath >/dev/null 2>&1; then ROOT="$(cygpath -m "$ROOT")"; fi
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 TAG="${RELEASE_TAG:-v$VERSION}"
 DUCKDB_VERSION="${DUCKDB_VERSION:-$(tr -d '[:space:]' < "$ROOT/.duckdb-version")}"
-DUCKDB_ALSO="${DUCKDB_ALSO-v2.0.1}"
+DUCKDB_ALSO="${DUCKDB_ALSO-v1.5.6}"
 DIST="${DIST:-$ROOT/dist}"
 
 if [ -z "${PYTHON:-}" ]; then
@@ -48,7 +49,7 @@ case "$PLATFORM" in windows_*) EXE=.exe ;; *) EXE= ;; esac
 # against, which platform. DuckDB derives the extension name (and so the
 # `<name>_init_c_api` entry point) from the file name up to the FIRST dot, so
 # the name must start with `anofox_visualization.` and use dots as separators:
-#   anofox_visualization.v2026.10.15.duckdb-v1.5.6.linux_amd64.duckdb_extension
+#   anofox_visualization.v2027.1.4.duckdb-v2.0.1.linux_amd64.duckdb_extension
 ext_asset_name() {
   echo "anofox_visualization.$TAG.duckdb-$DUCKDB_VERSION.$PLATFORM.duckdb_extension"
 }

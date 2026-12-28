@@ -9,7 +9,7 @@
 #   usage: scripts/release/pin-wasm-extensions.sh <tag>   tag must start wasm-ext-
 #
 #   PIN_TARGET   commit/branch to attach the release to (default: HEAD)
-#   VER          DuckDB version to pin (default: .duckdb-version)
+#   VER          DuckDB version to pin (default: .duckdb-wasm-version)
 set -euo pipefail
 # shellcheck source=scripts/release/common.sh
 . "$(dirname "$0")/common.sh"
@@ -19,7 +19,7 @@ case "$TAG" in
   wasm-ext-*) ;;
   *) echo "$TAG: tag must start with wasm-ext- (this is a pinned-build pre-release, not an anofox-visualization release)" >&2; exit 2 ;;
 esac
-VER="${VER:-$(cat "$ROOT/.duckdb-version")}"
+VER="${VER:-$(cat "$ROOT/.duckdb-wasm-version")}"
 EXTS=(anofox_statistics anofox_forecast)
 PLATFORMS=(wasm_eh wasm_mvp)
 

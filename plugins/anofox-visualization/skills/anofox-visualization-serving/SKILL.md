@@ -72,7 +72,7 @@ SELECT anofox_serve_stop(8095);
 
 ## Deployment (`docs/deployment.md`)
 
-- **Process**: put the start SQL in a file and run `DUCKDB=/opt/anofox/duckdb deploy/run-locked.sh /etc/anofox/serve.sql` — it keeps the DuckDB CLI's stdin open, passes `-unsigned`, exits 1 on a SERVE_SQL error; `ANOFOX_CONTROL=/run/anofox/control` makes a private FIFO for SQL such as `SELECT anofox_serve_refresh(8080);`. The CLI must be the extension's DuckDB version (1.5.6).
+- **Process**: put the start SQL in a file and run `DUCKDB=/opt/anofox/duckdb deploy/run-locked.sh /etc/anofox/serve.sql` — it keeps the DuckDB CLI's stdin open, passes `-unsigned`, exits 1 on a SERVE_SQL error; `ANOFOX_CONTROL=/run/anofox/control` makes a private FIFO for SQL such as `SELECT anofox_serve_refresh(8080);`. The CLI must be DuckDB 2.0.1 or 1.5.6.
 - **systemd**: `deploy/anofox-dashboards.service` (DynamicUser, PrivateTmp with `TMPDIR=/var/tmp` — the snapshot belongs on disk, `MemoryMax`, sandboxing).
 - **Docker**: `docker build -f deploy/Dockerfile -t anofox-dashboards .`; run with `-p 127.0.0.1:8080:8080 --read-only -v /tmp`, data and dashboards mounted `:ro`, `"bind": "0.0.0.0"`; keep host and container port equal or add the host port to `hosts`.
 - **Reverse proxy**: TLS and login at Caddy / nginx in front of a loopback-bound server; forward `Host` and list it in `hosts`.

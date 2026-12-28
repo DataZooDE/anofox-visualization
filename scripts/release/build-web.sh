@@ -17,7 +17,7 @@ echo "== build web/pkg (wasm) =="
 ensure_web_pkg
 
 echo "== fetch web/localext (pinned DuckDB-Wasm extensions) =="
-DATAZOO_DISABLE_TELEMETRY=1 "$ROOT/scripts/fetch-wasm-extensions.sh" "$DUCKDB_VERSION"
+DATAZOO_DISABLE_TELEMETRY=1 "$ROOT/scripts/fetch-wasm-extensions.sh"
 
 echo "== fetch web/vendor/duckdb-wasm (pinned DuckDB-Wasm, #832) =="
 "$ROOT/scripts/fetch-duckdb-wasm.sh"

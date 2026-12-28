@@ -19,7 +19,7 @@ user-invocable: false
 
 # Anofox Visualization — Statistics Plots (contract macros) Cheat Sheet
 
-**Extension:** `anofox_visualization` (CalVer 2026.12.28) | **Contract:** `anofox_contract_version()` = `'1'` | **Producers:** `anofox_statistics` v0.13, `anofox_forecast`, `anofox_tabular` | **DuckDB:** v1.5.6
+**Extension:** `anofox_visualization` (CalVer 2026.12.28) | **Contract:** `anofox_contract_version()` = `'1'` | **Producers:** `anofox_statistics` v0.13, `anofox_forecast`, `anofox_tabular` | **DuckDB:** v2.0.1 or v1.5.6
 
 anofox-statistics and anofox-forecast return plot-ready **long tables** with fixed columns (the anofox integration contract: `terms`, `summary`, `obs`, `prediction`, `curve`, `test`, `events`). One macro per schema renders such a table to SVG. The schemas and their producers are documented in the **anofox-statistics-plotting** skill of the anofox-statistics plugin; this skill is the consumer side.
 
@@ -129,7 +129,7 @@ A full example of every producer in ten tabs: `web/examples/statistics-showcase.
 ## Setup
 
 ```sh
-duckdb -unsigned        # DuckDB v1.5.6: get.erpl.io serves stale anofox_statistics builds for v1.5.5 / v1.5.4
+duckdb -unsigned        # DuckDB v2.0.1 or v1.5.6: get.erpl.io serves stale anofox_statistics builds for v1.5.5 / v1.5.4
 ```
 
 ```sql skip
@@ -164,4 +164,4 @@ Read only the file the task needs (paths relative to this skill):
 8. **`ts_forecast_by` has no `y`**: union the history, or the plot shows only the forecast.
 9. **Bookkeeping metrics** (`n_observations`, `n_features`, `iterations`) are hidden in `anofox_plot_summary` unless `metrics :=` asks for them.
 10. **`lambda` is a SQL keyword**: quote `"lambda"` when you select it from CV tables.
-11. **Versions**: DuckDB v1.5.6, `-unsigned`, `INSTALL anofox_statistics FROM 'https://get.erpl.io'`; `anofox_contract_version()` must be `'1'` (the function is shared: whichever anofox extension loads first registers it).
+11. **Versions**: DuckDB v2.0.1 or v1.5.6, `-unsigned`, `INSTALL anofox_statistics FROM 'https://get.erpl.io'`; `anofox_contract_version()` must be `'1'` (the function is shared: whichever anofox extension loads first registers it).

@@ -58,6 +58,10 @@ DuckDB scans the pandas DataFrame `coefs` by its variable name; polars
 DataFrames and Arrow tables work the same way (or `con.register("coefs",
 df)`). In Jupyter, show the SVG with `IPython.display.SVG(svg)`.
 
+With DuckDB 2.0, `con.register(…)` is an error while a result is still open,
+and `fetchone()` leaves it open even after the only row: read with
+`fetchall()[0][0]` before you register the next table.
+
 **Name the row with an alias that is not a column.** The macros take the
 whole row (`anofox_plot_terms(r)`), and a column with the alias's name wins
 over the row: statsmodels' summary table has a column `t`, so `SELECT

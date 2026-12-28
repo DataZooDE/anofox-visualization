@@ -7,7 +7,7 @@
 # SERVE_SQL and the data are mounted. In a container the server must bind
 # 0.0.0.0 ("bind" in the options) — publish the port on the host's loopback
 # (-p 127.0.0.1:8080:8080) and put the TLS proxy in front.
-ARG DUCKDB_VERSION=1.5.6
+ARG DUCKDB_VERSION=2.0.1
 # Must match the `wasm-bindgen` crate pinned in Cargo.lock — build-native.sh
 # checks this itself and fails loudly on a mismatch (#552).
 ARG WASM_BINDGEN_VERSION=0.2.129
@@ -26,10 +26,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends clang libclang-
  && curl -sSfL "https://github.com/rustwasm/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
     | tar -xz --strip-components=1 -C /usr/local/bin "wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl/wasm-bindgen" \
  && curl -sSfL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" \
-    | tar -xz --strip-components=2 -C /usr/local/bin "binaryen-${BINARYEN_VERSION}/bin/wasm-opt" \
- && curl -sSfL -o /tmp/duckdb.zip https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/duckdb_cli-linux-amd64.zip \
- && unzip -d /usr/local/bin /tmp/duckdb.zip && rm /tmp/duckdb.zip
+    | tar -xz --strip-components=2 -C /usr/local/bin "binaryen-${BINARYEN_VERSION}/bin/wasm-opt"
 WORKDIR /src
+# one place knows DuckDB's file names (they changed with 2.0)
+COPY Cargo.toml ./
+COPY scripts/release/common.sh scripts/release/install-duckdb-cli.sh scripts/release/
+RUN DUCKDB_VERSION="v${DUCKDB_VERSION}" PLATFORM=linux_amd64 bash scripts/release/install-duckdb-cli.sh /usr/local/bin
 COPY . .
 RUN mkdir -p /out && DUCKDB=/usr/local/bin/duckdb OUT=/out/anofox_visualization.duckdb_extension duckext/scripts/build-native.sh --release
 
