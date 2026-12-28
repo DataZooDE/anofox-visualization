@@ -58,7 +58,7 @@ builder runs on DuckDB-Wasm, nothing to install.
 - **The browser builder runs DuckDB 1.5.6.** The extension works on 1.5.6 and 2.0.1; the builder moves to 2.0 when a stable DuckDB-Wasm for it is out.
 - **No drag-and-drop.** Dashboards are SQL. The builder helps you write it; it doesn't hide it.
 - **The AI assistant is off** unless an installation turns it on, and it then uses your own Claude API key. It is still being evaluated.
-- **PowerPoint is generated, not round-tripped.** Edits made in PowerPoint don't flow back into the `.md`; `dashboard import` is a one-time start. Charts are pictures, not editable PowerPoint charts.
+- **PowerPoint edits come back only when you import them.** `dashboard import deck.pptx` turns the deck into Markdown again; slides nobody changed come back exactly if it was exported with `--embed-source`. Charts are pictures unless you ask for editable ones (`charts: editable`: bars, lines, areas, pies, donuts, scatters).
 - **Plugins are new.** The `dashboard` CLI, `serve`, the DuckDB extension and the browser builder load them, and the releases ship plugin `.wasm` files; the plugin interface may still change.
 
 ## Quick start
