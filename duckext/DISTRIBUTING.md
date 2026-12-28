@@ -74,6 +74,7 @@ extensions and publishes them in DuckDB's repository layout
 
 ```
 https://datazoode.github.io/anofox-visualization/extensions/v1.5.6/<platform>/anofox_visualization.duckdb_extension.gz
+https://datazoode.github.io/anofox-visualization/extensions/v2.0.1/<platform>/anofox_visualization.duckdb_extension.gz   # the same file
 ```
 
 ```sql
@@ -92,7 +93,7 @@ it. Only a repository with no published release at all (first bootstrap)
 deploys the app without `/extensions`.
 
 DuckDB requests `<repository>/<its own version>/<platform>/…`, so only DuckDB
-v1.5.6 finds the files there. C-API (`C_STRUCT`) extensions are portable across
+v1.5.6 and v2.0.1 (`DUCKDB_ALSO` in `scripts/release/common.sh`) find the files there. C-API (`C_STRUCT`) extensions are portable across
 DuckDB releases that provide that API version (v1.2.0+), so for another DuckDB
 version download the release asset and `LOAD` it directly (or mirror the same
 `.gz` under another version directory) — unlike the C++ ABI build, which pins

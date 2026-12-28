@@ -356,22 +356,19 @@ jobs:
         run: make test
 
   duckdb-2-0-smoke:
-    # #352: non-blocking. DuckDB 2.0 LTS shipped 2026-10-21; our release pin
-    # (`.duckdb-version`) stays at v1.5.6 until ~2.0.1, but research found the
-    # Rust C-API cdylib (C_STRUCT, C-API v1.2.0) built for 1.5.6 loads
-    # unchanged on 2.0.0 (research-duckdb-2.0.md). This job builds it fresh
-    # against a real 2.0.1 CLI and runs the locked-server end-to-end smoke
-    # test, so a future break shows up here without failing CI. The 2.0
+    # #352, #1408: 2.0.1 is supported next to the release pin
+    # (`.duckdb-version`, v1.5.6): the released extension (C_STRUCT, C-API
+    # v1.2.0) is offered for both. So this job, the suite and the locked
+    # server end to end on a real 2.0.1 CLI, blocks (ci-gate). The 2.0
     # release asset is named differently (`duckdb-cli-...tar.gz`, not
     # `duckdb_cli-...zip`) — the pinned jobs above keep the old name.
     # #464: full lane only (a full test-suite re-run, not part of the PR
     # fast lane's budget).
-    name: DuckDB 2.0 smoke test (Rust C-API cdylib, non-blocking)
+    name: DuckDB 2.0 (Rust C-API cdylib, locked server)
     needs: lane
     if: needs.lane.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2024,7 +2021,7 @@ jobs:
           NEEDS_JSON: ${{ toJson(needs) }}
         run: |
           echo "$NEEDS_JSON" | jq .
-          bad=$(echo "$NEEDS_JSON" | jq -r 'to_entries[] | select(.key != "duckdb-2-0-smoke") | select(.value.result != "success" and .value.result != "skipped") | "\(.key)=\(.value.result)"')
+          bad=$(echo "$NEEDS_JSON" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key)=\(.value.result)"')
           if [ -n "$bad" ]; then
             echo "::error::not mergeable — failed or cancelled jobs:"
             echo "$bad"

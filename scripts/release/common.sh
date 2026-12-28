@@ -6,6 +6,8 @@
 #   VERSION         extension/CLI version: [workspace.package] version in Cargo.toml
 #   TAG             release tag (RELEASE_TAG, default v$VERSION)
 #   DUCKDB_VERSION  the DuckDB release we build/test against: .duckdb-version
+#   DUCKDB_ALSO     further DuckDB releases the same extension file is tested against and
+#                   offered for (space-separated, #1408): it uses the stable C API
 #   PLATFORM        DuckDB platform string (linux_amd64, osx_arm64, windows_amd64, ...)
 #   PYTHON          python interpreter (python3, or python on Windows runners)
 #   EXE             ".exe" on Windows, "" elsewhere
@@ -17,6 +19,7 @@ if command -v cygpath >/dev/null 2>&1; then ROOT="$(cygpath -m "$ROOT")"; fi
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 TAG="${RELEASE_TAG:-v$VERSION}"
 DUCKDB_VERSION="${DUCKDB_VERSION:-$(tr -d '[:space:]' < "$ROOT/.duckdb-version")}"
+DUCKDB_ALSO="${DUCKDB_ALSO-v2.0.1}"
 DIST="${DIST:-$ROOT/dist}"
 
 if [ -z "${PYTHON:-}" ]; then

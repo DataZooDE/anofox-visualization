@@ -21,11 +21,12 @@ One Cargo workspace (root `Cargo.toml`):
 | Tests | `make test` → `test/sql/*.test` | `cargo test -p anofox-visualization-duckdb`, smoke test in `build-native.sh` |
 
 **DuckDB 2.0.** The render-only build also compiles and runs its
-sqllogictests against v2.0.0 in a non-blocking CI job, and the community
-listing is built for 2.0 and (through `variegata`) for 1.5.6. The full toolkit
-is version-portable (C-API v1.2.0+). This repository's pin (`.duckdb-version`,
-v1.5.6) moves to the 2.0 line around 2.0.1, once duckdb-wasm and the other
-anofox extensions have 2.0 builds (#352).
+sqllogictests against v2.0.1 in CI, and the community listing is built for 2.0
+and (through `variegata`) for 1.5.6. The full toolkit is version-portable
+(C-API v1.2.0+): `build-extension.sh` smoke-tests each file on the pin
+(`.duckdb-version`, v1.5.6) and on `DUCKDB_ALSO` (`scripts/release/common.sh`,
+v2.0.1), and the extension repository offers it for both. The pin moves to
+2.0.1 once the other anofox extensions have builds for it (#1408).
 
 ```sh
 # render-only (needs submodules, CMake, a C++ toolchain, Rust; GEN=ninja recommended)
@@ -159,7 +160,7 @@ scripts/release/package-cli.sh       # dashboard + serve, smoke test, archive
 scripts/release/build-flapi.sh       # the renderer bundle for flAPI (docs/flapi.md)
 #   → dist/anofox-visualization-flapi-v<version>.tar.gz
 DRY_RUN=1 scripts/release/upload-release.sh v<version> dist   # SHA256SUMS only
-scripts/release/extension-repo.sh dist /tmp/repo   # → /tmp/repo/v1.5.6/<platform>/anofox_visualization.duckdb_extension.gz
+scripts/release/extension-repo.sh dist /tmp/repo   # → /tmp/repo/{v1.5.6,v2.0.1}/<platform>/anofox_visualization.duckdb_extension.gz
 scripts/release/test-extension-repo.sh             # its tests (stub gh): an incomplete release fails, #1008
 ```
 

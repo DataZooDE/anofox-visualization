@@ -2,7 +2,9 @@
 # Lay out release extension assets as a DuckDB custom extension repository:
 #   <out>/<duckdb version>/<platform>/anofox_visualization.duckdb_extension.gz
 # which `INSTALL anofox_visualization FROM '<base url>'` fetches (unsigned:
-# `duckdb -unsigned` / SET allow_unsigned_extensions = true).
+# `duckdb -unsigned` / SET allow_unsigned_extensions = true). DuckDB asks for
+# its own version only, so the same file (stable C API) is also laid out for
+# each of $DUCKDB_ALSO (common.sh), which build-extension.sh tested it on.
 #
 #   usage: scripts/release/extension-repo.sh <assets-dir> <out-dir>
 #          scripts/release/extension-repo.sh --release <tag|latest> <out-dir>
@@ -89,6 +91,12 @@ for f in "$SRC"/$EXT_GLOB; do
   mkdir -p "$dir"
   gzip -9 -n -c "$f" > "$dir/anofox_visualization.duckdb_extension.gz"
   echo "  $duckdb_version/$platform/anofox_visualization.duckdb_extension.gz"
+  for v in $DUCKDB_ALSO; do
+    [ "$v" != "$duckdb_version" ] || continue
+    mkdir -p "$OUT/$v/$platform"
+    cp "$dir/anofox_visualization.duckdb_extension.gz" "$OUT/$v/$platform/"
+    echo "  $v/$platform/anofox_visualization.duckdb_extension.gz (the same file)"
+  done
   n=$((n + 1))
 done
 [ "$n" -gt 0 ] || { echo "::error::no extension assets found in $SRC"; exit 1; }
