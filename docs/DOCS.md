@@ -22,7 +22,9 @@ This repository's own pin (`.duckdb-version`), and so the container image, is
 **v2.0.1**; 1.5.6 stays supported (#1408). The browser builder runs 1.5.6
 (`.duckdb-wasm-version`) until a stable DuckDB-Wasm 2.0 is on npm (#1406).
 
-What can look different on 2.0:
+What is different on 2.0:
+- **Lambdas.** `list_filter(l, x -> x > 1)` is an error now; 1.5.6 only warned.
+  Write `list_filter(l, lambda x: x > 1)`, which works on both.
 - **Rounding.** A `DOUBLE` just at a half can round the other way:
   `round(8.35::DOUBLE, 1)` is 8.4 on 1.5.6 and 8.3 on 2.0.1. A `DECIMAL`
   rounds as before, so cast to one where the last digit matters.

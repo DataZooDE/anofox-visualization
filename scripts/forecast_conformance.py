@@ -99,7 +99,7 @@ KEY_NAMES = "('id', 'group_col', 'unique_id')"
 
 def metric(call: str, key: str = "id") -> str:
     """A wide one-metric table (id, <metric>) → summary rows."""
-    rest = (f"COLUMNS(c -> c NOT IN {KEY_NAMES})" if key.startswith("#") else f"* EXCLUDE ({key})")
+    rest = (f"COLUMNS(lambda c: c NOT IN {KEY_NAMES})" if key.startswith("#") else f"* EXCLUDE ({key})")
     return (f"(UNPIVOT (SELECT {key} AS id, 'AutoETS' AS model_id, {rest} FROM {call}) "
             "ON COLUMNS(* EXCLUDE (id, model_id)) INTO NAME metric VALUE value)")
 
@@ -168,7 +168,7 @@ def producers(dated: bool) -> dict[str, dict]:
             "FROM ts_conformal_by('btc', id, actual, forecast, point, MAP{'alpha': '0.1'}))")
         add("ts_conformal_apply_by", PRED,
             "(SELECT #1 AS id, unnest(generate_series(1, len(lower))) AS period, "
-            "unnest(list_transform(list_zip(lower, upper), b -> (b[1] + b[2]) / 2)) AS yhat, "
+            "unnest(list_transform(list_zip(lower, upper), lambda b: (b[1] + b[2]) / 2)) AS yhat, "
             "unnest(lower) AS yhat_lower, unnest(upper) AS yhat_upper FROM ts_conformal_apply_by('fc', id, yhat, 3.0))")
     # trend over the data: the detrend fit as yhat, the series as y
     add("ts_detrend_by", PRED,
@@ -348,9 +348,9 @@ EXTRA = {
     # keeps one fraction level and one percent level against old and new builds.
     "forecast_fan_levels": "SELECT anofox_plot_prediction(p) FROM ("
                            f"{HISTORY} UNION ALL BY NAME "
-                           "SELECT COLUMNS(c -> c <> 'level'), 0.8 AS level FROM ts_forecast_by('s', id, ds, y, 'AutoETS', 14, '1d', "
+                           "SELECT COLUMNS(lambda c: c <> 'level'), 0.8 AS level FROM ts_forecast_by('s', id, ds, y, 'AutoETS', 14, '1d', "
                            "MAP{'seasonal_period': '7', 'confidence_level': '0.8'}) UNION ALL BY NAME "
-                           "SELECT COLUMNS(c -> c <> 'level'), 95 AS level FROM ts_forecast_by('s', id, ds, y, 'AutoETS', 14, '1d', "
+                           "SELECT COLUMNS(lambda c: c <> 'level'), 95 AS level FROM ts_forecast_by('s', id, ds, y, 'AutoETS', 14, '1d', "
                            "MAP{'seasonal_period': '7', 'confidence_level': '0.95'})) p WHERE id = 'A'",
     "forecast_models": "SELECT anofox_plot_prediction(p) FROM ("
                        f"{HISTORY} UNION ALL BY NAME "

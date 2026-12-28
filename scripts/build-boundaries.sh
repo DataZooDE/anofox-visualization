@@ -58,19 +58,19 @@ cd "$WORK"
 duckdb -c "
 INSTALL spatial; LOAD spatial;
 -- Natural Earth: drop the -99 placeholders, keep distinct alternative codes/names
-CREATE MACRO codes(l) AS array_to_string(list_distinct(list_filter(l, x -> x IS NOT NULL AND x <> '-99' AND x <> '')), '|');
+CREATE MACRO codes(l) AS array_to_string(list_distinct(list_filter(l, lambda x: x IS NOT NULL AND x <> '-99' AND x <> '')), '|');
 CREATE TABLE src AS
 SELECT 'world' AS layer, ADM0_A3 AS key, codes([ISO_A2_EH, ISO_A3_EH, ISO_A2, ISO_A3]) AS codes, NAME AS name_en, NAME_DE AS name_de,
-       codes(list_filter([NAME_EN, NAME_LONG, FORMAL_EN], x -> x <> NAME)) AS alt, geom, 0.0 AS tol FROM ST_Read('ne110.geojson')
+       codes(list_filter([NAME_EN, NAME_LONG, FORMAL_EN], lambda x: x <> NAME)) AS alt, geom, 0.0 AS tol FROM ST_Read('ne110.geojson')
 UNION ALL
 SELECT 'world-50m', ADM0_A3, codes([ISO_A2_EH, ISO_A3_EH, ISO_A2, ISO_A3]), NAME, NAME_DE,
-       codes(list_filter([NAME_EN, NAME_LONG, FORMAL_EN], x -> x <> NAME)), geom, 0.02 FROM ST_Read('ne50.geojson')
+       codes(list_filter([NAME_EN, NAME_LONG, FORMAL_EN], lambda x: x <> NAME)), geom, 0.02 FROM ST_Read('ne50.geojson')
 UNION ALL
 -- admin-1: one feature per ISO 3166-2 code (Natural Earth splits a few, e.g.
 -- Manila into 17 parts), else Natural Earth's own adm1_code; adm1_code and
 -- HASC as other codes (HASC's '~' placeholders dropped)
-SELECT 'world-states', key, codes(list_filter(c, x -> NOT x LIKE '%~%')), name_en, name_de,
-       codes(list_filter(a, x -> x <> name_en)), geom, 0.02
+SELECT 'world-states', key, codes(list_filter(c, lambda x: NOT x LIKE '%~%')), name_en, name_de,
+       codes(list_filter(a, lambda x: x <> name_en)), geom, 0.02
 FROM (SELECT CASE WHEN regexp_full_match(iso_3166_2, '[A-Z]{2}-[A-Z0-9]{1,3}') THEN iso_3166_2 ELSE adm1_code END AS key,
              list(adm1_code) || list(code_hasc) AS c, coalesce(min(name_en), min(name)) AS name_en,
              coalesce(min(name_de), min(name)) AS name_de, list(name) || list(name_alt) AS a,

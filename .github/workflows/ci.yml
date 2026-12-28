@@ -577,8 +577,10 @@ jobs:
       - name: Lint scan of the shipped dashboards
         if: matrix.shard == 0
         run: |
-          for i in 1 2 3; do duckdb -c "INSTALL anofox_forecast FROM community; INSTALL anofox_statistics FROM community" && break; echo "install attempt $i failed; retrying"; sleep 10; done
-          python3 scripts/lint-scan.py --dashboard target/debug/dashboard --plugin web/modules/factor-graph/plugin.wasm --plugin web/modules/bayes-net/plugin.wasm
+          # statistics from get.erpl.io, unsigned: the community repository has
+          # no DuckDB 2.0.1 build of it yet (duckdb/community-extensions#4136)
+          for i in 1 2 3; do duckdb -unsigned -c "INSTALL anofox_forecast FROM community; INSTALL anofox_statistics FROM 'https://get.erpl.io'" && break; echo "install attempt $i failed; retrying"; sleep 10; done
+          python3 scripts/lint-scan.py --unsigned --dashboard target/debug/dashboard --plugin web/modules/factor-graph/plugin.wasm --plugin web/modules/bayes-net/plugin.wasm
 
   web-e2e:
     # The browser e2e scripts (scripts/*-e2e.mjs): kept in one job (#464) —
