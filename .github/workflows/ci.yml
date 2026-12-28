@@ -738,6 +738,13 @@ jobs:
       - name: Telemetry e2e (no request to a telemetry or unexpected host)
         run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/telemetry-e2e.mjs --url http://127.0.0.1:8947/
 
+      # scripts/boot-stall-e2e.mjs (#1620): a CDN or font request nobody
+      # answers — the fonts don't hold the page back; without DuckDB-Wasm the
+      # page says what it waits for and offers to try again.
+      - name: Stalled downloads e2e (#1620)
+        timeout-minutes: 4
+        run: NODE_PATH="$PWD/tests/web/node_modules" node scripts/boot-stall-e2e.mjs --url http://127.0.0.1:8947/
+
       # scripts/split-editor-e2e.mjs (#1471): ⫼ Split re-renders as you
       # type — a report's title, a new part, a failing statement in its own
       # panel, heading → source, the editor in view while scrolling.

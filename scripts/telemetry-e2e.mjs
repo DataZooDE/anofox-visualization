@@ -68,6 +68,11 @@ const note = (u) => {
   seen.set(h, s);
 };
 ctx.on("request", (r) => note(r.url()));
+const open = new Map(); // request → when it started (#1620: named when the page never gets ready)
+ctx.on("request", (r) => open.set(r, Date.now()));
+for (const end of ["requestfinished", "requestfailed"]) ctx.on(end, (r) => open.delete(r));
+const answered = new Set(); // got a status; stays "open" when the page never reads the body (a 404)
+ctx.on("response", (r) => answered.add(r.request()));
 // recorded above, then aborted: a telemetry request never leaves this machine
 await ctx.route((u) => TELEMETRY.test(u.hostname), (r) => r.abort());
 const page = await ctx.newPage();
@@ -85,8 +90,18 @@ const settled = () =>
 const lazyDone = () =>
   page.waitForFunction(() => ![...document.querySelectorAll(".dash .dp-lazy")].some((e) => e.offsetParent !== null), null, { timeout: 240000 });
 
-await page.goto(base);
-await settled();
+try {
+  await page.goto(base);
+  await settled();
+} catch (e) {
+  console.error(`the first page did not get ready; status: ${await page.textContent("#status").catch(() => "?")}`);
+  console.error(`note on the page: ${await page.textContent("#boot-wait", { timeout: 1000 }).catch(() => "none")}`);
+  for (const [r, t] of open) console.error(`     still open after ${Math.round((Date.now() - t) / 1000)} s${answered.has(r) ? " (answered, body not read to the end)" : ", no answer"}: ${r.url()}`);
+  if (!open.size) console.error("     no request was open");
+  if (errs.length) console.error(`     page errors: ${errs.slice(0, 5).join(" | ")}`);
+  await browser.close();
+  throw e;
+}
 const names = (await page.$$eval(".side-item .s-name", (n) => n.map((x) => x.textContent))).filter((n) => n.includes(only));
 if (!names.length) fail("no examples in the sidebar");
 const extLoads = new Set();

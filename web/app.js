@@ -1299,6 +1299,61 @@ async function loadFileSamples(withReports = true) {
 const $ = (id) => document.getElementById(id);
 const status = (t) => ($("status").textContent = t);
 
+// #1620: the web font, applied here: a stylesheet link in index.html held
+// back every script for as long as Google Fonts didn't answer.
+{
+  const early = $("ax-webfont");
+  if (early) {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = early.href;
+    document.head.append(css);
+  }
+}
+
+// #1620: what the page waits for while it starts. A download nobody answers
+// neither ends nor fails, so after BOOT_WAIT_MS a note names it and offers to
+// try again; it goes away by itself when the download ends after all.
+const BOOT_WAIT_MS = 15000;
+let bootNow = null; // { what, host, timer } — one at a time, boot() is sequential
+function bootStep(what, url) {
+  bootStepEnd();
+  let host = "";
+  try {
+    host = new URL(url, location.href).host;
+  } catch (_) {}
+  bootNow = { what, host, timer: setTimeout(() => bootNote("Still loading"), BOOT_WAIT_MS) };
+}
+function bootStepEnd() {
+  if (bootNow) clearTimeout(bootNow.timer);
+  bootNow = null;
+  $("boot-wait")?.remove();
+}
+function bootNote(verb) {
+  if (!bootNow) return;
+  $("boot-wait")?.remove();
+  const box = document.createElement("div");
+  box.id = "boot-wait";
+  box.className = "boot-wait";
+  box.setAttribute("role", "status");
+  const say = document.createElement("p");
+  const why = document.createElement("p");
+  why.className = "boot-why";
+  why.textContent = "On a slow connection this can take a while. If it doesn't finish, a firewall, a content blocker or an outage may be holding it back.";
+  box.append(say, why);
+  // (a page flAPI's host shows in a frame can't reload itself)
+  if (!window.__served?.fetch) {
+    const again = document.createElement("button");
+    again.type = "button";
+    again.textContent = "Try again";
+    again.onclick = () => location.reload();
+    box.append(again);
+  }
+  $("grid").append(box);
+  // set once it is in the page, so a screen reader announces it
+  say.textContent = `${verb} ${bootNow.what}${bootNow.host ? ` from ${bootNow.host}` : ""}.`;
+}
+
 // ＋ Report (#1468): a report to start from — front matter, a part, a chunk
 // with a numbered figure the text refers to.
 const REPORT_TEMPLATE = `---
@@ -1903,6 +1958,7 @@ const DUCKDB_ESM = "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev6
 const DUCKDB_LOCAL = new URL("./vendor/duckdb-wasm/", import.meta.url).href;
 async function loadDuckdb() {
   if (published) {
+    bootStep("the database engine (DuckDB)", DUCKDB_LOCAL);
     try {
       const mod = await import(DUCKDB_LOCAL + "duckdb-wasm.mjs");
       const cdn = mod.getJsDelivrBundles();
@@ -1912,6 +1968,7 @@ async function loadDuckdb() {
       /* no local copy: jsdelivr */
     }
   }
+  bootStep("the database engine (DuckDB)", DUCKDB_ESM);
   const mod = await import(DUCKDB_ESM);
   return [mod, await mod.selectBundle(mod.getJsDelivrBundles())];
 }
@@ -2977,6 +3034,7 @@ function wireAssist() {
 
 async function boot() {
   appBrandReady = appBrandLoad(); // the app bar (in parallel; the bar shows when it's known) — #204: kept, for the CSP's imgOrigins
+  bootStep("the chart engine", window.__served?.wasmUrl || import.meta.url);
   // (#1579: in flAPI's MCP App the page and the wasm have different origins)
   await init(window.__served?.wasmUrl ? { module_or_path: window.__served.wasmUrl } : undefined); // anofox-visualization wasm (plan + render_panel — used in both modes)
   const sideVer = document.getElementById("side-ver");
@@ -2989,6 +3047,7 @@ async function boot() {
     tell.title = "opens a short form on GitHub; it is sent only when you submit it";
     tell.hidden = false;
   }
+  bootStep("this page's settings", location.href);
   // #1213: runtime plugins (plugins.json) before the roles are read
   if (!window.__served?.fetch) await loadPlugins(register_plugin, "plugins.json", pageSession());
   loadRoleSets();
@@ -3020,6 +3079,7 @@ async function boot() {
   }
   if (backend !== "live") {
     [duckdbMod, duckdbBundle] = await loadDuckdb();
+    bootStep("the database engine (DuckDB)", duckdbBundle.mainModule);
     const workerUrl = URL.createObjectURL(
       new Blob([`importScripts("${duckdbBundle.mainWorker}");`], { type: "text/javascript" })
     );
@@ -3034,6 +3094,7 @@ async function boot() {
       /* older duckdb-wasm without the option — extensions just won't load */
     }
     conn = await db.connect();
+    bootStep("the data", window.__anofoxSite?.base || location.href);
     // #417: a published site's data folder/URL — `getvariable('anofox_data')`
     // on the locked server (duckext/src/serve.rs's DATA_VAR). #830: the
     // listed files under a local name (siteDataInit, once per database),
@@ -3046,6 +3107,7 @@ async function boot() {
     await connSetup(conn);
   }
 
+  bootStep("this page's settings", location.href);
   // #204 (M-2, D1): the tab-wide CSP, applied at boot whenever a key is
   // already stored — it then holds across reloads, closing the window
   // (R4/M-2) where a reloaded tab would otherwise hold the key with no CSP.
@@ -3093,6 +3155,7 @@ async function boot() {
   const reportsOn = installReports || new URLSearchParams(location.search).get("app") === "reports";
   if (!reportsOn) document.body.classList.add("no-reports");
   if (!window.__served) await loadFileSamples(reportsOn);
+  bootStepEnd();
   renderSidebar();
   // #244 §5.4: with the assistant on, ＋ New dashboard opens straight into
   // the "Describe the dashboard you want…" start card instead of a blank
@@ -26480,4 +26543,7 @@ sitePrepare()
   .catch((e) => status("site boot failed: " + e))
   .then(() => boot())
   .then(() => window.__served?.onReady?.({ follow: followLink, forget: () => servedCache.clear() })) // #1579
-  .catch((e) => status("boot failed: " + e));
+  .catch((e) => {
+    bootNote("Could not load"); // #1620: only when a start-up download was open
+    status("boot failed: " + e);
+  });
