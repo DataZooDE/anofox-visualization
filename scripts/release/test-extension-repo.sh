@@ -49,6 +49,7 @@ case "$cmd" in
 esac
 STUB
 chmod +x "$T/bin/gh"
+export DUCKDB_ALSO="v2.0.1"
 export PATH="$T/bin:$PATH" FAKE_RELEASES="$T/releases" EXT_REPO_POLL=0
 
 ext() { echo "anofox_visualization.$1.duckdb-v1.5.6.$2.duckdb_extension"; }
@@ -61,7 +62,8 @@ release() {
 }
 
 fails=0
-# check <name> <expected exit> <expected .gz count> <args...>
+# check <name> <expected exit> <expected .gz count> <args...> — each extension
+# is laid out twice: for the DuckDB in its name and for v2.0.1 (#1408)
 check() {
   local name="$1" want="$2" want_n="$3"; shift 3
   local out="$T/out-$name" got=0 n
@@ -79,10 +81,13 @@ check bootstrap 0 0 --release latest
 
 release v1 linux_amd64 osx_arm64
 echo v1 > "$T/releases/LATEST"
-check complete-latest 0 2 --release latest
-check complete-tag 0 2 --release v1
-gunzip -c "$T/out-complete-tag/v1.5.6/linux_amd64/anofox_visualization.duckdb_extension.gz" | grep -qx "v1 linux_amd64" \
-  || { echo "FAIL complete-tag: wrong layout/content"; fails=$((fails + 1)); }
+check complete-latest 0 4 --release latest
+check complete-tag 0 4 --release v1
+for v in v1.5.6 v2.0.1; do
+  gunzip -c "$T/out-complete-tag/$v/linux_amd64/anofox_visualization.duckdb_extension.gz" | grep -qx "v1 linux_amd64" \
+    || { echo "FAIL complete-tag: wrong layout/content for $v"; fails=$((fails + 1)); }
+done
+DUCKDB_ALSO="" check only-the-named-version 0 2 --release v1
 
 # #1008: the latest release was just (re)created and has no assets yet.
 mkdir -p "$T/releases/v2"; echo v2 > "$T/releases/LATEST"
@@ -103,7 +108,7 @@ check checksum 1 0 --release v4
 
 # Still uploading when the run starts, complete within EXT_REPO_WAIT.
 release v5 linux_amd64 osx_arm64; mkdir "$T/releases/v5.pending"; mv "$T/releases/v5"/* "$T/releases/v5.pending/"
-EXT_REPO_WAIT=60 check wait-then-complete 0 2 --release v5
+EXT_REPO_WAIT=60 check wait-then-complete 0 4 --release v5
 grep -q "polling again" "$T/log-wait-then-complete" || { echo "FAIL wait-then-complete: did not poll"; fails=$((fails + 1)); }
 
 # A local assets dir without extensions.

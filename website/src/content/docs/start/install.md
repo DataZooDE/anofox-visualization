@@ -28,6 +28,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 duckdb -unsigned -c "LOAD './$EXT'; SELECT anofox_contract_version();"
 ```
 
+The file works on DuckDB 1.5.6 and 2.0.1 (the name says 1.5.6 either way).
+
 The release extensions are unsigned: start DuckDB with `-unsigned` (or `SET allow_unsigned_extensions = true`). The site also serves them as a DuckDB extension repository:
 
 ```sql

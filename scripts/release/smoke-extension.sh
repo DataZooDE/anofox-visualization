@@ -18,7 +18,10 @@ case "$(basename "$EXT")" in
 esac
 DUCKDB="${DUCKDB:-$("$ROOT/scripts/release/install-duckdb-cli.sh")}"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-q() { "$DUCKDB" -unsigned -noheader -list -c "LOAD '$EXT'; $1" | tr -d '\r'; }
+# 2.0 writes other output when an AI agent runs it; 1.x doesn't know the switch
+NO_AGENT=-no-agent
+case "$("$DUCKDB" --version 2>/dev/null | tail -1)" in v1.*) NO_AGENT= ;; esac
+q() { "$DUCKDB" $NO_AGENT -unsigned -noheader -list -c "LOAD '$EXT'; $1" | tr -d '\r'; }
 
 echo "== smoke: $EXT with $("$DUCKDB" --version | tr -d '\r') =="
 
@@ -32,10 +35,11 @@ case "$svg" in "<svg"*"<rect"*) echo "OK: anofox_render -> ${#svg} byte SVG" ;; 
 [ "$(q "SELECT anofox_render(NULL) IS NULL;")" = "true" ] || fail "anofox_render(NULL) must be NULL"
 echo "OK: anofox_render(NULL) -> NULL"
 
-if err="$("$DUCKDB" -unsigned -c "LOAD '$EXT'; SELECT anofox_render('not json');" 2>&1)"; then
+if err="$("$DUCKDB" $NO_AGENT -unsigned -c "LOAD '$EXT'; SELECT anofox_render('not json');" 2>&1)"; then
   fail "a bad spec must raise an error"
 fi
-echo "OK: bad spec raises: $(echo "$err" | tr -d '\r' | grep -m1 -i error)"
+case "$err" in *"bad spec JSON"*) ;; *) fail "a bad spec raises another error: ${err:0:200}" ;; esac
+echo "OK: bad spec raises: $(echo "$err" | tr -d '\r' | grep -m1 'bad spec JSON')"
 
 cv="$(q "SELECT anofox_contract_version();")"
 [ -n "$cv" ] || fail "anofox_contract_version() is empty"

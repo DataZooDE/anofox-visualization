@@ -9,21 +9,21 @@ renders them with [ggplot-rs](https://github.com/sipemu/ggplot-rs). The core is 
 
 DuckDB 2.0.0 LTS shipped 2026-10-21. It's supported now: the community/CMake
 build (`csrc/` + `CMakeLists.txt`) compiles and passes its sqllogictests
-against both v1.5.6 (`extension-ci-tools@v1.5-variegata`, the pinned,
-blocking build) and v2.0.0 (`extension-ci-tools@v2.0-cyanoptera`, a
-non-blocking CI job for now — see `.github/workflows/MainDistributionPipeline.yml`
-and `.github/workflows/ci.yml`'s `duckdb-2.0-smoke` job). The C-API
-full-toolkit build (`duckext/`) already loads unchanged on 2.0 (it targets
-C-API v1.2.0, which is version-portable). `dashboard`/`serve` warn on stderr
+against both v1.5.6 (`extension-ci-tools@v1.5-variegata`, the pinned
+build) and v2.0.1 (`extension-ci-tools@v2.0-cyanoptera`), see
+`.github/workflows/MainDistributionPipeline.yml`. The C-API full-toolkit
+build (`duckext/`) is one file for both (it targets C-API v1.2.0, which is
+version-portable): each release tests it on 1.5.6 and 2.0.1 on every platform,
+the extension repository offers it for both, and CI runs the suite and the
+locked server on 2.0.1 too (`duckdb-2-0-smoke` in `ci.yml`). `dashboard`/`serve` warn on stderr
 if the `duckdb` CLI on PATH is a different major version than this build's
 pin, since DuckDB's on-disk format is one-way across major versions (a 2.0
 file can't be opened by a 1.x CLI).
 
-This repository's own pin (`.duckdb-version`) stays at **v1.5.6** until
-around **2.0.1** (planned 2026-11-18) — once duckdb-wasm 2.0 is on npm and
-the other anofox_* extensions this one conformance-tests against
-(statistics, optimize, tabular, forecast) have 2.0 builds. See issue #352 and
-`research-duckdb-2.0.md` for the full migration plan.
+This repository's own pin (`.duckdb-version`) is still **v1.5.6**. It moves to
+2.0.1 once the anofox_* extensions this one is tested with (statistics,
+optimize, tabular, forecast) all have 2.0.1 builds (#1408). The browser builder
+follows when a stable DuckDB-Wasm 2.0 is on npm (#1406).
 
 On 2.0, `$name` reads a variable as `getvariable('name')` does, and is
 treated the same way (#1404):

@@ -13,12 +13,20 @@ if [ -x "$BIN" ] && case "$("$BIN" --version 2>/dev/null)" in "$DUCKDB_VERSION "
   echo "$BIN"; exit 0
 fi
 mkdir -p "$DIR"
-ZIP="duckdb_cli-${PLATFORM/_/-}.zip"
-URL="https://github.com/duckdb/duckdb/releases/download/$DUCKDB_VERSION/$ZIP"
+# 2.0 renamed the files, and has a .zip for Windows only
+case "$DUCKDB_VERSION" in
+  v1.*) FILE="duckdb_cli-${PLATFORM/_/-}.zip" ;;
+  *) case "$PLATFORM" in windows_*) ext=zip ;; *) ext=tar.gz ;; esac
+     FILE="duckdb-cli-${PLATFORM/_/-}.$ext" ;;
+esac
+URL="https://github.com/duckdb/duckdb/releases/download/$DUCKDB_VERSION/$FILE"
 echo "downloading $URL" >&2
-curl -fsSL --retry 3 -o "$DIR/$ZIP" "$URL"
-"$PYTHON" -m zipfile -e "$DIR/$ZIP" "$DIR" >&2
-rm -f "$DIR/$ZIP"
+curl -fsSL --retry 3 -o "$DIR/$FILE" "$URL"
+case "$FILE" in
+  *.zip) "$PYTHON" -m zipfile -e "$DIR/$FILE" "$DIR" >&2 ;;
+  *) tar -xzf "$DIR/$FILE" -C "$DIR" ;;
+esac
+rm -f "$DIR/$FILE"
 chmod +x "$BIN"
 "$BIN" --version >&2
 echo "$BIN"
