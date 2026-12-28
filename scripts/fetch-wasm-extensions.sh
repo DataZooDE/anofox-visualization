@@ -39,7 +39,7 @@ sha256_of() {
 
 LATEST=0
 if [ "${1:-}" = "--latest" ]; then LATEST=1; shift; fi
-VER="${1:-$(cat "$ROOT/.duckdb-version")}"
+VER="${1:-$(cat "$ROOT/.duckdb-wasm-version")}"
 
 if [ "$LATEST" = "1" ]; then
   BASE="${ANOFOX_EXT_BASE:-https://get.erpl.io}"

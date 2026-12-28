@@ -1,8 +1,6 @@
-//! #352: when the `duckdb` CLI on PATH is a different major version than
-//! this build's pin (`.duckdb-version`), `dashboard`/`serve` must warn
-//! clearly on stderr -- DuckDB's storage format is one-way across major
-//! versions (a 2.0 file can't be opened by a 1.x CLI, and vice versa), so a
-//! silent mismatch can leave a file unreadable by the other side.
+//! #352, #1408: when the `duckdb` CLI on PATH is a major version this build
+//! isn't tested with, `dashboard`/`serve` warn on stderr; the pin
+//! (`.duckdb-version`) and the other supported release run without a warning.
 //!
 //! Exercised through `dashboard --describe`, the simplest subcommand that
 //! spawns a `duckdb` child: a fake script on PATH stands in for the CLI, so
@@ -60,29 +58,26 @@ fn run_describe_with_fake_cli(version_line: &str, tag: &str) -> std::process::Ou
 }
 
 #[test]
-fn warns_on_a_duckdb_cli_major_version_mismatch() {
-    // This build is pinned to v1.5.6 (.duckdb-version); a 2.0 CLI on PATH
-    // must trigger the warning.
-    let out = run_describe_with_fake_cli("v2.0.0 (Cyanoptera) d54cbbe3df", "mismatch");
+fn warns_on_an_untested_duckdb_major_version() {
+    let out = run_describe_with_fake_cli("v3.0.0 (Some Duck) 0123456789", "untested");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("different") || stderr.contains("major version"),
-        "expected a version-mismatch warning on stderr, got: {stderr}"
-    );
-    assert!(
-        stderr.contains("one-way")
-            || stderr.contains("cannot be opened")
-            || stderr.contains("unusable"),
-        "expected the warning to explain the one-way storage risk, got: {stderr}"
+        stderr.contains("major version 3") && stderr.contains("v2.0.1 and v1.5.6"),
+        "expected a warning naming the tested versions, got: {stderr}"
     );
 }
 
 #[test]
-fn no_warning_when_the_duckdb_cli_matches_the_pin() {
-    let out = run_describe_with_fake_cli("v1.5.6 d8cdaa33fd", "match");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !stderr.contains("major version"),
-        "unexpected version-mismatch warning on a matching CLI: {stderr}"
-    );
+fn no_warning_on_either_supported_version() {
+    for (line, tag) in [
+        ("v2.0.1 (Cyanoptera) 0123456789", "pin"),
+        ("v1.5.6 d8cdaa33fd", "also"),
+    ] {
+        let out = run_describe_with_fake_cli(line, tag);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("major version"),
+            "unexpected version warning on {line}: {stderr}"
+        );
+    }
 }

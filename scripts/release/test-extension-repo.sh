@@ -49,7 +49,7 @@ case "$cmd" in
 esac
 STUB
 chmod +x "$T/bin/gh"
-export DUCKDB_ALSO="v2.0.1"
+export DUCKDB_VERSION="v2.0.1" DUCKDB_ALSO="v1.5.6"
 export PATH="$T/bin:$PATH" FAKE_RELEASES="$T/releases" EXT_REPO_POLL=0
 
 ext() { echo "anofox_visualization.$1.duckdb-v1.5.6.$2.duckdb_extension"; }
@@ -63,7 +63,8 @@ release() {
 
 fails=0
 # check <name> <expected exit> <expected .gz count> <args...> — each extension
-# is laid out twice: for the DuckDB in its name and for v2.0.1 (#1408)
+# is laid out twice: for the pin and for $DUCKDB_ALSO (#1408). The names say
+# v1.5.6, as of a release from before the pin moved to v2.0.1
 check() {
   local name="$1" want="$2" want_n="$3"; shift 3
   local out="$T/out-$name" got=0 n
@@ -87,7 +88,7 @@ for v in v1.5.6 v2.0.1; do
   gunzip -c "$T/out-complete-tag/$v/linux_amd64/anofox_visualization.duckdb_extension.gz" | grep -qx "v1 linux_amd64" \
     || { echo "FAIL complete-tag: wrong layout/content for $v"; fails=$((fails + 1)); }
 done
-DUCKDB_ALSO="" check only-the-named-version 0 2 --release v1
+DUCKDB_VERSION=v1.5.6 DUCKDB_ALSO="" check only-the-named-version 0 2 --release v1
 
 # #1008: the latest release was just (re)created and has no assets yet.
 mkdir -p "$T/releases/v2"; echo v2 > "$T/releases/LATEST"

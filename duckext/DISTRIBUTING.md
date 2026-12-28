@@ -43,8 +43,7 @@ v2.0.0 (`extension-ci-tools@v2.0-cyanoptera`) — see
 submitting: fill in `variegata` in `description.yml` (commented out there
 until a release SHA exists) and call it out at the top of the PR description,
 as the issue above asks. The pin in `.duckdb-version` (this repository's own
-default) stays at v1.5.6 until ~2.0.1; the community submission ships both
-regardless of that pin.
+default) is v2.0.1; the community submission ships both regardless of it.
 
 ## Route 2 — GitHub releases + Pages repository (full toolkit, unsigned)
 
@@ -54,10 +53,10 @@ Publishing a GitHub release pushes its tag `v<version>`, which runs
 web/pkg (`wasm-pack`) and the C-API extension, packages it with
 `append_extension_metadata.py` (`--abi-type C_STRUCT`, C-API `v1.2.0`), builds
 the `dashboard` / `serve` CLIs, smoke-tests both against the DuckDB CLI pinned
-in `.duckdb-version` (v1.5.6) on that runner, and uploads to the release:
+in `.duckdb-version` (v2.0.1) and against v1.5.6 on that runner, and uploads to the release:
 
 ```
-anofox_visualization.<tag>.duckdb-v1.5.6.<platform>.duckdb_extension
+anofox_visualization.<tag>.duckdb-v2.0.1.<platform>.duckdb_extension
 anofox-visualization-cli-<tag>-<rust target>.tar.gz   (.zip on Windows)
 SHA256SUMS
 ```
@@ -93,7 +92,7 @@ it. Only a repository with no published release at all (first bootstrap)
 deploys the app without `/extensions`.
 
 DuckDB requests `<repository>/<its own version>/<platform>/…`, so only DuckDB
-v1.5.6 and v2.0.1 (`DUCKDB_ALSO` in `scripts/release/common.sh`) find the files there. C-API (`C_STRUCT`) extensions are portable across
+v2.0.1 (the pin) and v1.5.6 (`DUCKDB_ALSO` in `scripts/release/common.sh`) find the files there. C-API (`C_STRUCT`) extensions are portable across
 DuckDB releases that provide that API version (v1.2.0+), so for another DuckDB
 version download the release asset and `LOAD` it directly (or mirror the same
 `.gz` under another version directory) — unlike the C++ ABI build, which pins

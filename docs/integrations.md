@@ -20,7 +20,7 @@ missing SVG or an unexpected render warning. It writes every SVG (and a PNG
 montage when `rsvg-convert` and Pillow are installed) to `--out`:
 
 ```bash
-duckdb -unsigned -c "INSTALL anofox_statistics FROM 'https://get.erpl.io'"   # DuckDB v1.5.6
+duckdb -unsigned -c "INSTALL anofox_statistics FROM 'https://get.erpl.io'"   # DuckDB v2.0.1 or v1.5.6
 SKIP_WASM=1 OUT=/tmp/anofox_visualization.duckdb_extension duckext/scripts/build-native.sh --release
 python3 scripts/statistics_conformance.py --duckdb duckdb --ext /tmp/anofox_visualization.duckdb_extension --out /tmp/stats-viz
 ```
@@ -44,7 +44,7 @@ the run. The answers come from decide's built-in `stub` model (offline);
 `--model laya-multilingual` adds a real local model:
 
 ```bash
-duckdb -c "INSTALL anofox_decide FROM community"                             # DuckDB v1.5.6
+duckdb -c "INSTALL anofox_decide FROM community"                             # DuckDB v2.0.1 or v1.5.6
 python3 scripts/decide_conformance.py --duckdb duckdb --ext /tmp/anofox_visualization.duckdb_extension --out /tmp/decide-viz
 ```
 
@@ -65,7 +65,7 @@ producer without a recipe. It also reports when a raw output starts to match a
 schema:
 
 ```bash
-duckdb -c "INSTALL anofox_tabular FROM community"   # signed, DuckDB v1.5.6
+duckdb -c "INSTALL anofox_tabular FROM community"   # signed, DuckDB v2.0.1 or v1.5.6
 python3 scripts/tabular_conformance.py --duckdb duckdb --ext /tmp/anofox_visualization.duckdb_extension --out /tmp/tabular-viz
 ```
 
@@ -108,7 +108,7 @@ Gantt for schedules, stacked bins and waves, the route on a `::MAP`, and
 selections and weights as bars. A solver without a recipe fails the run:
 
 ```bash
-duckdb -unsigned -c "INSTALL anofox_optimize FROM 'https://get.erpl.io'"   # DuckDB v1.5.6
+duckdb -unsigned -c "INSTALL anofox_optimize FROM 'https://get.erpl.io'"   # DuckDB v2.0.1 or v1.5.6
 python3 scripts/optimize_conformance.py --duckdb duckdb --ext /tmp/anofox_visualization.duckdb_extension --out /tmp/optimize-viz
 ```
 

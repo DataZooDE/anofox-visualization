@@ -2764,7 +2764,7 @@ fn policy_diags(script: &str, db: &str, path: &str) -> Vec<lint::Diagnostic> {
             })
             .collect())
     };
-    // The function list was reviewed against the pinned DuckDB; another
+    // The function list was reviewed against the supported DuckDBs; another
     // version parses (and lists macros) its own way.
     let mut out = Vec::new();
     if let Ok(v) = duck("SELECT version()::VARCHAR") {
@@ -2773,14 +2773,15 @@ fn policy_diags(script: &str, db: &str, path: &str) -> Vec<lint::Diagnostic> {
             .next()
             .and_then(|r| r.into_iter().next().flatten())
             .unwrap_or_default();
-        if v != crate::host::policy::PINNED_DUCKDB {
+        let supported = crate::host::duckdb_cli::supported_versions();
+        if !supported.contains(&v.as_str()) {
             out.push(lint::Diagnostic {
                 severity: Severity::Warning,
                 stmt: 0,
                 code: "policy/duckdb-version",
                 message: format!(
-                    "the duckdb CLI on PATH is {v}, the server's is {}: parse trees and the built-in macros can differ (the server checks again at start)",
-                    crate::host::policy::PINNED_DUCKDB
+                    "the duckdb CLI on PATH is {v}, the access policy is tested with {}: parse trees and the built-in macros can differ (the server checks again at start)",
+                    supported.join(" and ")
                 ),
                 sql: String::new(),
             });

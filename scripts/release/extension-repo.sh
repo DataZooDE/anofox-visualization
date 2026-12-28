@@ -91,7 +91,8 @@ for f in "$SRC"/$EXT_GLOB; do
   mkdir -p "$dir"
   gzip -9 -n -c "$f" > "$dir/anofox_visualization.duckdb_extension.gz"
   echo "  $duckdb_version/$platform/anofox_visualization.duckdb_extension.gz"
-  for v in $DUCKDB_ALSO; do
+  # the pin too: a release from before it moved is named after the old one
+  for v in $DUCKDB_VERSION $DUCKDB_ALSO; do
     [ "$v" != "$duckdb_version" ] || continue
     mkdir -p "$OUT/$v/$platform"
     cp "$dir/anofox_visualization.duckdb_extension.gz" "$OUT/$v/$platform/"

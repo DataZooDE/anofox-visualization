@@ -33,7 +33,7 @@ inputs:
     default: ""
   duckdb-version:
     description: The DuckDB CLI release the queries run in.
-    default: v1.5.6
+    default: v2.0.1
 runs:
   using: composite
   steps:
@@ -72,9 +72,16 @@ runs:
           --pattern "anofox-visualization-cli-*-$triple.tar.gz" --pattern SHA256SUMS --dir "$dir"
         (cd "$dir" && grep " anofox-visualization-cli-.*-$triple.tar.gz\$" SHA256SUMS | sha256sum -c -)
         tar -xzf "$dir"/anofox-visualization-cli-*-"$triple".tar.gz -C "$dir/cli" --strip-components=1
-        gh release download "$DUCKDB_VERSION" --repo duckdb/duckdb \
-          --pattern "duckdb_cli-$duck.zip" --dir "$dir"
-        unzip -q -o "$dir/duckdb_cli-$duck.zip" -d "$dir/cli"
+        # 2.0 renamed DuckDB's files
+        case "$DUCKDB_VERSION" in
+          v1.*) file="duckdb_cli-$duck.zip" ;;
+          *) file="duckdb-cli-$duck.tar.gz" ;;
+        esac
+        gh release download "$DUCKDB_VERSION" --repo duckdb/duckdb --pattern "$file" --dir "$dir"
+        case "$file" in
+          *.zip) unzip -q -o "$dir/$file" -d "$dir/cli" ;;
+          *) tar -xzf "$dir/$file" -C "$dir/cli" ;;
+        esac
         echo "$dir/cli" >> "$GITHUB_PATH"
     - name: dashboard --check
       shell: bash

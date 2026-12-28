@@ -3400,8 +3400,8 @@ start (the error names the dashboard and statement), when it:
   body passes these checks (`CASE`, arithmetic, `getvariable()`,
   `current_date`, other such macros) may be called (#1216);
 - calls a function that is not on the **allowlist**
-  (`src/host/policy_functions.txt`: every function of the pinned DuckDB
-  1.5.6, classified `allow` or `deny`) or in the policy's `functions`. Denied:
+  (`src/host/policy_functions.txt`: every function of DuckDB
+  2.0.1 and 1.5.6, classified `allow` or `deny`) or in the policy's `functions`. Denied:
   the functions that read the catalog, statistics, settings or a SQL text of
   their own, outside the views — `json_serialize_plan` (it binds and
   optimizes any SQL string against the raw tables; its plans would leak min/max
@@ -3436,8 +3436,8 @@ on tables without one read their variable (`policy/input-options-restricted`,
 #1217: those panels' numbers then change per viewer, with each viewer's
 default — take the options from an unrestricted table).
 It uses the server's classifier and function list; it runs the `duckdb` CLI
-on PATH to parse, and warns (`policy/duckdb-version`) when that is not the
-pinned 1.5.6. The server checks again at start and fails closed either way.
+on PATH to parse, and warns (`policy/duckdb-version`) when that is neither
+2.0.1 nor 1.5.6. The server checks again at start and fails closed either way.
 
 `duckext/scripts/policy-key-e2e.sh <extension>` runs a locked server with a
 known `hash` key and checks that the key is on no reachable surface (panel

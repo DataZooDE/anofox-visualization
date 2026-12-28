@@ -1,0 +1,34 @@
+name: Install the DuckDB CLI
+description: Puts the DuckDB CLI of one release first on PATH, cached between runs.
+inputs:
+  version:
+    description: The release, such as v1.5.6 (default the pin in .duckdb-version).
+    default: ""
+outputs:
+  bin:
+    description: The binary's path.
+    value: ${{ steps.install.outputs.bin }}
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        v="${VERSION:-$(tr -d '[:space:]' < .duckdb-version)}"
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "dir=$HOME/.local/duckdb-${v#v}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.version.outputs.dir }}
+        key: duckdb-cli-${{ steps.version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+    - id: install
+      shell: bash
+      env:
+        DUCKDB_VERSION: ${{ steps.version.outputs.version }}
+        DIR: ${{ steps.version.outputs.dir }}
+      run: |
+        bin="$(scripts/release/install-duckdb-cli.sh "$DIR")"
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+        echo "$DIR" >> "$GITHUB_PATH"

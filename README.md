@@ -21,7 +21,7 @@ engine. There is no JavaScript charting library and no config file: the SQL is
 the dashboard.
 
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL%201.1-blue.svg)](LICENSE)
-[![DuckDB Version](https://img.shields.io/badge/DuckDB-v1.5.6%20%7C%20v2.0.1-brightgreen.svg)](https://duckdb.org)
+[![DuckDB Version](https://img.shields.io/badge/DuckDB-v2.0.1%20%7C%20v1.5.6-brightgreen.svg)](https://duckdb.org)
 [![Website](https://img.shields.io/badge/website-docs%20%26%20gallery-0b5d5e.svg)](https://datazoode.github.io/anofox-visualization/) [![Live demo](https://img.shields.io/badge/live%20demo-online-2ea44f.svg)](https://datazoode.github.io/anofox-visualization/app/)
 [![Claude Code skills](https://img.shields.io/badge/Claude_Code-plugin_%C2%B7_5_skills-8A2BE2)](#claude-code-plugin)
 
@@ -55,7 +55,7 @@ builder runs on DuckDB-Wasm, nothing to install.
 
 - **The community extension only renders.** `INSTALL … FROM community` gives SQL → SVG. The server, the builder and the `dashboard` / `serve` CLIs come with a [GitHub release](https://github.com/DataZooDE/anofox-visualization/releases) or a source build.
 - **Release files are unsigned.** Load them with `duckdb -unsigned`; each release has checksums and build attestations.
-- **The browser builder runs DuckDB 1.5.6.** The extension works on 1.5.6 and 2.0.1; the builder moves to 2.0 when a stable DuckDB-Wasm for it is out.
+- **The browser builder runs DuckDB 1.5.6.** Everything else runs on 2.0.1 and 1.5.6; the builder moves to 2.0 when a stable DuckDB-Wasm for it is out.
 - **No drag-and-drop.** Dashboards are SQL. The builder helps you write it; it doesn't hide it.
 - **The AI assistant is off** unless an installation turns it on, and it then uses your own Claude API key. It is still being evaluated.
 - **PowerPoint edits come back only when you import them.** `dashboard import deck.pptx` turns the deck into Markdown again; slides nobody changed come back exactly if it was exported with `--embed-source`. Charts are pictures unless you ask for editable ones (`charts: editable`: bars, lines, areas, pies, donuts, scatters).

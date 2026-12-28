@@ -170,23 +170,8 @@ jobs:
       # Before the tests: tests that run SQL through DuckDB (the paged SQL, the
       # locked server's data-folder statement check) use this CLI; the latter
       # fails instead of skipping when it is missing on CI.
-      - name: Cache DuckDB CLI (pinned)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/duckdb-1.5.6
-          key: duckdb-cli-1.5.6-linux-amd64
-
       - name: Install DuckDB CLI (pinned)
-        run: |
-          d="$HOME/.local/duckdb-1.5.6"
-          if [ ! -x "$d/duckdb" ]; then
-            mkdir -p "$d"
-            curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-            unzip -q duckdb.zip -d "$d"
-            chmod +x "$d/duckdb"
-          fi
-          "$d/duckdb" --version
-          echo "$d" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-duckdb
 
       # cargo-nextest doesn't run doctests (#464); `cargo test --doc` alongside
       # it covers those (src/boxstats.rs, period.rs, thresholds.rs, theme.rs,
@@ -268,7 +253,7 @@ jobs:
         env:
           ANOFOX_VIZ_EXTENSION: ${{ runner.temp }}/anofox_visualization.duckdb_extension
         run: |
-          pip install "duckdb==1.5.6" -e ".[test]" pingouin lifelines statsforecast nbclient ipykernel
+          pip install "duckdb==2.0.1" -e ".[test]" pingouin lifelines statsforecast nbclient ipykernel
           pytest -q -rs
 
   compat-stray-headers:
@@ -355,16 +340,14 @@ jobs:
           GEN: ninja
         run: make test
 
-  duckdb-2-0-smoke:
-    # #352, #1408: 2.0.1 is supported next to the release pin
-    # (`.duckdb-version`, v1.5.6): the released extension (C_STRUCT, C-API
-    # v1.2.0) is offered for both. So this job, the suite and the locked
-    # server end to end on a real 2.0.1 CLI, blocks (ci-gate). The 2.0
-    # release asset is named differently (`duckdb-cli-...tar.gz`, not
-    # `duckdb_cli-...zip`) — the pinned jobs above keep the old name.
+  duckdb-1-5-compat:
+    # #352, #1408: 1.5.6 is supported next to the pin (`.duckdb-version`): the
+    # released extension (C_STRUCT, C-API v1.2.0) is offered for both. So this
+    # job, the suite and the locked server end to end on a real 1.5.6 CLI,
+    # blocks (ci-gate).
     # #464: full lane only (a full test-suite re-run, not part of the PR
     # fast lane's budget).
-    name: DuckDB 2.0 (Rust C-API cdylib, locked server)
+    name: DuckDB 1.5.6 (Rust C-API cdylib, locked server)
     needs: lane
     if: needs.lane.outputs.full == 'true'
     runs-on: ubuntu-24.04
@@ -382,55 +365,40 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Cache DuckDB CLI (2.0.1)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install DuckDB CLI (1.5.6)
+        uses: ./.github/actions/install-duckdb
         with:
-          path: ~/.local/duckdb-2.0.1
-          key: duckdb-cli-2.0.1-linux-amd64
-
-      - name: Install DuckDB CLI (2.0.1)
-        run: |
-          d="$HOME/.local/duckdb-2.0.1"
-          if [ ! -x "$d/duckdb" ]; then
-            mkdir -p "$d"
-            curl -fsSL --retry 3 -o duckdb.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
-            tar -xzf duckdb.tar.gz -C "$d"
-            chmod +x "$d/duckdb"
-          fi
-          "$d/duckdb" --version
-          echo "$d" >> "$GITHUB_PATH"
+          version: v1.5.6
 
       # #357: the access policy's rewrite (src/host/policy.rs) depends on
-      # `json_serialize_sql`'s exact shape, which 2.0's PEG parser changed;
-      # this runs tests/policy_duckdb.rs (and `every_duckdb_function_is_
-      # classified`, which fails if 2.0 adds a function src/host/
-      # policy_functions.txt doesn't yet classify) against the real 2.0 CLI
-      # now first on PATH, alongside the rest of the suite.
-      - name: test (core incl. serve and the access policy suite), against DuckDB 2.0
+      # `json_serialize_sql`'s exact shape, which differs between 1.5 and 2.0;
+      # tests/policy_duckdb.rs checks it (and that every function of the CLI
+      # first on PATH is classified) here as well as in the `rust` job.
+      - name: test (core incl. serve and the access policy suite), against DuckDB 1.5.6
         run: cargo test --locked --features serve
 
       - name: Build the C-API extension (Rust cdylib)
         run: SKIP_WASM=1 OUT="$RUNNER_TEMP/anofox_visualization.duckdb_extension" duckext/scripts/build-native.sh
 
-      - name: Locked server end to end, against DuckDB 2.0
+      - name: Locked server end to end, against DuckDB 1.5.6
         run: duckext/scripts/test-locked-server.sh "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
-      - name: Check button on a live (authoring) backend, against DuckDB 2.0 (#199)
+      - name: Check button on a live (authoring) backend, against DuckDB 1.5.6 (#199)
         run: duckext/scripts/test-check-live.sh "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
-      - name: Submit/read-back state end to end, against DuckDB 2.0
+      - name: Submit/read-back state end to end, against DuckDB 1.5.6
         run: duckext/scripts/test-state.sh "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
-      - name: Durability snapshots and restore end to end (#775), against DuckDB 2.0
+      - name: Durability snapshots and restore end to end (#775), against DuckDB 1.5.6
         run: duckext/scripts/test-durability.sh "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
-      - name: Submit live e2e, against DuckDB 2.0
+      - name: Submit live e2e, against DuckDB 1.5.6
         run: duckext/scripts/test-submit-live.sh "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
-      - name: Opt-in assets route on a live (authoring) backend, against DuckDB 2.0 (#522)
+      - name: Opt-in assets route on a live (authoring) backend, against DuckDB 1.5.6 (#522)
         run: duckext/scripts/test-authoring-assets.sh "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
-      - name: Access policy key e2e, against DuckDB 2.0
+      - name: Access policy key e2e, against DuckDB 1.5.6
         run: duckext/scripts/policy-key-e2e.sh "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
 
   web-build:
@@ -578,23 +546,8 @@ jobs:
       - name: Install DuckDB-Wasm (tests/web)
         run: npm install --prefix tests/web --no-audit --no-fund
 
-      - name: Cache DuckDB CLI (pinned)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/duckdb-1.5.6
-          key: duckdb-cli-1.5.6-linux-amd64
-
       - name: Install DuckDB CLI (pinned)
-        run: |
-          d="$HOME/.local/duckdb-1.5.6"
-          if [ ! -x "$d/duckdb" ]; then
-            mkdir -p "$d"
-            curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-            unzip -q duckdb.zip -d "$d"
-            chmod +x "$d/duckdb"
-          fi
-          "$d/duckdb" --version
-          echo "$d" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-duckdb
 
       # Deterministic, index-mod-4 split of the sorted file list — every file
       # lands in exactly one shard, so the "no skips" grep check below still
@@ -1244,23 +1197,8 @@ jobs:
             kill "$(cat "$RUNNER_TEMP/serve_nocache.pid")" 2>/dev/null || true
           fi
 
-      - name: Cache DuckDB CLI (pinned)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/duckdb-1.5.6
-          key: duckdb-cli-1.5.6-linux-amd64
-
       - name: Install DuckDB CLI (pinned)
-        run: |
-          d="$HOME/.local/duckdb-1.5.6"
-          if [ ! -x "$d/duckdb" ]; then
-            mkdir -p "$d"
-            curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-            unzip -q duckdb.zip -d "$d"
-            chmod +x "$d/duckdb"
-          fi
-          "$d/duckdb" --version
-          echo "$d" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-duckdb
 
       # scripts/site-e2e.mjs (#417 A4, PR #429 review): `dashboard --site`'s
       # published static site, in a real browser, served under a GitHub-
@@ -1368,23 +1306,22 @@ jobs:
       # scripts/upgrade-served-e2e.mjs (#1391 item 5): the latest release
       # stores answers, a saved view, a note and a saved row; this build starts on the same
       # files and reads them back, appends, and still draws. Skipped (with a
-      # notice) when the latest release has no extension for the pinned DuckDB.
+      # notice) when the latest release has no extension.
       - name: Upgrade from the latest release on a locked server e2e (#1391)
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          duck="$(tr -d v < .duckdb-version)"
           tag="$(gh release view --json tagName -q .tagName)"
           dir="$RUNNER_TEMP/previous-release"
           mkdir -p "$dir"
-          if gh release download "$tag" -D "$dir" -p "anofox_visualization.*.duckdb-v$duck.linux_amd64.duckdb_extension" -p SHA256SUMS; then
-            (cd "$dir" && grep "duckdb-v$duck.linux_amd64.duckdb_extension" SHA256SUMS | sha256sum -c -)
+          if gh release download "$tag" -D "$dir" -p "anofox_visualization.*.linux_amd64.duckdb_extension" -p SHA256SUMS; then
+            (cd "$dir" && grep "\.linux_amd64\.duckdb_extension$" SHA256SUMS | sha256sum -c -)
             NODE_PATH="$PWD/tests/web/node_modules" node scripts/upgrade-served-e2e.mjs \
               --old-ext "$(ls "$dir"/anofox_visualization.*.duckdb_extension)" \
               --ext "$RUNNER_TEMP/anofox_visualization.duckdb_extension"
           else
-            echo "::notice::$tag has no linux_amd64 extension for DuckDB $duck: upgrade e2e skipped"
+            echo "::notice::$tag has no linux_amd64 extension: upgrade e2e skipped"
           fi
 
       # scripts/scenarios-served-e2e.mjs (#1243 S1): anofox-scenario's branches
@@ -1541,13 +1478,7 @@ jobs:
         run: chmod +x target/debug/dashboard
 
       - name: Install DuckDB CLI (pinned)
-        run: |
-          d="$HOME/.local/duckdb-1.5.6"
-          mkdir -p "$d"
-          curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-          unzip -q duckdb.zip -d "$d"
-          chmod +x "$d/duckdb"
-          echo "$d" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-duckdb
 
       - name: Explore starter dashboards pass --check --strict
         run: |
@@ -1558,8 +1489,7 @@ jobs:
   statistics-conformance:
     # Every anofox-statistics contract producer (141 functions: tagged
     # anofox.contract = '1') → anofox_plot(...) and its specific macro, on the
-    # C-API build. DuckDB is pinned to v1.5.6 (get.erpl.io serves stale
-    # anofox_statistics builds for older DuckDB releases).
+    # C-API build, on the pinned DuckDB.
     # #464: full lane only — it installs anofox_statistics from a live
     # network source (get.erpl.io), not just ~1 min of local work.
     name: anofox-statistics conformance
@@ -1578,14 +1508,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install DuckDB CLI v1.5.6
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-          unzip -q duckdb.zip -d "$HOME/.local/bin"
-          chmod +x "$HOME/.local/bin/duckdb"
-          "$HOME/.local/bin/duckdb" --version
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install DuckDB CLI (pinned)
+        uses: ./.github/actions/install-duckdb
 
       - name: Install anofox_statistics from get.erpl.io
         run: |
@@ -1621,8 +1545,7 @@ jobs:
     # name and fails on one without a recipe): return type and solution
     # invariants, its objectives through anofox_plot(...) and
     # anofox_plot_summary(...), its decision view through anofox_render. On
-    # the C-API build, DuckDB pinned to v1.5.6; anofox_optimize from
-    # get.erpl.io (the community repository has no v1.5.6 build of it yet).
+    # the C-API build and the pinned DuckDB; anofox_optimize from get.erpl.io.
     # #464: full lane only (live network install, see statistics-conformance).
     name: anofox-optimize conformance
     needs: lane
@@ -1642,14 +1565,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install DuckDB CLI v1.5.6
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-          unzip -q duckdb.zip -d "$HOME/.local/bin"
-          chmod +x "$HOME/.local/bin/duckdb"
-          "$HOME/.local/bin/duckdb" --version
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install DuckDB CLI (pinned)
+        uses: ./.github/actions/install-duckdb
 
       - name: Install anofox_optimize from get.erpl.io
         run: |
@@ -1684,7 +1601,7 @@ jobs:
     # cleanly; a tagged producer without a recipe fails the job. Answers come
     # from decide's built-in stub model (offline, deterministic). anofox_decide
     # from the community repository (signed), anofox_statistics from get.erpl.io
-    # for its curve producers; DuckDB pinned to v1.5.6.
+    # for its curve producers; on the pinned DuckDB.
     # #464: full lane only (live network install, see statistics-conformance).
     name: anofox-decide conformance
     needs: lane
@@ -1704,14 +1621,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install DuckDB CLI v1.5.6
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-          unzip -q duckdb.zip -d "$HOME/.local/bin"
-          chmod +x "$HOME/.local/bin/duckdb"
-          "$HOME/.local/bin/duckdb" --version
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install DuckDB CLI (pinned)
+        uses: ./.github/actions/install-duckdb
 
       - name: Install anofox_decide (community) and anofox_statistics (get.erpl.io)
         run: |
@@ -1748,7 +1659,7 @@ jobs:
     # but config/status; none is tagged anofox.contract yet) → an adapter to
     # the nearest contract schema or a generic chart → anofox_plot(...) and
     # the specific macro, on the C-API build. anofox_tabular comes signed from
-    # the community repository (pinned by its description.yml), DuckDB v1.5.6.
+    # the community repository (pinned by its description.yml), on the pinned DuckDB.
     # #464: full lane only (live network install, see statistics-conformance).
     name: anofox-tabular conformance
     needs: lane
@@ -1768,14 +1679,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install DuckDB CLI v1.5.6
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-          unzip -q duckdb.zip -d "$HOME/.local/bin"
-          chmod +x "$HOME/.local/bin/duckdb"
-          "$HOME/.local/bin/duckdb" --version
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install DuckDB CLI (pinned)
+        uses: ./.github/actions/install-duckdb
 
       - name: Install anofox_tabular from the community repository
         run: |
@@ -1806,10 +1711,10 @@ jobs:
   forecast-conformance:
     # Every anofox-forecast producer (a curated registry: the extension does
     # not tag its functions) → anofox_plot(...) and its specific macro, on the
-    # C-API build, against the community release and the main build from
-    # get.erpl.io. DuckDB is pinned to v1.5.6.
+    # C-API build, against the community release (both DuckDB versions) and
+    # the main build from get.erpl.io, which has no DuckDB 2.0 build (#1408).
     # #464: full lane only (live network install, see statistics-conformance).
-    name: anofox-forecast conformance (${{ matrix.repo }})
+    name: anofox-forecast conformance (${{ matrix.repo }}, DuckDB ${{ matrix.duckdb }})
     needs: lane
     if: needs.lane.outputs.full == 'true'
     runs-on: ubuntu-24.04
@@ -1819,7 +1724,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repo: [community, get.erpl.io]
+        include:
+          - { repo: community, duckdb: v2.0.1 }
+          - { repo: community, duckdb: v1.5.6 }
+          - { repo: get.erpl.io, duckdb: v1.5.6 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1831,14 +1739,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install DuckDB CLI v1.5.6
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-          unzip -q duckdb.zip -d "$HOME/.local/bin"
-          chmod +x "$HOME/.local/bin/duckdb"
-          "$HOME/.local/bin/duckdb" --version
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install DuckDB CLI ${{ matrix.duckdb }}
+        uses: ./.github/actions/install-duckdb
+        with:
+          version: ${{ matrix.duckdb }}
 
       - name: Install anofox_forecast from ${{ matrix.repo }}
         run: |
@@ -1867,7 +1771,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: forecast-conformance-svgs-${{ matrix.repo }}
+          name: forecast-conformance-svgs-${{ matrix.repo }}-${{ matrix.duckdb }}
           path: ${{ runner.temp }}/forecast-conformance
           if-no-files-found: ignore
 
@@ -1877,7 +1781,7 @@ jobs:
     # build: plain blocks in a fresh DuckDB process, ```sql dashboard blocks
     # through `dashboard --check --strict`, ```sql skip blocks not at all.
     # Blocks that LOAD anofox_statistics / anofox_forecast get them from
-    # get.erpl.io / the community repository (DuckDB v1.5.6).
+    # get.erpl.io / the community repository.
     # #464: full lane only (live network installs, a --release build, and
     # not part of the fast-lane job list).
     name: Claude Code skills SQL
@@ -1896,14 +1800,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install DuckDB CLI v1.5.6
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-          unzip -q duckdb.zip -d "$HOME/.local/bin"
-          chmod +x "$HOME/.local/bin/duckdb"
-          "$HOME/.local/bin/duckdb" --version
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install DuckDB CLI (pinned)
+        uses: ./.github/actions/install-duckdb
 
       - name: Build the C-API extension and the dashboard CLI
         run: |
@@ -1923,8 +1821,7 @@ jobs:
     # duckext/scripts/test-quack-source.sh (end-to-end + the security pass:
     # dashboard SQL reaching for Quack/getenv/duckdb_secrets()/
     # duckdb_databases() is refused, the token never leaks, quack is never
-    # loaded into the serving instance). Needs a DuckDB 2.0 host — unlike
-    # every other job here, which targets the pinned 1.5.6 — so it is kept
+    # loaded into the serving instance). Needs a DuckDB 2.0 host. Kept
     # non-blocking (continue-on-error) until that review lands.
     # #464: full lane only (non-blocking + a live network DuckDB 2.0 host).
     name: Quack source (DuckDB 2.0 host, non-blocking prototype, #352)
@@ -1944,41 +1841,18 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install DuckDB 2.0 CLI
+      - name: Install DuckDB CLI (pinned)
+        id: duckdb
+        uses: ./.github/actions/install-duckdb
+
+      - name: The pinned CLI is the Quack host too
+        env:
+          BIN: ${{ steps.duckdb.outputs.bin }}
         run: |
-          d="$HOME/.local/duckdb-2.0.1"
-          mkdir -p "$d"
-          curl -fsSL --retry 3 -o duckdb2.tar.gz https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-cli-linux-amd64.tar.gz
-          tar -xzf duckdb2.tar.gz -C "$d"
-          chmod +x "$d/duckdb"
-          "$d/duckdb" --version
-          echo "DUCKDB2=$d/duckdb" >> "$GITHUB_ENV"
+          echo "DUCKDB=$BIN" >> "$GITHUB_ENV"
+          echo "DUCKDB2=$BIN" >> "$GITHUB_ENV"
 
-      # build-native.sh's own smoke test needs A DuckDB CLI too (any version
-      # works for that — it only loads the extension and runs a plot), and
-      # defaults to ~/.local/bin/duckdb when $DUCKDB isn't set. The pinned
-      # 1.5.6 CLI the main CI job already installs is the obvious one to
-      # reuse here; exporting $DUCKDB (build-native.sh's own override) is
-      # simpler than relying on PATH resolution order against DUCKDB2.
-      - name: Cache DuckDB CLI (pinned, for build-native.sh's smoke test)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/duckdb-1.5.6
-          key: duckdb-cli-1.5.6-linux-amd64
-
-      - name: Install DuckDB CLI (pinned, for build-native.sh's smoke test)
-        run: |
-          d="$HOME/.local/duckdb-1.5.6"
-          if [ ! -x "$d/duckdb" ]; then
-            mkdir -p "$d"
-            curl -fsSL --retry 3 -o duckdb.zip https://github.com/duckdb/duckdb/releases/download/v1.5.6/duckdb_cli-linux-amd64.zip
-            unzip -q duckdb.zip -d "$d"
-            chmod +x "$d/duckdb"
-          fi
-          "$d/duckdb" --version
-          echo "DUCKDB=$d/duckdb" >> "$GITHUB_ENV"
-
-      - name: Build the native extension (runs fine on a 1.5.6-targeted Rust build; only the host needs to be 2.0)
+      - name: Build the native extension
         run: SKIP_WASM=1 OUT="$RUNNER_TEMP/anofox_visualization.duckdb_extension" duckext/scripts/build-native.sh
 
       - name: Install quack (a repository extension; only reachable from the 2.0 host)
@@ -2001,7 +1875,7 @@ jobs:
       - rust
       - sqllogictest
       - compat-stray-headers
-      - duckdb-2-0-smoke
+      - duckdb-1-5-compat
       - web-build
       - web-mjs-shard
       - web-e2e
@@ -2044,7 +1918,7 @@ jobs:
       - rust
       - sqllogictest
       - compat-stray-headers
-      - duckdb-2-0-smoke
+      - duckdb-1-5-compat
       - web-build
       - web-mjs-shard
       - web-e2e

@@ -17,13 +17,13 @@ user-invocable: false
 
 # Anofox Visualization — Charts in SQL Cheat Sheet
 
-**Extension:** `anofox_visualization` (CalVer 2026.12.28) | **DuckDB:** v1.5.x (pinned v1.5.6) | **Engine:** [ggplot-rs](https://github.com/sipemu/ggplot-rs), every chart is an SVG string
+**Extension:** `anofox_visualization` (CalVer 2026.12.28) | **DuckDB:** v2.0.1 (pinned) or v1.5.6 | **Engine:** [ggplot-rs](https://github.com/sipemu/ggplot-rs), every chart is an SVG string
 
 ## Install and builds
 
 | | Community build | Full toolkit: release file or from-source C-API build |
 |---|---|---|
-| Get it | `INSTALL anofox_visualization FROM community; LOAD anofox_visualization;` (once it is accepted; until then `make` gives the same binary) | the `anofox_visualization.<tag>.duckdb-v1.5.6.<platform>.duckdb_extension` asset of a GitHub release (with the `dashboard` / `serve` CLIs), or `duckext/scripts/build-native.sh --release` → `/tmp/anofox_visualization.duckdb_extension` (`OUT=…`; keep the file name: DuckDB derives the entry point from it) |
+| Get it | `INSTALL anofox_visualization FROM community; LOAD anofox_visualization;` (once it is accepted; until then `make` gives the same binary) | the `anofox_visualization.<tag>.duckdb-v2.0.1.<platform>.duckdb_extension` asset of a GitHub release (with the `dashboard` / `serve` CLIs), or `duckext/scripts/build-native.sh --release` → `/tmp/anofox_visualization.duckdb_extension` (`OUT=…`; keep the file name: DuckDB derives the entry point from it) |
 | Rendering: `anofox_render`, column macros, `anofox_plot_*`, `anofox_contract_version` | yes | yes |
 | Serving: `anofox_serve`, `anofox_serve_dashboards`, `anofox_serve_refresh`, `anofox_serve_stop` | **no** | yes (embeds the web builder; serving skill) |
 | Macro descriptions / `tags` in `duckdb_functions()` | yes | no (the C API cannot attach them) |

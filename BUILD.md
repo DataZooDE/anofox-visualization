@@ -24,9 +24,10 @@ One Cargo workspace (root `Cargo.toml`):
 sqllogictests against v2.0.1 in CI, and the community listing is built for 2.0
 and (through `variegata`) for 1.5.6. The full toolkit is version-portable
 (C-API v1.2.0+): `build-extension.sh` smoke-tests each file on the pin
-(`.duckdb-version`, v1.5.6) and on `DUCKDB_ALSO` (`scripts/release/common.sh`,
-v2.0.1), and the extension repository offers it for both. The pin moves to
-2.0.1 once the other anofox extensions have builds for it (#1408).
+(`.duckdb-version`, v2.0.1) and on `DUCKDB_ALSO` (`scripts/release/common.sh`,
+v1.5.6), and the extension repository offers it for both. The browser's
+DuckDB-Wasm has a pin of its own, `.duckdb-wasm-version` (v1.5.6), until a
+stable DuckDB-Wasm 2.0 is out (#1406).
 
 ```sh
 # render-only (needs submodules, CMake, a C++ toolchain, Rust; GEN=ninja recommended)
@@ -154,7 +155,7 @@ Git Bash on Windows; output in `dist/`, the DuckDB CLI cached in `.cache/`):
 
 ```sh
 scripts/release/build-extension.sh   # web/pkg + extension + smoke test
-#   → dist/anofox_visualization.v<version>.duckdb-v1.5.6.<platform>.duckdb_extension
+#   → dist/anofox_visualization.v<version>.duckdb-v2.0.1.<platform>.duckdb_extension
 scripts/release/package-cli.sh       # dashboard + serve, smoke test, archive
 #   → dist/anofox-visualization-cli-v<version>-<rust target>.tar.gz (.zip on Windows)
 scripts/release/build-flapi.sh       # the renderer bundle for flAPI (docs/flapi.md)

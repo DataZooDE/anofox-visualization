@@ -9,21 +9,27 @@ renders them with [ggplot-rs](https://github.com/sipemu/ggplot-rs). The core is 
 
 DuckDB 2.0.0 LTS shipped 2026-10-21. It's supported now: the community/CMake
 build (`csrc/` + `CMakeLists.txt`) compiles and passes its sqllogictests
-against both v1.5.6 (`extension-ci-tools@v1.5-variegata`, the pinned
-build) and v2.0.1 (`extension-ci-tools@v2.0-cyanoptera`), see
+against both v1.5.6 (`extension-ci-tools@v1.5-variegata`) and v2.0.1 (`extension-ci-tools@v2.0-cyanoptera`), see
 `.github/workflows/MainDistributionPipeline.yml`. The C-API full-toolkit
 build (`duckext/`) is one file for both (it targets C-API v1.2.0, which is
 version-portable): each release tests it on 1.5.6 and 2.0.1 on every platform,
 the extension repository offers it for both, and CI runs the suite and the
-locked server on 2.0.1 too (`duckdb-2-0-smoke` in `ci.yml`). `dashboard`/`serve` warn on stderr
-if the `duckdb` CLI on PATH is a different major version than this build's
-pin, since DuckDB's on-disk format is one-way across major versions (a 2.0
-file can't be opened by a 1.x CLI).
+locked server on both (`duckdb-1-5-compat` in `ci.yml` is 1.5.6). `dashboard`/`serve`
+warn on stderr if the `duckdb` CLI on PATH is a major version they aren't
+tested with.
 
-This repository's own pin (`.duckdb-version`) is still **v1.5.6**. It moves to
-2.0.1 once the anofox_* extensions this one is tested with (statistics,
-optimize, tabular, forecast) all have 2.0.1 builds (#1408). The browser builder
-follows when a stable DuckDB-Wasm 2.0 is on npm (#1406).
+This repository's own pin (`.duckdb-version`), and so the container image, is
+**v2.0.1**; 1.5.6 stays supported (#1408). The browser builder runs 1.5.6
+(`.duckdb-wasm-version`) until a stable DuckDB-Wasm 2.0 is on npm (#1406).
+
+What can look different on 2.0:
+- **Rounding.** A `DOUBLE` just at a half can round the other way:
+  `round(8.35::DOUBLE, 1)` is 8.4 on 1.5.6 and 8.3 on 2.0.1. A `DECIMAL`
+  rounds as before, so cast to one where the last digit matters.
+- **Ties.** Rows that are equal in your `ORDER BY` can come in another order.
+  Add a column that decides.
+- **Files.** A database file 2.0 creates doesn't open in 1.5.6; one from 1.5.6
+  stays readable for both.
 
 On 2.0, `$name` reads a variable as `getvariable('name')` does, and is
 treated the same way (#1404):
@@ -1334,7 +1340,7 @@ FROM duckdb_functions() WHERE tags['anofox.contract'] = '1' ORDER BY output, fun
 ```
 
 Native: `INSTALL anofox_statistics FROM 'https://get.erpl.io'` in `duckdb
--unsigned` on **DuckDB v1.5.6** (get.erpl.io serves stale builds for v1.5.5 /
+-unsigned` on **DuckDB v2.0.1 or v1.5.6** (get.erpl.io serves stale builds for v1.5.5 /
 v1.5.4). The plot macros are the same in the browser builder (DuckDB-Wasm), so
 a dashboard query written against the CLI renders unchanged there.
 
