@@ -1,5 +1,7 @@
 """plot(): argument handling without the extension, rendering with it."""
 
+import sys
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -125,3 +127,15 @@ def test_registered_tables_are_dropped(con):
     av.plot(TERMS, "terms", con=con)
     names = [r[0] for r in con.execute("SHOW TABLES").fetchall()]
     assert not [n for n in names if n.startswith("anofox_")]
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_plot_after_a_fetchone_of_the_caller(con, explicit, monkeypatch):
+    # another test may have connected; av.plot is the function, not the module
+    monkeypatch.setattr(sys.modules["anofox_viz.plot"], "_default_con", con)
+    # DuckDB 2.0 keeps the result open after fetchone() and refuses register()
+    terms = pd.DataFrame({"term": ["a"], "estimate": [1.0], "conf_low": [0.5], "conf_high": [1.5]})
+    con.execute("SELECT 42").fetchone()
+    assert av.plot(terms, "terms", con=con if explicit else None).startswith("<svg")
+    con.register("after_plot", terms)  # and plot() leaves none open itself
+    con.unregister("after_plot")

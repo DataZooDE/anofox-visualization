@@ -28,7 +28,7 @@ CHARTS = (
 # Which table of a shaped result (`from_statsmodels(...)`) a chart plots.
 _TABLE_FOR_CHART = {"diagnostics": "obs", "compare": None, "partial": None}
 
-#: Repository of the project's extension builds (DuckDB v1.5.6, unsigned).
+#: Repository of the project's extension builds (DuckDB v1.5.6 and v2.0.1, unsigned).
 RELEASE_REPO = "https://datazoode.github.io/anofox-visualization/extensions"
 
 #: LOAD derives the entry point from the file name up to the first dot (#201).
@@ -61,7 +61,9 @@ class SVG(str):
 
 def _loaded(con: Any) -> bool:
     try:
-        con.execute("SELECT anofox_contract_version()").fetchone()
+        # fetchall, never fetchone: DuckDB 2.0 refuses register()/unregister()
+        # until a fetch returned no more rows, also after a one-row result.
+        con.execute("SELECT anofox_contract_version()").fetchall()
         return True
     except Exception:
         return False
@@ -125,10 +127,15 @@ def _load(con: Any, extension: str | os.PathLike | None) -> None:
 
 
 def _connection(con: Any) -> Any:
-    if con is not None:
-        _load(con, None)
-        return con
-    return _default_con if _default_con is not None else connect()
+    if con is None:
+        con = _default_con
+    if con is None:
+        return connect()
+    # Also for a connection that has the extension: the check in _loaded closes
+    # a result the caller left open (``con.execute(…).fetchone()``), on which
+    # DuckDB 2.0 would refuse the register() in plot().
+    _load(con, None)
+    return con
 
 
 def _literal(v: Any) -> str:
@@ -217,7 +224,7 @@ def plot(
         call = f"{macro}({', '.join(args)})"
         src = f"FROM {registered[0]} AS anofox_row_"
         if by is None:
-            return SVG(con.execute(f"SELECT {call} {src}").fetchone()[0])
+            return SVG(con.execute(f"SELECT {call} {src}").fetchall()[0][0])
         rows = con.execute(f'SELECT "{by}", {call} {src} GROUP BY ALL ORDER BY 1').fetchall()
         return {k: SVG(v) for k, v in rows}
     finally:

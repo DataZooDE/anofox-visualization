@@ -331,12 +331,25 @@ try {
   const p5 = await openPage(BASE);
   await p5.waitForSelector(".panel-svg > svg .dp-hit", { timeout: 60000 });
   await p5.evaluate(() => (window.__e2eMarker = "still-here"));
-  const bar = await p5.evaluate(() => {
-    const m = [...document.querySelectorAll(".panel-svg > svg .dp-hit")].find((e) => e.getAttribute("data-x") === "south");
-    const b = m.getBoundingClientRect();
-    return { x: b.left + b.width / 2, y: b.top + Math.min(b.height / 2, 20) };
-  });
+  // The bar moves down while the panels around it render: click it only once it
+  // has stood still for half a second, or the click lands beside it.
+  const southBar = () =>
+    p5.evaluate(() => {
+      const m = [...document.querySelectorAll(".panel-svg > svg .dp-hit")].find((e) => e.getAttribute("data-x") === "south");
+      if (!m) return null;
+      const b = m.getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + Math.min(b.height / 2, 20) };
+    });
+  let bar = null;
+  for (let still = 0, tries = 0; still < 5 && tries < 300; tries++) {
+    const now = await southBar();
+    still = now && bar && now.x === bar.x && now.y === bar.y ? still + 1 : 0;
+    bar = now;
+    await sleep(100);
+  }
+  if (!bar) throw new Error("chart ::LINK: no bar for region='south' to click");
   await p5.mouse.click(bar.x, bar.y);
+  await p5.waitForURL((u) => u.pathname.startsWith("/repo/d/by-product/"), { timeout: 10000 }).catch(() => {}); // the check below reports it
   await p5.waitForSelector(".dash .panel", { timeout: 60000 });
   await sleep(500);
   check((await p5.evaluate(() => window.__e2eMarker)) === "still-here", "chart ::LINK click: no full reload (a window marker survives)");
