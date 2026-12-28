@@ -1,7 +1,8 @@
 # #1075 (part of #1073): the AI evaluation — models answer data questions with
 # charts through anofox, a judge checks them against truth computed from the
-# data (bench/viz-tokens). Weekly (the full set, ≈ $8–10) and by hand (smoke ≈ $0.50
-# or full). Never on a pull request. Accuracy first: the job summary leads with
+# data (bench/viz-tokens). By hand only: every run is paid, so there is no schedule
+# (the full set cost ≈ $17 for the answers alone on 2026-12-28, plus the judge).
+# Never on a pull request. Accuracy first: the job summary leads with
 # the pass rate and the regressions against the previous run of the same set;
 # a regression opens (or comments on) an issue labelled ai-eval.
 # No stored key: the job authenticates with Workload Identity Federation — its
@@ -13,12 +14,10 @@
 name: ai-eval
 
 on:
-  schedule:
-    - cron: "17 3 * * 1" # Mondays 03:17 UTC
   workflow_dispatch:
     inputs:
       set:
-        description: "smoke (≈ 14 questions × 1, ≈ $0.50) or full (40 × 3, ≈ $8)"
+        description: "smoke (≈ 14 questions × 1, ≈ $0.50) or full (82 × 3, ≈ $17 plus the judge)"
         type: choice
         options: [smoke, full]
         default: smoke
@@ -54,8 +53,7 @@ jobs:
       SET: ${{ inputs.set || 'full' }}
       MODEL: ${{ inputs.model || 'claude-sonnet-5' }}
       ARMS: ${{ inputs.arms || 'anofox-lean' }}
-      # one judge call per answer keeps the weekly run in the ~$35/month budget
-      # (#1073); full local runs judge 3 times and report the self-agreement (#1121)
+      # one judge call per answer keeps a run cheap (#1073); full local runs judge 3 times and report the self-agreement (#1121)
       JUDGE_VOTES: "1"
       BENCH_RESULTS: ${{ github.workspace }}/target/bench
       BENCH_PYTHON: ${{ github.workspace }}/.venv/bin/python

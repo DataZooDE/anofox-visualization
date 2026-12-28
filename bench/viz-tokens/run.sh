@@ -62,7 +62,7 @@ echo "engine $ENGINE · set $SET · $REPS repeat(s) · model $MODEL · arms $ARM
 "$PY" "$HERE/harness.py" --tasks "$TASKS" --arms "$ARMS" --reps "$REPS" --model "$MODEL" --yes \
   --data "$DATA" --dashboard "$DASH" --pkg "$ROOT/web/pkg" --boundaries "$ROOT/web/data/boundaries" \
   --out "$OUT" --see-chart "$SEE" ${DRY:+--dry} 2>&1 | tee -a "$OUT.log"
-# JUDGE_VOTES: judge calls per answer (#1121; the weekly CI eval uses 1 to stay in budget)
+# JUDGE_VOTES: judge calls per answer (#1121; the CI eval uses 1 to stay cheap)
 [ -n "$DRY" ] || "$PY" "$HERE/judge.py" --data "$DATA" --votes "${JUDGE_VOTES:-3}" "$OUT" 2>&1 | tee -a "$OUT.log"
 "$PY" "$HERE/report.py" "$OUT"
 "$PY" "$HERE/gaps.py" "$OUT" > "$OUT/gaps.md"
