@@ -68,8 +68,8 @@ FROM ir_skus s, range(104) t(w);
 CREATE OR REPLACE TABLE ir_train AS FROM ir_sales WHERE week < DATE '2026-08-24';
 CREATE OR REPLACE TABLE ir_backtest AS
 WITH f AS (
-    SELECT sku, ds::DATE AS week, greatest(0, yhat) AS forecast
-    FROM ts_forecast_by('ir_train', sku, week, units, 'MFLES', 8, '1w', MAP{'seasonal_period': '52'})
+    SELECT sku, week::DATE AS week, greatest(0, yhat) AS forecast
+    FROM ts_forecast_by('ir_train', sku, week, units, 'MFLES', 8, '1w', MAP{'seasonal_period': '52'}) AS t(sku, step, week)
 ), naive AS (
     SELECT sku, avg(units) AS naive FROM ir_train WHERE week >= DATE '2026-07-27' GROUP BY sku
 )
@@ -83,11 +83,11 @@ FROM ir_backtest GROUP BY sku;
 -- The next 8 weeks from all 104 weeks, with a 90 % planning band
 -- (yhat ± 1.645 σ, σ = the backtest's relative error × yhat).
 CREATE OR REPLACE TABLE ir_forecast AS
-SELECT f.sku, f.forecast_step AS step, f.ds::DATE AS week, round(greatest(0, f.yhat), 1) AS yhat,
+SELECT f.sku, f.step, f.week::DATE AS week, round(greatest(0, f.yhat), 1) AS yhat,
        round(greatest(0, f.yhat) * e.cv, 2) AS sigma,
        round(greatest(0, f.yhat * (1 - 1.6449 * e.cv)), 1) AS band_lower,
        round(f.yhat * (1 + 1.6449 * e.cv), 1) AS band_upper, f.model_name AS model
-FROM ts_forecast_by('ir_sales', sku, week, units, 'MFLES', 8, '1w', MAP{'seasonal_period': '52'}) f
+FROM ts_forecast_by('ir_sales', sku, week, units, 'MFLES', 8, '1w', MAP{'seasonal_period': '52'}) AS f(sku, step, week)
 JOIN ir_error e USING (sku);
 
 -- ── Stock position and demand over the 3 covered weeks ───────────────────────

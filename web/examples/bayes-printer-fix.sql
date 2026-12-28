@@ -209,7 +209,8 @@ t AS (
 r AS (
   SELECT k + (SELECT count(*) FROM t) AS step, 'repair' AS kind,
          CASE WHEN count(DISTINCT repair) = 1 THEN any_value(repair)
-              ELSE string_agg(DISTINCT 'if ' || answer || ': ' || lower(repair), '; ') END AS name,
+              ELSE string_agg(DISTINCT 'if ' || answer || ': ' || lower(repair), '; '
+                              ORDER BY 'if ' || answer || ': ' || lower(repair) DESC) END AS name,
          sum(p_answer * cost * reach) / nullif(sum(p_answer * reach), 0) AS cost,
          sum(p_answer * p) / nullif(sum(p_answer * reach), 0) AS p_fix,
          sum(sum(p_answer * cost * greatest(reach, 0))) OVER (ORDER BY k) + coalesce((SELECT cost FROM t), 0) AS expected_cost_after,
