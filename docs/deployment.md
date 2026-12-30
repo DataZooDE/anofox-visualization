@@ -372,10 +372,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DataZooDE/anofox-visualization/.github/actions/check-dashboards@v2026.12.28
+      - uses: DataZooDE/anofox-visualization/.github/actions/check-dashboards@v2026.12.30
         with:
           folder: dashboards
-          version: v2026.12.28     # the release the server runs
+          version: v2026.12.30     # the release the server runs
           # db: test/sample.duckdb # optional: tables the panels query
           # options: locked.json   # optional: the server's options file
 ```
