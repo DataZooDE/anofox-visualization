@@ -20,15 +20,15 @@ It provides `anofox_render` and the `anofox_bar` / `_line` / `_scatter` / `_area
 Every [release](https://github.com/DataZooDE/anofox-visualization/releases) carries the extension with the servers and the embedded builder, the `dashboard` and `serve` CLIs, for Linux (x86_64, arm64), macOS (Apple silicon, Intel) and Windows, with a signed `SHA256SUMS`.
 
 ```sh
-TAG=v2026.12.28 PLATFORM=linux_amd64      # linux_arm64, osx_arm64, osx_amd64, windows_amd64
-EXT=anofox_visualization.$TAG.duckdb-v1.5.6.$PLATFORM.duckdb_extension
+TAG=v2026.12.30 PLATFORM=linux_amd64      # linux_arm64, osx_arm64, osx_amd64, windows_amd64
+EXT=anofox_visualization.$TAG.duckdb-v2.0.1.$PLATFORM.duckdb_extension
 curl -fLO https://github.com/DataZooDE/anofox-visualization/releases/download/$TAG/$EXT
 curl -fLO https://github.com/DataZooDE/anofox-visualization/releases/download/$TAG/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
 duckdb -unsigned -c "LOAD './$EXT'; SELECT anofox_contract_version();"
 ```
 
-The file works on DuckDB 1.5.6 and 2.0.1 (the name says 1.5.6 either way).
+The file works on DuckDB 1.5.6 and 2.0.1 (the name says 2.0.1 either way).
 
 The release extensions are unsigned: start DuckDB with `-unsigned` (or `SET allow_unsigned_extensions = true`). The site also serves them as a DuckDB extension repository:
 
