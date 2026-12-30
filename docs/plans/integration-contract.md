@@ -87,14 +87,16 @@ column.
 
 ### anofox-tabular producers
 
-anofox-tabular has no `anofox.contract` tag yet (§5 of the contract plan), so
-its outputs are read through an adapter today. `scripts/tabular_conformance.py`
+anofox-tabular tags its producers (contract `1`), partly with schemas this
+extension does not plot yet (`profile`, `scores`, `diff`, `findings`,
+`clusters`, `mapping`); those are read through an adapter. `scripts/tabular_conformance.py`
 renders every one end to end.
 
 | Producer | Schema | Columns read | Today |
 |---|---|---|---|
 | `run_checks`, `agg_check` | `check` | as it comes | works as it comes |
 | `compliance`, `distinct_count`, `duplicate_count`, `freshness`, `iqr`, `match_rate`, `null_rate`, `occurrence`, `regex_match`, `schema_check`, `values_in_set`, `volume`, `zscore` | `check` | the measure renamed to `value`, the bounds to `lower_threshold` / `upper_threshold` | adapter in `scripts/tabular_conformance.py` |
+| `metric_anomaly_iqr_events`, `rel_count_change_events`, `rolling_values_in_set_events` | `events` | as it comes | works as it comes |
 | `metric_anomaly_iqr`, `rel_count_change`, `rolling_values_in_set` | `events` (or `check`) | `reference_date` → `ds`, `fail` / `warn` → `alarm` / `warning`, `message` → `label` (or `reference_date` → `ds` for `check`) | adapter |
 | `metric_anomaly_iqr` | `prediction` (band) | `metric_value` → `y`, `(q1+q3)/2` → `yhat`, `lower_bound` / `upper_bound` → `yhat_lower` / `yhat_upper` | adapter |
 | `profile_table`, `profile_summary`, `isolation_forest[_mv]` / `outlier_tree` / `dbscan[_mv]` summary modes | `summary` | as it comes (unpivoted) | adapter |

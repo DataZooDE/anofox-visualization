@@ -30,9 +30,10 @@ conformance*).
 
 ## Conformance with anofox-decide
 
-[anofox-decide](https://github.com/DataZooDE/anofox-decide) tags no contract
-producer yet: its answers are per-row probabilities, choices and scores, its
-quality metrics single numbers. `scripts/decide_conformance.py` runs every
+[anofox-decide](https://github.com/DataZooDE/anofox-decide) tags
+`decide_roc_curve_by`, `decide_calibration_curve_by` and `decide_metrics_by`,
+which plot as they come. Its answers are per-row probabilities, choices and
+scores. `scripts/decide_conformance.py` runs every
 decide output through the SQL that makes it a contract table (metrics →
 `summary`, probabilities → ROC / PR / calibration `curve`, also through
 anofox-statistics' `roc_curve_by` / `pr_curve_by` / `calibration_curve_by`),
@@ -52,9 +53,10 @@ CI runs it on every push (job *anofox-decide conformance*).
 
 ## Conformance with anofox-tabular
 
-[anofox-tabular](https://github.com/DataZooDE/anofox-tabular) does not tag its
-functions for the contract yet, and none of its outputs matches a contract
-schema as it comes. `scripts/tabular_conformance.py` calls **every** result
+[anofox-tabular](https://github.com/DataZooDE/anofox-tabular) tags its
+functions. `run_checks`, `profile_correlations` and the `*_events` functions
+plot as they come; its schemas `profile`, `scores`, `diff`, `findings`,
+`clusters` and `mapping` have no plot yet. `scripts/tabular_conformance.py` calls **every** result
 producer anyway (the 30 `anofox_tab_*` table functions other than the
 config/status ones) on small deterministic tables. It reshapes each output into
 the nearest schema (check results and profiles → `summary`, the time-aware checks

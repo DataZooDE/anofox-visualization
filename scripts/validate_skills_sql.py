@@ -19,9 +19,9 @@ against the locally built C-API extension (the full toolkit build):
                        that start servers, MotherDuck, …).
 
 Blocks are self-contained: each one creates the data it needs. A block that
-contains `LOAD anofox_statistics` / `LOAD anofox_forecast` gets that
-extension (installed once per run from https://get.erpl.io / the community
-repository, which needs network access and DuckDB v2.0.1 or v1.5.6).
+contains `LOAD anofox_<statistics|forecast|ml|optimize|tabular>` gets that
+extension (installed once per run from https://get.erpl.io for statistics, else
+the community repository: network access and DuckDB v2.0.1 or v1.5.6).
 
 The harness uses a private extension directory under --workdir, so it never
 touches ~/.duckdb: the built anofox_visualization is installed there from
@@ -66,6 +66,9 @@ TAGS = {"", "skip", "dashboard"}
 NEEDS = {
     "anofox_statistics": "INSTALL anofox_statistics FROM 'https://get.erpl.io';",
     "anofox_forecast": "INSTALL anofox_forecast FROM community;",
+    "anofox_ml": "INSTALL anofox_ml FROM community;",
+    "anofox_optimize": "INSTALL anofox_optimize FROM community;",
+    "anofox_tabular": "INSTALL anofox_tabular FROM community;",
 }
 
 

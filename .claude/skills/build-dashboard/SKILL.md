@@ -19,7 +19,7 @@ design contract, templates and gotchas.
 Related skills of the same plugin, in `plugins/anofox-visualization/skills/`:
 
 - `anofox-visualization-statistics-plots` — `anofox_plot_*` for
-  anofox-statistics / anofox-forecast output (also usable as dashboard panels);
+  the output of the anofox extensions (also usable as dashboard panels);
 - `anofox-visualization-charts` — `anofox_render` and the column chart macros;
 - `anofox-visualization-serving` — `anofox_serve`, `anofox_serve_dashboards`,
   options, refresh and deployment for handing a dashboard to others;
