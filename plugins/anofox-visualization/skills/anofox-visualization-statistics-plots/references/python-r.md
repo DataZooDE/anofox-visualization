@@ -1,16 +1,12 @@
 # From Python and R
 
-Part of the `anofox-visualization-statistics-plots` skill — read it when the results come from Python (statsmodels, scikit-learn, lifelines, statsforecast, … through the anofox_viz package) or R (broom tables).
-
-## From Python (and R)
-
 The macros read any contract-shaped table, wherever it was computed (`docs/python-r.md`). In-process, the `duckdb` package scans a pandas / polars / Arrow frame by its variable name; the extension is unsigned, so allow that before `LOAD`:
 
 ```python
 import duckdb
 con = duckdb.connect(config={"allow_unsigned_extensions": "true"})
 con.execute("LOAD './anofox_visualization.duckdb_extension'")
-svg = con.execute("SELECT anofox_plot_terms(r) FROM coefs AS r").fetchone()[0]   # coefs: a DataFrame
+svg = con.execute("SELECT anofox_plot_terms(r) FROM coefs AS r").fetchall()[0][0]   # coefs: a DataFrame; fetchone() blocks con.register() on DuckDB 2.0
 ```
 
 The **`anofox_viz` package** (`pip install "git+https://github.com/DataZooDE/anofox-visualization#subdirectory=python"`) does the reshaping and the round trip; `plot()` returns an SVG that Jupyter shows inline (`.save("x.svg")`):

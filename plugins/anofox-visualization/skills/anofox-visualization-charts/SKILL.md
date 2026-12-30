@@ -1,52 +1,37 @@
 ---
 name: anofox-visualization-charts
 description: >
-  SQL to SVG in DuckDB with the anofox_visualization extension:
-  anofox_render(spec) and the column macros anofox_bar, anofox_line,
-  anofox_scatter, anofox_area, anofox_xy, anofox_xyc (bar, line, area,
-  scatter, histogram, boxplot, pie, heatmap, … via kind :=), one SVG per
-  GROUP BY group, installing and loading the extension, and its error
-  messages. Use when the user wants "a chart from this query", "render an
-  SVG in DuckDB", "plot these columns", "a bar / line / scatter chart in
-  SQL", asks what anofox_render expects, how to install or load
-  anofox_visualization, or why a chart call fails. Model output tables: the
+  Charts from SQL columns in DuckDB with the anofox_visualization extension:
+  anofox_bar / _line / _scatter / _area, anofox_xy, anofox_xyc and
+  anofox_render, one SVG per GROUP BY group; installing and loading the
+  extension. Use for "a chart from this query", "render an SVG in DuckDB", or
+  when such a call fails. Model, forecast, check and optimizer results: the
   statistics-plots skill; ::ROLE dashboards: the dashboards skill.
 version: 2026.12.30
 user-invocable: false
 ---
 
-# Anofox Visualization — Charts in SQL Cheat Sheet
+# Charts in SQL
 
-**Extension:** `anofox_visualization` (CalVer 2026.12.30) | **DuckDB:** v2.0.1 (pinned) or v1.5.6 | **Engine:** [ggplot-rs](https://github.com/sipemu/ggplot-rs), every chart is an SVG string
+Every chart is an SVG string.
 
-## Install and builds
+## Install
 
-| | Community build | Full toolkit: release file or from-source C-API build |
-|---|---|---|
-| Get it | `INSTALL anofox_visualization FROM community; LOAD anofox_visualization;` (once it is accepted; until then `make` gives the same binary) | the `anofox_visualization.<tag>.duckdb-v2.0.1.<platform>.duckdb_extension` asset of a GitHub release (with the `dashboard` / `serve` CLIs), or `duckext/scripts/build-native.sh --release` → `/tmp/anofox_visualization.duckdb_extension` (`OUT=…`; keep the file name: DuckDB derives the entry point from it) |
-| Rendering: `anofox_render`, column macros, `anofox_plot_*`, `anofox_contract_version` | yes | yes |
-| Serving: `anofox_serve`, `anofox_serve_dashboards`, `anofox_serve_refresh`, `anofox_serve_stop` | **no** | yes (embeds the web builder; serving skill) |
-| Macro descriptions / `tags` in `duckdb_functions()` | yes | no (the C API cannot attach them) |
-| DuckDB | exactly the pinned version | any DuckDB with C-API v1.2.0+ |
-
-Release and local builds are unsigned: start `duckdb -unsigned` and `LOAD '/path/anofox_visualization.duckdb_extension';` (Python: `duckdb.connect(config={"allow_unsigned_extensions": "true"})`).
+- `INSTALL anofox_visualization FROM community; LOAD anofox_visualization;` renders (DuckDB v2.0.1 or v1.5.6).
+- **Serving** (`anofox_serve*`) needs the full toolkit: the release file `anofox_visualization.<tag>.duckdb-v2.0.1.<platform>.duckdb_extension` (keep the name: DuckDB takes the entry point from it), or `duckext/scripts/build-native.sh --release`. It is unsigned: `duckdb -unsigned`, then `LOAD '/path/…';` (Python: `duckdb.connect(config={"allow_unsigned_extensions": "true"})`).
 
 ## Functions
 
-| Function | Signature | Returns |
-|---|---|---|
-| `anofox_render` | `anofox_render(spec VARCHAR)` | SVG `VARCHAR`; `NULL` spec → `NULL`; a bad spec raises `Invalid Input Error: anofox_render: …` |
-| `anofox_xy` | `anofox_xy(x, y, kind := 'BARCHART', width := 640, height := 400)` | aggregate macro: one SVG over the rows (per group) |
-| `anofox_xyc` | `anofox_xyc(x, y, series, kind := 'BARCHART_STACKED', width := 640, height := 400)` | as above, `series` = colour (`::CATEGORY`) |
-| `anofox_bar` / `anofox_line` / `anofox_scatter` / `anofox_area` | `(x, y)` — **no named options** | shorthand for `anofox_xy(x, y, kind := 'BARCHART' / 'LINECHART' / 'SCATTER' / 'AREACHART')` |
-| `anofox_contract_version` | `()` | `'1'` (see the statistics-plots skill) |
-| `anofox_plot_*` | `(row_alias, …)` | contract plots of model output, and `anofox_plot_diagram(nodes, edges := …)` for a process / pipeline graph — statistics-plots skill |
+| Function | Notes |
+|---|---|
+| `anofox_bar`, `anofox_line`, `anofox_scatter`, `anofox_area` `(x, y)` | no named options |
+| `anofox_xy(x, y, kind := 'BARCHART', width := 640, height := 400)` | any kind below |
+| `anofox_xyc(x, y, series, kind := 'BARCHART_STACKED', …)` | `series` = colour |
+| `anofox_render(spec VARCHAR)` | a JSON spec; NULL → NULL |
 
-The macros are aggregates: `list({…} ORDER BY x, y)` makes the row order deterministic, so `GROUP BY` gives one SVG per group.
+The macros are aggregates over the rows, so `GROUP BY` gives one SVG per group.
 
 ### `kind :=` values
-
-`kind` is a chart role token (`dashboard --roles` lists all of them, with aliases such as `'BAR'`, `'LINE'`):
 
 | Works with `anofox_xy` | `BARCHART`, `BARCHART_PERCENT`, `LINECHART`, `LINECHART_PERCENT`, `AREACHART`, `STEP`, `SCATTER`, `BUBBLE`, `JITTER`, `SMOOTH` (needs a numeric x), `HISTOGRAM`, `DENSITY`, `BOXPLOT`, `VIOLIN`, `QQ`, `SPARKLINE`, `RADAR`, `GAUGE`, `CALENDAR` (date x) |
 | Also with `anofox_xyc` (needs the series) | `BARCHART_STACKED`, `BARCHART_STACKED_PERCENT`, `AREACHART_STACKED`, `PIE`, `DONUTCHART` (slices = `series`) |
@@ -68,11 +53,10 @@ The macros are aggregates: `list({…} ORDER BY x, y)` makes the row order deter
 | `roles` | `[column_index, "ROLE"(, "legend name")]` — any `::ROLE` of the registry (case-insensitive, aliases allowed) |
 | `width`, `height` | integers in 16–8192 (default 640 × 400) |
 | `primary` | brand colour `rrggbb` for single-series marks (default: the theme's) |
-| `theme` | `light` (default: graphite + electric blue; alias `default`, `datazoo`) · `dark` · `print` · `colorblind` · `high-contrast` · `'a+b'` · a theme JSON object/string; `variant` `light`/`dark` picks the side of an auto theme |
-| `locale` | `en-US` (default) · `en-GB` · `en-IE` (English, €) · `de-DE` · `fr-FR`, and from CLDR `de-AT` `de-CH` `fr-BE` `fr-CH` `fr-CA` `it-IT` `it-CH` `es-ES` `es-MX` `nl-NL` `nl-BE` `pt-PT` `pt-BR` `pl-PL` `sv-SE` `da-DK` `nb-NO` `fi-FI` `cs-CZ` (another region → its language's main locale, an unknown language → en-US): axis/legend numbers, currency and month names |
+| `theme` | `light` (default), `dark`, `print`, `colorblind`, `high-contrast`, `'a+b'`, or a theme JSON object |
+| `locale` | `en-US` (default), `de-DE`, `fr-FR`, … (most European ones): numbers, currency, month names; an unknown region falls back to its language |
 | `max_categories` | discrete axis / colour cap (default 30: the largest 29 + "Other"; `0` = off) |
 | `max_line_points` | LTTB downsampling threshold per line series (default 5,000) |
-| `plot` + `options` | a contract plot instead of `roles` (`terms`, `prediction`, `curve`, `summary`, `obs`, `diagnostics`, `tests`, `compare`, `partial`, `auto`) — what the `anofox_plot_*` macros send |
 
 A `[i, "TITLE"]` role draws a title bar above the chart — its first non-NULL value, as on a dashboard card (the panel keeps `height`; the chart gets 26 px less). A KPI tile (`METRIC`, `MONEY`, …) has no title bar: its caption is `LABEL`.
 
@@ -90,11 +74,9 @@ SELECT anofox_xy(x, y, kind := 'LINECHART', theme := 'colorblind', locale := 'en
 FROM (VALUES (1, 10.5), (2, 12.0), (3, 9.75)) t(x, y);
 ```
 
-Charts wear the theme: its font, muted axis text, a hairline grid, a transparent background, card-coloured gaps between bars / slices / tiles. Tooltips (`data-fvalue` / `data-fx` on each mark) and data labels follow the `YFORMAT` / `XFORMAT` roles and the locale (`$1,234.50`, `1.234,50 €`).
+**Heatmaps** keep the row order of the spec (first `YAXIS` level on top). The ramp diverges around 0 when the values span it; `[k, "DATALABELS"]` prints the values.
 
-**Heatmaps** (`[i, "XAXIS"], [j, "YAXIS"], [k, "HEATMAP"]`): text axes keep the row order of the spec (first `YAXIS` level = top row, so `ORDER BY` in the `list(…)`); the theme's sequential ramp, or its diverging ramp around 0 when the values span zero; `[k, "DATALABELS"]` prints the formatted value in each cell with automatic contrast.
-
-**Dense scatter** (`SCATTER`/`BUBBLE` + `HEXBIN`): thousands of points blur into a solid blob — `[k, "HEXBIN"]` (value `'auto'` or a bin count, e.g. `'40'`) bins them into a 2D count density instead, with its own fill legend; `IDENTITY`/`ABLINE`/`REFLINE` still draw on top (e.g. the `y = x` line on a predicted-vs-actual scatter). `CATEGORY` is ignored once `HEXBIN` is set (one density for the panel, not one per category — `dashboard --check` notes it).
+**Dense scatter**: `[k, "HEXBIN"]` (`'auto'` or a bin count) shows counts instead of thousands of points; `CATEGORY` is ignored then.
 
 ## Worked examples
 
@@ -145,25 +127,20 @@ COPY (SELECT anofox_bar(ch, n) FROM (VALUES ('app', 30), ('web', 22)) t(ch, n))
 TO 'chart.svg' (FORMAT csv, HEADER false, QUOTE '', ESCAPE '', DELIMITER E'\x01');
 ```
 
-From the shell: `duckdb -unsigned -noheader -list -c "LOAD …; SELECT anofox_bar(ch, n) FROM t" > chart.svg`. Convert with `rsvg-convert -o chart.png chart.svg`.
+PNG: `rsvg-convert -o chart.png chart.svg`.
 
 ## Errors
 
 | Message (`Invalid Input Error: anofox_render: …`) | Cause / fix |
 |---|---|
-| `unknown role 'BARCHAT'` | typo in `kind :=` or a role name |
 | `pie needs a CATEGORY column` | `PIE` / `DONUTCHART` with `anofox_xy`: use `anofox_xyc(x, y, series, kind := 'PIE')` |
 | `heatmap needs a YAXIS column` | `HEATMAP` needs `anofox_render` with `[i, "YAXIS"]` |
-| `spec needs a 'roles' array, …` | spec without `roles` (and without `plot`) |
-| `'width' = 10 is outside [16, 8192]` | width / height out of range |
 | `N rows exceed the limit of 200000` | aggregate first (or sample) |
 | `ORDER BY non-integer literal has no effect` (Binder) | column macros over constants (`anofox_xy('a', 1)`): pass columns of a table or `VALUES` |
 
 ## Gotchas
 
-1. **The column macros take columns, not constants.** They aggregate with `list(… ORDER BY x, y)`; call them over a `FROM`.
-2. **Measures are cast to DOUBLE**; `BIGINT`, `HUGEINT` and `DECIMAL` render numerically. `NaN` / `±Inf` are treated as missing and reported on the SVG root as `data-warnings="[…]"` (escaped JSON).
-3. **Empty input renders a "No data" SVG**, not an error; a `NULL` spec returns `NULL`.
-4. **More than 30 levels** on a discrete axis or colour fold into "Other"; set `max_categories` in an `anofox_render` spec to change that.
-5. **`SMOOTH` on a discrete x** draws the points but no trend (render warning): use a numeric x.
-6. **Charts are SVG strings.** In a ::ROLE dashboard you do not call these macros: tag the columns instead (dashboards skill).
+1. `NaN` / `±Inf` count as missing and are reported on the SVG root as `data-warnings`.
+2. No rows → a "No data" SVG, not an error.
+3. More than 30 levels on an axis or colour fold into "Other": `max_categories` in a spec changes that.
+4. `SMOOTH` needs a numeric x for its trend.
