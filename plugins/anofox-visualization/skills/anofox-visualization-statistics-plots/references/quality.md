@@ -12,7 +12,8 @@ LOAD anofox_tabular;
 CREATE TABLE d AS SELECT i AS id, 40 + (i * 37) % 60 + 0.5 AS amount, 1 + (i * 7) % 5 AS qty,
   CASE WHEN i % 11 = 0 THEN NULL ELSE 'c' || (i % 40) END AS customer FROM range(120) t(i);
 
-SELECT anofox_plot(t) FROM anofox_tab_profile_correlations('d') t;
+-- columns: column_a, column_b, pearson, spearman, n
+SELECT anofox_plot(t) FROM anofox_tab_profile_correlations('d') t WHERE column_a <> 'id' AND column_b <> 'id';
 
 -- a profile: rates per column
 SELECT anofox_plot_summary(s)

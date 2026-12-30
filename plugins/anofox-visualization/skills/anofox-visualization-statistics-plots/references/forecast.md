@@ -8,7 +8,7 @@
 | forecast errors, one `metric, value` row per model | `summary` |
 | PIT values, `curve_type = 'pit'` | `curve` |
 
-- Key and date keep **your** column names since anofox_forecast 2026.12.11 (before: `ds`). For both, name them by position: `… AS f(id, step, ds)`.
+- **Name the first three columns by position**, `ts_forecast_by(…) AS f(id, step, ds)`: older builds call the date `ds`, newer ones keep your column name. After them come `yhat, yhat_lower, yhat_upper, model_name`.
 - **prediction**: several `level`s (one row per x and level) or `lo_80, hi_80, lo_95, hi_95` or `q0.05 … q0.95` draw a nested fan. `events := (SELECT list(e) FROM alarms e)` adds alarm lines. An integer `period` is the x when there is no `ds`.
 - **decomposition**: `components := ['trend', 'seasonal_7']` picks and orders the panels.
 - **events**: optional label, `severity` (`alarm` / `warning`), value, threshold, series (a lane each).
@@ -25,7 +25,7 @@ SELECT anofox_plot_prediction(p, y_label := 'units')
 FROM (SELECT id, ds, y FROM sales WHERE ds >= TIMESTAMP '2024-02-15'
       UNION ALL BY NAME
       SELECT id, ds, yhat, yhat_lower, yhat_upper, model_name
-      FROM ts_forecast_by('sales', id, ds, y, 'AutoETS', 14, '1d')) p;
+      FROM ts_forecast_by('sales', id, ds, y, 'AutoETS', 14, '1d') AS f(id, step, ds)) p;
 
 SELECT anofox_plot_decomposition(m)
 FROM ts_mstl_decomposition_by('sales', id, ds, y, MAP{'seasonal_periods': '[7]'}) m WHERE id = 'north';
