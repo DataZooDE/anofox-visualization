@@ -33,6 +33,8 @@ const PLAN: &[&str] = &[
     "inventory",
     "backlog",
 ];
+/// A plan's series: name, values, colour.
+type Series<'a> = (&'a str, &'a [Value], (u8, u8, u8));
 /// The certificate columns (contract 2) every optimizer table carries.
 const CERTIFICATE: &[&str] = &["status", "violated", "guarantee", "bound", "gap"];
 
@@ -289,7 +291,7 @@ pub(super) fn plan(
     let (production, inventory) = (t.num("production")?, t.num("inventory")?);
     let c = &o.theme.colors;
     let late = backlog.iter().any(|v| fin(v).is_some());
-    let mut bars: Vec<(&str, &[Value], _)> = vec![("production", &production, o.brand())];
+    let mut bars: Vec<Series> = vec![("production", &production, o.brand())];
     if late {
         bars.push(("backlog", &backlog, c.negative));
     }
@@ -297,14 +299,12 @@ pub(super) fn plan(
         ("inventory", &inventory[..], c.warning),
         ("demand", &demand[..], c.muted),
     ];
-    let scale = |a: Aesthetic, v: &[(&str, &[Value], (u8, u8, u8))]| {
+    let scale = |a: Aesthetic, v: &[Series]| {
         ScaleColorDiscrete::new(a)
             .with_levels(v.iter().map(|x| x.0.to_string()).collect())
             .with_palette(v.iter().map(|x| stats::rgba(x.2)).collect())
     };
-    let data = |v: &[(&str, &[Value], (u8, u8, u8))]| {
-        frame(&v.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>())
-    };
+    let data = |v: &[Series]| frame(&v.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>());
     let periods = stats::levels(t, "period");
     let mut plot = GGPlot::new(data(&bars))
         .aes(Aes::new().x("x").y("y").label("tip"))
