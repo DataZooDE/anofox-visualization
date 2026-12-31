@@ -21,6 +21,12 @@ ways:
   optimize examples use for everything else (stacked bins and waves, the
   route on a `::MAP`, selections and weights as bars).
 
+The planning families `mckp`, `lotsize` and `transport` return their long form
+from a table macro (`opt_mckp_by`, …), which is the contract schema `choice`,
+`plan` or `flow` (#1483): each algorithm's table goes through `anofox_plot(...)`
+and its macro, which must draw the same SVG; so do several algorithms at once,
+demand scenarios and infeasible instances.
+
 Every plot must return an SVG with no SQL error and no unexpected render
 warning. Every SVG is written to the output directory, plus a PNG montage
 when `rsvg-convert` and Pillow exist.
@@ -78,6 +84,28 @@ CREATE TABLE assets AS
 SELECT i AS asset, [0.12, 0.09, 0.07, 0.05][i + 1] AS ret, [0.20, 0.15, 0.10, 0.06][i + 1] AS vol
 FROM range(0, 4) t(i);
 
+-- multiple choice: 6 sites pick one lever each, two budgets
+CREATE TABLE levers AS
+SELECT 'site ' || u AS site, ['none', 'night shift', 'robot'][o + 1] AS lever,
+       [0, 20 + (u * 13) % 17, 2 + (u * 5) % 4][o + 1]::DOUBLE AS cash, [0, 0, 1 + (u * 3) % 3][o + 1]::DOUBLE AS heads,
+       [0, 30 + (u * 11) % 23, 18 + (u * 7) % 19][o + 1]::DOUBLE AS saving
+FROM range(6) a(u), range(3) b(o);
+CREATE TABLE levers_must AS SELECT * FROM levers WHERE lever <> 'none';
+-- lot sizing: 3 products, 6 days, one oven that is short on day 3
+CREATE TABLE lot_demand AS
+SELECT ['bread', 'cake', 'rolls'][i + 1] AS item, d AS period, (10 * (1 + (i * 2 + d * 3) % 4))::DOUBLE AS qty
+FROM range(3) a(i), range(1, 7) b(d);
+CREATE TABLE lot_demand_high AS SELECT * REPLACE (qty * 9 AS qty) FROM lot_demand;
+CREATE TABLE lot_demand_scen AS
+SELECT item, ((period + s - 1) % 6 + 1)::BIGINT AS period, qty, 's' || s AS scenario FROM lot_demand, range(1, 4) c(s);
+CREATE TABLE lot_items AS SELECT * FROM (VALUES ('bread', 0.5, 60.0), ('cake', 1.0, 80.0), ('rolls', 0.4, 50.0)) t(item, holding_cost, setup_cost);
+CREATE TABLE lot_usage AS SELECT item, 'oven' AS resource, 1.0 AS time_per_unit FROM lot_items;
+CREATE TABLE lot_capacity AS SELECT 'oven' AS resource, d AS period, CASE d WHEN 3 THEN 60.0 ELSE 140.0 END AS available FROM range(1, 7) b(d);
+-- transport: 2 plants, 3 customers, not enough for all
+CREATE TABLE plants AS SELECT * FROM (VALUES ('Brno', 100.0), ('Lyon', 120.0)) t(source, qty);
+CREATE TABLE customers AS SELECT * FROM (VALUES ('Axle', 80.0, 1.0), ('Bolt', 90.0, 1.0), ('Crank', 70.0, 2.0)) t(sink, qty, priority);
+CREATE TABLE freight AS SELECT source, sink, 1.0 + length(source || sink) % 3 AS unit_cost FROM plants, customers;
+
 -- anofox_optimize's index base: 0 before v2026.10.26 (bins and orders 0-based, UBIGINT), 1 from then on
 -- (every index a 1-based BIGINT, the SQL convention, anofox-optimize#7). The harness accepts both.
 CREATE MACRO ob() AS (SELECT list_min(anofox_optimize_pack_next_fit([1.0], 2.0).assignment)::BIGINT);
@@ -130,10 +158,18 @@ FAMILIES = {
                   "STRUCT(weights DOUBLE[], expected_return DOUBLE, volatility DOUBLE, sharpe DOUBLE)",
                   ["expected_return", "volatility", "sharpe"]),
 }
-# Families anofox_optimize v2026.12.05 added whose output schemas anofox_plot
-# doesn't draw yet (#1483: choice, plan, flow): listed as pending, not failed,
-# until that issue adds their recipes.
-PENDING = {"mckp": "choice", "lotsize": "plan", "transport": "flow"}
+# Families whose table macro returns a planning schema (#1483): schema, table
+# (`{0}` = the algorithms), and further tables (case, table, a text it must show).
+_MCKP = "opt_mckp_by('{t}', 'site', 'lever', 'saving', ['cash', 'heads'], budget := {b}, algorithms := [{{0}}])"
+_LOT = "opt_lotsize_by('{t}', 'lot_items', 'lot_usage', 'lot_capacity'{x}, algorithms := [{{0}}])"
+PLANS = {
+    "mckp": ("choice", _MCKP.format(t="levers", b="[90, 6]"),
+             [("infeasible", _MCKP.format(t="levers_must", b="[5, 1]"), "infeasible")]),
+    "lotsize": ("plan", _LOT.format(t="lot_demand", x=""),
+                [("scenarios", _LOT.format(t="lot_demand_scen", x=", scenario_col := 'scenario', backlog_cost := 2.0"), "s3"),
+                 ("infeasible", _LOT.format(t="lot_demand_high", x=""), "infeasible")]),
+    "transport": ("flow", "opt_transport_by('plants', 'customers', 'freight', algorithms := [{0}])", []),
+}
 # Not solvers: a matrix helper and the build id.
 HELPERS = {"anofox_optimize_matrix_from_triples", "anofox_optimize_version"}
 
@@ -303,9 +339,31 @@ def check_sql(name: str, fam: str) -> str:
     return f"{pre}SELECT CASE {case} ELSE '<svg>ok</svg>' END AS v FROM sol"
 
 
+def plan_cases(producers: list[str]) -> list[dict]:
+    """Each planning family's table → `anofox_plot` and its macro, per algorithm and for all of them."""
+    out = []
+    for fam, (schema, table, extra) in PLANS.items():
+        pre = f"anofox_optimize_{fam}_"
+        algos = [n.removeprefix(pre) for n in producers if n.startswith(pre)]
+        if not algos:
+            continue
+        # an unproven algorithm list: the family's own best for the special instances
+        best = "best_of" if "best_of" in algos else algos[0]
+        todo = [(a, table, [a], "") for a in algos] + [("all", table, algos, "")] + [(c, t, [best], x) for c, t, x in extra]
+        for case, t, names, text in todo:
+            t = t.format(", ".join(f"'{n}'" for n in names))
+            # one query, two SVGs: they must be equal
+            out.append({"name": f"{fam}_{case}", "which": schema, "family": fam, "text": text,
+                        "sql": f"CREATE TABLE sol AS SELECT * FROM {t}; SELECT anofox_plot(t) AS a FROM sol t; "
+                               f"SELECT anofox_plot_{schema}(t) AS b FROM sol t"})
+    return out
+
+
 def cases(producers: list[str]) -> tuple[list[dict], list[str]]:
     out, missing = [], []
     for name in producers:
+        if any(name.startswith(f"anofox_optimize_{f}_") for f in PLANS):
+            continue
         fa = family_of(name)
         if fa is None:
             missing.append(name)
@@ -379,27 +437,30 @@ def main() -> int:
     tagged = [n for n, t in rows if t == "1"]
     print(f"{len(producers)} producers ({len(tagged)} tagged anofox.contract = '1')")
     todo, missing = cases(producers)
-    runs = todo + family_cases(producers)
+    plans = plan_cases(producers)
+    runs = todo + family_cases(producers) + plans
     if a.only:
         runs = [c for c in runs if re.search(a.only, c["name"] + "." + c["which"])]
 
     def one(c):
         ok, out = run(a.duckdb, ext, c["sql"], "-json")
-        return c, check(ok, out)
+        status, svgs, msg = check(ok, out)
+        if status == "OK" and "text" in c:
+            if len(svgs) != 2 or svgs[0] != svgs[1]:
+                status, msg = "FAIL", "anofox_plot and the schema's macro differ"
+            elif c["text"] not in svgs[0]:
+                status, msg = "FAIL", f"not in the SVG: {c['text']}"
+            svgs = svgs[:1]
+        return c, (status, svgs, msg)
 
     results = run_all(runs, one, a.jobs, a.out)
     names = svg_names(results)
     for key, status, msg, n, c in results:
         print(f"{status:4s} {key:48s} {msg}")
-    pending = [m for m in missing if any(m.startswith(f"anofox_optimize_{f}_") for f in PENDING)]
-    missing = [m for m in missing if m not in pending]
-    for m in pending:
-        fam = next(f for f in PENDING if m.startswith(f"anofox_optimize_{f}_"))
-        print(f"PEND {m}: schema '{PENDING[fam]}', not drawn yet (#1483)")
     for m in missing:
         print(f"MISS {m}: no family recipe in the harness")
     passed = sum(1 for r in results if r[1] == "OK")
-    covered = len({c["name"] for c in todo})
+    covered = len(producers) - len(missing)
     print(f"\n{covered}/{len(producers)} producers covered, {passed}/{len(results)} cases OK")
     keep = lambda n: not n.endswith((".check", ".auto"))
     if not a.no_montage:

@@ -40,6 +40,7 @@ mod graph;
 mod look;
 mod matrix;
 mod names;
+mod optimize;
 pub(crate) use names::distance;
 mod plan;
 mod schedule;
@@ -76,6 +77,9 @@ pub const PLOTS: &[&str] = &[
     "sequence",
     "weights",
     "distribution",
+    "choice",
+    "plan",
+    "flow",
     "auto",
 ];
 
@@ -288,6 +292,9 @@ fn render_plot(
         "events" => return direct(&|| events::events(&t, options, w, h, o, place)),
         "checks" => return direct(&|| checks::checks(&t, options, w, h, o, place)),
         "matrix" => return direct(&|| matrix::matrix(&t, options, w, h, o, place)),
+        "choice" => return direct(&|| optimize::choice(&t, options, w, h, o, place)),
+        "plan" => return direct(&|| optimize::plan(&t, options, w, h, o, place)),
+        "flow" => return direct(&|| optimize::flow(&t, options, w, h, o, place)),
         "assignment" => assignment::columns(&t, options),
         "selection" => selection::columns(&t, options).map(|(c, w)| (c, w, None)),
         "sequence" => plan::sequence(&t).map(|(c, w)| (c, w, None)),
@@ -715,6 +722,12 @@ fn detect(rows: &[Row]) -> Result<&'static str, RenderError> {
         "tests"
     } else if (has("row") && has("col")) || (has("column_a") && has("column_b")) {
         "matrix"
+    } else if has("unit") && has("option") && has("selected") {
+        "choice"
+    } else if has("item") && has("period") && has("production") {
+        "plan"
+    } else if has("source") && has("sink") && has("flow") {
+        "flow"
     } else if has("item") && has("size") && (has("bin") || has("wave")) {
         "assignment"
     } else if has("item") && (has("selected") || has("listed")) {
@@ -739,8 +752,9 @@ fn detect(rows: &[Row]) -> Result<&'static str, RenderError> {
              ds), schedule (resource, task, start, end), decomposition (ds | period, component, \
              value), matrix (row, col, value), events (ds | period, kind), \
              assignment (bin | wave, item, size), selection (item, selected | listed), sequence \
-             (position, item, setup), weights (item, weight) or \
-             distribution (id, option, probability){}",
+             (position, item, setup), weights (item, weight), \
+             distribution (id, option, probability), choice (unit, option, value, selected), \
+             plan (item, period, production) or flow (source, sink, flow){}",
             keys.join(", "),
             closest(&keys)
         )));
@@ -802,6 +816,9 @@ const SCHEMAS: &[(&str, &[&str], &[&str])] = &[
     ("selection", &["item", "selected"], &["selected"]),
     ("sequence", &["position", "item"], &["cumulative_setup"]),
     ("weights", &["item", "weight"], &["expected_return"]),
+    ("choice", &["unit", "option", "value", "selected"], &[]),
+    ("plan", &["item", "period", "production"], &["production"]),
+    ("flow", &["source", "sink", "flow"], &["sink"]),
     (
         "distribution",
         &["id", "option", "probability"],

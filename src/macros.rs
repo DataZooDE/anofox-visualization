@@ -478,6 +478,44 @@ d(id, option, probability)",
         tags: &[("anofox.consumes", "distribution"), CONTRACT_TAG],
     },
     MacroSpec {
+        name: "anofox_plot_choice",
+        params: &["tbl"],
+        named: &[("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        body: contract_body!("choice", "'title', title, 'x_label', x_label, 'y_label', y_label"),
+        description: "Which option an optimizer chose for each unit, from a `choice` table (anofox-optimize's opt_mckp_by): one row \
+per option (model_id, unit, option, value, selected, cost, budget). A row per unit with a dot per option at its value, the \
+chosen one large and named. The caption gives the chosen total and the use of each budget (cost and budget are LISTs, one \
+entry per budget). Several model_id's, or a producer group column, facet, each with its total.",
+        example: "SELECT anofox_plot_choice(c) FROM (VALUES ('Berlin', 'robot', 18, true), ('Berlin', 'night shift', 30, false), \
+('Lyon', 'night shift', 41, true), ('Lyon', 'none', 0, false)) c(unit, option, value, selected)",
+        tags: &[("anofox.consumes", "choice"), CONTRACT_TAG],
+    },
+    MacroSpec {
+        name: "anofox_plot_plan",
+        params: &["tbl"],
+        named: &[("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        body: contract_body!("plan", "'title', title, 'x_label', x_label, 'y_label', y_label"),
+        description: "A production plan from a `plan` table (anofox-optimize's opt_lotsize_by): one row per item and period (model_id, \
+item, period, production, inventory, demand, dependent_demand, backlog). A panel per item with production as bars, inventory \
+and demand (dependent demand included) as lines and backlog as red bars below zero. Several model_id's or scenarios add \
+panels.",
+        example: "SELECT anofox_plot_plan(p) FROM (VALUES ('cake', 1, 30, 20, 10), ('cake', 2, 0, 5, 15), ('cake', 3, 20, 5, 20)) \
+p(item, period, production, inventory, demand)",
+        tags: &[("anofox.consumes", "plan"), CONTRACT_TAG],
+    },
+    MacroSpec {
+        name: "anofox_plot_flow",
+        params: &["tbl"],
+        named: &[("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        body: contract_body!("flow", "'title', title, 'x_label', x_label, 'y_label', y_label"),
+        description: "How much goes from each source to each sink, from a `flow` table (anofox-optimize's opt_transport_by): one row per \
+lane (model_id, source, sink, flow, fill_rate). A source x sink heatmap of the flow; a sink that gets less than its demand \
+says so in its label. Several model_id's are rows of the same heatmap.",
+        example: "SELECT anofox_plot_flow(f) FROM (VALUES ('Brno', 'Axle', 30, 0.75), ('Brno', 'Bolt', 0, 1), ('Lyon', 'Axle', 30, 0.75), \
+('Lyon', 'Bolt', 90, 1)) f(source, sink, flow, fill_rate)",
+        tags: &[("anofox.consumes", "flow"), CONTRACT_TAG],
+    },
+    MacroSpec {
         name: "anofox_plot",
         params: &["tbl"],
         named: &[("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],

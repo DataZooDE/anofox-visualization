@@ -15,7 +15,10 @@ import p3 from "../../../assets/plots/optimize/sequence_best_of.svg?url";
 import p4 from "../../../assets/plots/optimize/knapsack_best_of.svg?url";
 import p5 from "../../../assets/plots/optimize/assortment_best_of.svg?url";
 import p6 from "../../../assets/plots/optimize/portfolio_best_of.svg?url";
-import p7 from "../../../assets/plots/optimize/schedule_compare.svg?url";
+import p7 from "../../../assets/plots/optimize/mckp_best_of.svg?url";
+import p8 from "../../../assets/plots/optimize/lotsize_best_of.svg?url";
+import p9 from "../../../assets/plots/optimize/transport_lp.svg?url";
+import p10 from "../../../assets/plots/optimize/schedule_compare.svg?url";
 
 Each picture is one `anofox_plot(...)` call on a result table of anofox-optimize, drawn in CI on every push from the extension's latest build. [Install and use it →](../../integrate/optimize/)
 
@@ -114,6 +117,45 @@ The weight per asset of the optimised portfolio.
 
 <div class="gal-tile gal-plot">
 <div class="gal-pic"><img src={p7} alt="" loading="lazy" /></div>
+<div class="gal-text">
+
+### One measure per site
+
+The chosen option of each site among its alternatives, with the budget use.
+
+<code class="gal-call">anofox_plot · opt_mckp_by</code>
+
+</div>
+</div>
+
+<div class="gal-tile gal-plot">
+<div class="gal-pic"><img src={p8} alt="" loading="lazy" /></div>
+<div class="gal-text">
+
+### What to produce when
+
+Production per day with inventory and demand, a panel per product.
+
+<code class="gal-call">anofox_plot · opt_lotsize_by</code>
+
+</div>
+</div>
+
+<div class="gal-tile gal-plot">
+<div class="gal-pic"><img src={p9} alt="" loading="lazy" /></div>
+<div class="gal-text">
+
+### Who supplies whom
+
+Units from each plant to each customer; a customer that goes short is marked.
+
+<code class="gal-call">anofox_plot · opt_transport_by</code>
+
+</div>
+</div>
+
+<div class="gal-tile gal-plot">
+<div class="gal-pic"><img src={p10} alt="" loading="lazy" /></div>
 <div class="gal-text">
 
 ### Algorithms compared

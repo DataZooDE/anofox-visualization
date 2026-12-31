@@ -36,7 +36,7 @@ const OWN: &[&str] = &[
 ];
 
 /// A picked flag: a JSON bool, a number (non-zero) or text (`true`/`t`/`yes`/`1`).
-fn picked(v: Option<&J>) -> bool {
+pub(super) fn picked(v: Option<&J>) -> bool {
     match v {
         Some(J::Bool(b)) => *b,
         Some(J::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),

@@ -665,6 +665,25 @@ SELECT anofox_plot_weights(w) LIKE '%Expected return 0.05%', anofox_plot(w) LIKE
 ----
 true	true
 
+# ── choice, plan, flow (#1483) ───────────────────────────────────────────────
+query II
+SELECT anofox_plot_choice(c) LIKE '%budget: 6 of 10 (60 %)%', anofox_plot(c) = anofox_plot_choice(c)
+FROM (VALUES ('a', 'robot', 18, [6.0], [10.0], true), ('a', 'none', 0, [0.0], [10.0], false)) c(unit, option, value, cost, budget, selected);
+----
+true	true
+
+query II
+SELECT anofox_plot_plan(p) LIKE '%>backlog</text>%', anofox_plot(p) = anofox_plot_plan(p)
+FROM (VALUES ('cake', DATE '2027-01-04', 30, 10, 0), ('cake', DATE '2027-01-05', 0, 0, 5)) p(item, period, production, inventory, backlog);
+----
+true	true
+
+query II
+SELECT anofox_plot_flow(f) LIKE '%x (75 \% served)%' ESCAPE '\', anofox_plot(f) = anofox_plot_flow(f)
+FROM (VALUES ('p', 'x', 30, 0.75), ('p', 'y', 9, 1.0)) f(source, sink, flow, fill_rate);
+----
+true	true
+
 # ── row_order is never a group column ────────────────────────────────────────
 # The contract's optional `row_order` numbers each row; every anofox-optimize
 # `*_by` producer carries it. Taken as the producer's group column it drew one
