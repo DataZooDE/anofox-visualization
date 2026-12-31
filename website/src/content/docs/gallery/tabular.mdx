@@ -13,8 +13,8 @@ import p1 from "../../../assets/plots/tabular/null_rate.svg?url";
 import p2 from "../../../assets/plots/tabular/checks_side_by_side.svg?url";
 import p3 from "../../../assets/plots/tabular/profile_correlations.svg?url";
 import p4 from "../../../assets/plots/tabular/profile_summary.svg?url";
-import p5 from "../../../assets/plots/tabular/isolation_forest-scores-.svg?url";
-import p6 from "../../../assets/plots/tabular/dbscan-clusters-.svg?url";
+import p5 from "../../../assets/plots/tabular/isolation_forest_mv_query-scores-.svg?url";
+import p6 from "../../../assets/plots/tabular/dbscan_mv_query-clusters-.svg?url";
 import p7 from "../../../assets/plots/tabular/pii_scan_table.svg?url";
 
 Each picture is one `anofox_plot(...)` call on a result table of anofox-tabular, drawn in CI on every push from the extension's latest build. [Install and use it →](../../integrate/tabular/)
@@ -90,11 +90,11 @@ Row and column counts, null rates and duplicates at a glance.
 <div class="gal-pic"><img src={p5} alt="" loading="lazy" /></div>
 <div class="gal-text">
 
-### Anomaly scores
+### Unusual orders
 
-Isolation-forest scores per row, anomalies coloured.
+Amount and quantity of each order, coloured by its anomaly score; the flagged ones are large and named.
 
-<code class="gal-call">anofox_render · anofox_tab_isolation_forest</code>
+<code class="gal-call">anofox_plot_embedding · anofox_tab_isolation_forest_mv_query</code>
 
 </div>
 </div>
@@ -105,9 +105,9 @@ Isolation-forest scores per row, anomalies coloured.
 
 ### Clusters and noise
 
-DBSCAN core points and noise per cluster.
+The same orders in clusters; orders that fit none are grey.
 
-<code class="gal-call">anofox_render · anofox_tab_dbscan</code>
+<code class="gal-call">anofox_plot_embedding · anofox_tab_dbscan_mv_query</code>
 
 </div>
 </div>

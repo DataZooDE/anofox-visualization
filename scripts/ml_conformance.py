@@ -38,6 +38,12 @@ SELECT i AS id, 'all' AS g, sin(i * 1.3) * 2 AS x1, cos(i * 0.7) AS x2, 3 * x1 -
 FROM range(300) t(i);
 CREATE TABLE reg AS SELECT ml_fit_agg('GradientBoostingRegressor', y, [x1, x2]) AS m FROM d WHERE train;
 CREATE TABLE cls AS SELECT ml_fit_agg('RandomForestClassifier', c, [x1, x2]) AS m FROM d WHERE train;
+-- three groups of customers and one (100) far from all of them
+CREATE TABLE customers AS
+SELECT i AS id, 'all' AS g, 4 * (i % 3 = 1)::INT + sin(i * 1.3) * cos(i * 0.37) * 1.6 + 9 * (i = 100)::INT AS orders,
+       5 * (i % 3 = 2)::INT + cos(i * 0.7) * sin(i * 2.9) * 1.6 + 7 * (i = 100)::INT AS basket, sin(i * 2.1) * 0.5 AS returns
+FROM range(1, 211) t(i);
+CREATE TABLE p AS FROM ml_fit_transform_by('customers', g, id, [orders, basket, returns], 'Pca');
 """,
     "anofox_similarity": """
 CREATE TABLE per_request AS SELECT 'm' || (i % 8) AS maker, (i % 3 = 0)::INT::DOUBLE AS hit, (i % 5) * (i % 8) / 40.0 AS regret
@@ -59,7 +65,7 @@ HELD_OUT = "FROM d, cls WHERE NOT train"
 PROBA = "ml_predict_proba(m, [x1, x2])[2]"
 
 # (extension, producer, schema, call, texts the SVG must hold). An anofox_ml
-# call is the aggregate and its FROM; the others are a table.
+# aggregate is the call and its FROM; the others are a table.
 DIRECT = [
     ("anofox_ml", "ml_learning_curve_agg", "prediction",
      ("ml_learning_curve_agg('RandomForestRegressor', y, [x1, x2])", "FROM d"), ["training rows", "score", "train", "test"]),
@@ -74,6 +80,14 @@ DIRECT = [
      ["predicted", "actual"]),
     ("anofox_ml", "ml_classification_report", "matrix", ("ml_classification_report(c, ml_predict(m, [x1, x2]))", HELD_OUT),
      ["precision", "recall", "f1"]),
+    ("anofox_ml", "ml_fit_transform_by", "embedding", "ml_fit_transform_by('customers', g, id, [orders, basket, returns], 'TSne')",
+     ["component 1", "component 2"]),
+    ("anofox_ml", "ml_cluster_by", "embedding", """ml_cluster_by('p', g, id, [orders, basket, returns], 'KMeans', '{"n_clusters": 3}')""",
+     ["component 1", "cluster"]),
+    ("anofox_ml", "ml_cluster_by_noise", "embedding",
+     """ml_cluster_by('p', g, id, [orders, basket, returns], 'Dbscan', '{"eps": 1.0, "min_samples": 5}')""", ["noise"]),
+    ("anofox_ml", "ml_outlier_score_by", "embedding", "ml_outlier_score_by('p', g, id, [orders, basket, returns], 'IsolationForest')",
+     [">100</text>", "outlier score", "the 3 most unusual", "lower = more unusual"]),
     ("anofox_similarity", "bootstrap_ci", "summary", "bootstrap_ci('per_request', 'maker', metrics := ['hit', 'regret'])",
      ["hit", "regret"]),
     ("anofox_tabfm", "tabfm_roc_curve_by", "curve", "tabfm_roc_curve_by('p', g, a, pb, 'yes')", ["AUC"]),
@@ -87,7 +101,7 @@ DIRECT = [
 
 # (extension, case, SQL): the reshapes of the skill's ml reference.
 RESHAPED = [
-    ("anofox_ml", "cross_val_predict", """SELECT anofox_plot_obs(o)
+    ("anofox_ml", "cross_val_predict", """SELECT anofox_plot_diagnostics(o)
 FROM (SELECT id AS row_id, prediction AS fitted, y - prediction AS residual
       FROM ml_cross_val_predict_by('d', g, id, y, [x1, x2], 'RandomForestRegressor')) o"""),
     ("anofox_ml", "domain_classifier_drift", """SELECT anofox_plot_checks(k)
@@ -110,7 +124,7 @@ def cases() -> list[dict]:
         out.append({"ext": ext, "name": name, "which": which, "sql": sql, "expect": list(expect)})
 
     for ext, name, schema, call, expect in DIRECT:
-        if ext == "anofox_ml":
+        if isinstance(call, tuple):
             value, source = call
             table = f"(SELECT unnest({value}, recursive := true) {source})"
             add(ext, name, "nested", f"SELECT anofox_plot(t) FROM (SELECT {value} AS result {source}) t", expect)
@@ -119,7 +133,8 @@ def cases() -> list[dict]:
         add(ext, name, "auto", f"SELECT anofox_plot(t) FROM {table} t", expect)
         add(ext, name, "specific", f"SELECT anofox_plot_{schema}(t) FROM {table} t", expect)
     for ext, name, sql in RESHAPED:
-        add(ext, name, "reshaped", sql)
+        # a model without leverage: the fourth panel is the fit itself
+        add(ext, name, "reshaped", sql, ["Observed vs fitted"] if name == "cross_val_predict" else [])
     return out
 
 

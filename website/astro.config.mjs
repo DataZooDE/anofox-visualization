@@ -84,6 +84,7 @@ export default defineConfig({
             { label: "anofox-statistics", slug: "gallery/statistics" },
             { label: "anofox-forecast", slug: "gallery/forecast" },
             { label: "anofox-tabular", slug: "gallery/tabular" },
+            { label: "anofox-ml", slug: "gallery/ml" },
             { label: "anofox-optimize", slug: "gallery/optimize" },
             { label: "anofox-decide", slug: "gallery/decide" },
           ] },

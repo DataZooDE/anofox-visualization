@@ -4,7 +4,9 @@
 //! `ml_permutation_importance_agg` → `terms`, `ml_roc_curve` /
 //! `ml_precision_recall_curve` → `curve`, `ml_confusion_matrix` /
 //! `ml_classification_report` → `matrix`, and
-//! anofox_similarity's `bootstrap_ci` → `summary`. The nested form (the
+//! anofox_similarity's `bootstrap_ci` → `summary`; anofox_tabular's
+//! `profile_table` → `matrix` and `diff_joindiff` / `diff_hashdiff` →
+//! `summary`. The nested form (the
 //! aggregate's STRUCT or LIST in one column) and the unnested one both work.
 //! Options the caller gives win over the defaults set here.
 
@@ -57,6 +59,10 @@ fn signature(rows: &[Row]) -> Option<Adapted> {
         report(rows)
     } else if !has(&["value"]) && has(&["metric", "estimate", "lo", "hi"]) {
         intervals(rows)
+    } else if !has(&["value"]) && has(&["column_name", "null_rate", "distinct_rate"]) {
+        profile(rows)
+    } else if !has(&["value"]) && has(&["diff_type", "changed_columns"]) {
+        diff(rows)
     } else {
         None
     }
@@ -233,6 +239,14 @@ fn confusion(rows: &[Row]) -> Option<Adapted> {
     )
 }
 
+/// Cells on a 0–1 scale.
+fn rates(cells: Vec<Row>) -> Option<Adapted> {
+    let mut a = adapted("matrix", cells, &[])?;
+    a.options
+        .insert("domain".into(), J::Array(vec![0.into(), 1.into()]));
+    Some(a)
+}
+
 fn report(rows: &[Row]) -> Option<Adapted> {
     let mut out = Vec::new();
     for r in rows {
@@ -247,10 +261,7 @@ fn report(rows: &[Row]) -> Option<Adapted> {
             ));
         }
     }
-    let mut a = adapted("matrix", out, &[])?;
-    a.options
-        .insert("domain".into(), J::Array(vec![0.into(), 1.into()]));
-    Some(a)
+    rates(out)
 }
 
 fn intervals(rows: &[Row]) -> Option<Adapted> {
@@ -260,6 +271,53 @@ fn intervals(rows: &[Row]) -> Option<Adapted> {
         ("hi", "conf_high"),
     ];
     adapted("summary", renamed(rows, &names), &[])
+}
+
+/// Column × share of missing and of distinct values.
+fn profile(rows: &[Row]) -> Option<Adapted> {
+    let mut out = Vec::new();
+    for r in rows {
+        for (name, k) in [("missing", "null_rate"), ("distinct", "distinct_rate")] {
+            out.push(row(
+                CELL,
+                vec![
+                    r.get("column_name")?.clone(),
+                    name.into(),
+                    r.get(k)?.clone(),
+                ],
+            ));
+        }
+    }
+    rates(out)
+}
+
+/// How many rows were added and removed, and changed per column.
+fn diff(rows: &[Row]) -> Option<Adapted> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    let mut add = |what: String| match counts.iter_mut().find(|c| c.0 == what) {
+        Some(c) => c.1 += 1,
+        None => counts.push((what, 1)),
+    };
+    for r in rows {
+        let columns = r.get("changed_columns").and_then(J::as_array);
+        match columns.filter(|c| !c.is_empty()) {
+            Some(c) => c
+                .iter()
+                .filter_map(J::as_str)
+                .for_each(|c| add(format!("{c} changed"))),
+            None => add(format!("row {}", r.get("diff_type")?.as_str()?)),
+        }
+    }
+    let out = counts
+        .into_iter()
+        .map(|(what, n)| {
+            row(
+                &["model_id", "metric", "value"],
+                vec![what.into(), "rows".into(), n.into()],
+            )
+        })
+        .collect();
+    adapted("summary", out, &[("baseline", "zero")])
 }
 
 #[cfg(test)]
@@ -332,6 +390,28 @@ mod tests {
             );
             assert_eq!(a.options["y_label"], json!("actual"));
         }
+    }
+
+    #[test]
+    fn a_profile_and_a_diff_plot_as_they_come() {
+        let a = auto(json!([{"column_name": "amount", "null_rate": 0.1, "distinct_rate": 0.5}]))
+            .unwrap();
+        assert_eq!((a.plot, a.rows.len()), ("matrix", 2));
+        assert_eq!(a.rows[0]["value"], json!(0.1));
+        let a = auto(json!([
+            {"diff_type": "changed", "id": 1, "changed_columns": ["amount", "note"]},
+            {"diff_type": "changed", "id": 2, "changed_columns": ["amount"]},
+            {"diff_type": "added", "id": 3, "changed_columns": null}
+        ]))
+        .unwrap();
+        let counts: Vec<(&J, &J)> = a
+            .rows
+            .iter()
+            .map(|r| (&r["model_id"], &r["value"]))
+            .collect();
+        assert_eq!(a.plot, "summary");
+        assert_eq!(counts[0], (&json!("amount changed"), &json!(2)));
+        assert_eq!(counts[2], (&json!("row added"), &json!(1)));
     }
 
     #[test]

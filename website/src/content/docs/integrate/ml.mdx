@@ -34,6 +34,8 @@ SELECT anofox_plot(t) FROM (SELECT ml_confusion_matrix(c, ml_predict(m, [x1, x2]
 | `ml_roc_curve`, `ml_precision_recall_curve` | the curve; the ROC curve also shows its AUC |
 | `ml_confusion_matrix` | actual against predicted classes |
 | `ml_classification_report` | precision, recall and f1 per class |
+| `ml_fit_transform_by` (PCA, t-SNE, …) | a map of the cases on two components |
+| `ml_cluster_by`, `ml_outlier_score_by` | the same map, coloured by cluster or by how unusual a case is |
 
 anofox-ml knows a feature by its position, so the importance plot says "feature 1". Add a `term` column to name them:
 
@@ -43,6 +45,23 @@ SELECT anofox_plot(t) FROM (
   FROM (SELECT unnest(ml_permutation_importance_agg(m, y, [price, promo]), recursive := true) FROM test, model)
 ) t;
 ```
+
+## A map of your cases
+
+Which cases belong together, and which stand out? Project the features to two components, then cluster or score the projected table. One `anofox_plot_embedding` call draws it:
+
+```sql
+-- customers: one row per customer, all in one group g
+CREATE TABLE p AS FROM ml_fit_transform_by('customers', g, id, [orders, basket, returns], 'Pca');
+
+SELECT anofox_plot_embedding(t)
+FROM ml_cluster_by('p', g, id, [orders, basket, returns], 'KMeans', '{"n_clusters": 4}') t;
+
+SELECT anofox_plot_embedding(t, label := 'name')
+FROM ml_outlier_score_by('p', g, id, [orders, basket, returns], 'IsolationForest') t;
+```
+
+The second plot names the most unusual customers. Put the features on one scale first (`'StandardScaler'`): PCA and clusters follow the largest numbers. `color := 'region'` colours by any other column.
 
 ## anofox-tabfm and anofox-similarity
 

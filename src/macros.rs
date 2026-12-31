@@ -238,7 +238,8 @@ Bookkeeping metrics (n_observations, n_features, iterations) are left out unless
         body: contract_body!("obs", "'kind', kind, 'label_top', label_top, 'title', title, 'x_label', x_label, 'y_label', y_label"),
         description: "One regression diagnostic panel from an `obs` (augment) table. kind: resid_fitted (residual vs \
 fitted + loess), qq (normal QQ of std_residual), scale_location (sqrt|std_residual| vs fitted), leverage \
-(std_residual vs leverage, 2p/n line when n_params is set) or cooks (Cook's distance by row_id with the 4/n line). \
+(std_residual vs leverage, 2p/n line when n_params is set), cooks (Cook's distance by row_id with the 4/n line) or \
+observed (fitted + residual vs fitted, with the line of a perfect fit). \
 The label_top rows with the largest cooks_d are labelled by row_id.",
         example: "SELECT anofox_plot_obs(o, kind := 'qq') FROM (VALUES (1, 1.0, 0.1), (2, 2.0, -0.3), (3, 3.0, 0.2)) \
 o(row_id, fitted, residual)",
@@ -250,7 +251,7 @@ o(row_id, fitted, residual)",
         named: &[("label_top", "3"), ("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "820"), ("height", "640")],
         body: contract_body!("diagnostics", "'label_top', label_top, 'title', title, 'x_label', x_label, 'y_label', y_label"),
         description: "The plot.lm 2x2 from an `obs` (augment) table as one SVG: residuals vs fitted, normal QQ, \
-scale-location and residuals vs leverage (or Cook's distance).",
+scale-location and residuals vs leverage (else Cook's distance, else observed vs fitted).",
         example: "SELECT anofox_plot_diagnostics(o) FROM (VALUES (1, 1.0, 0.1), (2, 2.0, -0.3), (3, 3.0, 0.2), \
 (4, 4.0, 0.0)) o(row_id, fitted, residual)",
         tags: &[("anofox.consumes", "obs"), CONTRACT_TAG],
@@ -514,6 +515,21 @@ says so in its label. Several model_id's are rows of the same heatmap.",
         example: "SELECT anofox_plot_flow(f) FROM (VALUES ('Brno', 'Axle', 30, 0.75), ('Brno', 'Bolt', 0, 1), ('Lyon', 'Axle', 30, 0.75), \
 ('Lyon', 'Bolt', 90, 1)) f(source, sink, flow, fill_rate)",
         tags: &[("anofox.consumes", "flow"), CONTRACT_TAG],
+    },
+    MacroSpec {
+        name: "anofox_plot_embedding",
+        params: &["tbl"],
+        named: &[("x", "NULL"), ("y", "NULL"), ("dims", "NULL"), ("color", "NULL"), ("label", "NULL"), ("label_top", "NULL"), ("facet", "NULL"), ("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        body: contract_body!("embedding", "'x', x, 'y', y, 'dims', dims, 'color', color, 'label', label, 'label_top', label_top, 'facet', facet, 'title', title, 'x_label', x_label, 'y_label', y_label"),
+        description: "A map of points, one row per case: a projection (anofox-ml's ml_fit_transform_by: PCA, t-SNE), clusters or outliers. \
+The position is the first two entries of the LIST features / embedding (dims := [1, 3] picks others), else x and y; \
+x := / y := name other columns. The colour is cluster / cluster_id (-1 = noise, grey), else outlier_score / anomaly_score; \
+color := names another column: text and small whole numbers are groups, other numbers a ramp. With an outlier score the \
+flagged cases (is_anomaly) or the label_top (3) most unusual are large and named by label :=, id or row_id. facet := or \
+several model_id's make panels.",
+        example: "SELECT anofox_plot_embedding(p) FROM (VALUES (1, [0.1, 0.3], 0), (2, [0.2, 0.1], 0), (3, [2.1, 1.9], 1), \
+(4, [5.0, 0.2], -1)) p(id, features, cluster)",
+        tags: &[("anofox.consumes", "embedding"), CONTRACT_TAG],
     },
     MacroSpec {
         name: "anofox_plot",

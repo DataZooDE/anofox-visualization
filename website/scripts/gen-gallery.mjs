@@ -11,7 +11,7 @@
 //   node scripts/gen-gallery.mjs --shots [page,…]   screenshot the tiles in the builder (BUILDER,
 //       default `npm run dev`'s …/next/app/) → src/assets/gallery/<page>/<n>-light|dark.webp, after
 //       the tile's `| click: <selector>` / `| alt-click: <selector>` steps, in order
-//   node scripts/gen-gallery.mjs --plots   copy the extension plots from a conformance run
+//   node scripts/gen-gallery.mjs --plots [ext,…]   copy the extension plots from a conformance run
 //       (CONFORMANCE_OUT/<ext>/*.svg, default ../../scratch-showcase) → src/assets/plots/<ext>/
 import { execFileSync } from "child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -84,7 +84,8 @@ const SITE_COLORS = { "#2563EB": "#0B5D5E", "#EB6834": "#C03A62", "#1BAF7A": "#3
 
 if (mode === "--plots") {
   const from = process.env.CONFORMANCE_OUT || path.resolve(root, "..", "scratch-showcase");
-  for (const [ext, list] of Object.entries(plots)) {
+  const only = (arg || "").split(",").filter(Boolean);
+  for (const [ext, list] of Object.entries(plots).filter(([e]) => !only.length || only.includes(e))) {
     mkdirSync(path.join(plotPics, ext), { recursive: true });
     // the extension draws in the builder's default palette: recoloured to the site's
     for (const x of list) {
@@ -210,7 +211,7 @@ for (const p of pages) {
 }
 
 // one page per extension: its plots
-const extNames = { statistics: "anofox-statistics", forecast: "anofox-forecast", tabular: "anofox-tabular", optimize: "anofox-optimize", decide: "anofox-decide" };
+const extNames = { statistics: "anofox-statistics", forecast: "anofox-forecast", tabular: "anofox-tabular", ml: "anofox-ml", optimize: "anofox-optimize", decide: "anofox-decide" };
 for (const [ext, list] of Object.entries(plots)) {
   const imp = list.map((x, i) => `import p${i} from "../../../assets/plots/${ext}/${x.file}?url";`);
   const tiles = list.map((x, i) => [

@@ -7,6 +7,8 @@
 - anofox_tabfm: `tabfm_roc_curve_by`, `tabfm_calibration_curve_by` (probability column: `MAP(VARCHAR, DOUBLE)`), `tabfm_confusion_matrix_by`, `tabfm_augment_by`, `tabfm_regression_metrics_by`, `tabfm_classification_metrics_by`.
 - anofox_decide: `decide_roc_curve_by`, `decide_calibration_curve_by`, `decide_metrics_by`.
 
+**Maps of cases** (PCA, t-SNE, clusters, outliers) are `anofox_plot_embedding`. `ml_fit_transform_by`, `ml_cluster_by` and `ml_outlier_score_by` each return the source table plus one column (`features` LIST, `cluster`, `outlier_score`); chain them and pass the result whole. The macro takes the position from `features`, colours by cluster or score, and names the `label_top := 3` most unusual cases by `label := 'col'`; it knows each score's direction. `color := 'col'` colours by any other column, `dims := [1, 3]` picks components, `facet := 'col'` makes panels.
+
 Score on held-out rows. `SELECT kind FROM ml_estimators()` lists the estimators.
 
 ```sql
@@ -28,10 +30,16 @@ FROM (SELECT ['x1', 'x2'][feature] AS term, *
       FROM (SELECT unnest(ml_permutation_importance_agg(m, y, [x1, x2]), recursive := true)
             FROM d, reg WHERE NOT train)) t;
 
--- residuals of out-of-fold predictions
-SELECT anofox_plot_obs(o)
+-- residuals of out-of-fold predictions; anofox_plot_obs(o, kind := 'observed') is actual against predicted alone
+SELECT anofox_plot_diagnostics(o)
 FROM (SELECT id AS row_id, prediction AS fitted, y - prediction AS residual
       FROM ml_cross_val_predict_by('d', g, id, y, [x1, x2], 'RandomForestRegressor')) o;
+
+-- a map of the cases: project, then cluster (or ml_outlier_score_by) the projected table
+CREATE TABLE p AS FROM ml_fit_transform_by('d', g, id, [x1, x2, y], 'Pca');  -- or 'TSne', 'Isomap', 'Mds'
+SELECT anofox_plot_embedding(p, color := 'week') FROM p;
+SELECT anofox_plot_embedding(t) FROM ml_cluster_by('p', g, id, [x1, x2, y], 'KMeans', '{"n_clusters": 3}') t;
+SELECT anofox_plot_embedding(t, label := 'id', label_top := 5) FROM ml_outlier_score_by('p', g, id, [x1, x2, y], 'IsolationForest') t;
 
 -- drift per chunk against its limit
 SELECT anofox_plot_checks(k)
@@ -46,7 +54,7 @@ More outputs to reshape:
 |---|---|---|
 | `ml_staged_predict` | stage AS x, the test error AS yhat | `prediction` |
 | `ml_permutation_test_agg` | none | `tests` |
-| `ml_cluster_by`, `ml_fit_transform_by` (PCA, t-SNE), `ml_outlier_score_by` | none fits: a scatter with dashboard roles (`features[1]::XAXIS, features[2]::SCATTER, cluster::CATEGORY`) | – |
+| `ml_cluster_by`, `ml_outlier_score_by` without a projection | none; `x := 'x1', y := 'x2'` | `embedding` |
 | similarity `eval_ranking` | k, UNPIVOT the scores → model_id, yhat; `x := 'k'` | `prediction` |
 
 **Decide's option probabilities** are a MAP; unnest it one level in:

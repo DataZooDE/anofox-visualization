@@ -55,8 +55,9 @@ CI runs it on every push (job *anofox-decide conformance*).
 
 [anofox-tabular](https://github.com/DataZooDE/anofox-tabular) tags its
 functions. `run_checks`, `profile_correlations` and the `*_events` functions
-plot as they come; its schemas `profile`, `scores`, `diff`, `findings`,
-`clusters` and `mapping` have no plot yet. `scripts/tabular_conformance.py` calls **every** result
+plot as they come; `scores` and `clusters`, joined to their table, plot with
+`anofox_plot_embedding`; `profile_table` and the row diffs plot as they come;
+`findings` and `mapping` have no plot yet. `scripts/tabular_conformance.py` calls **every** result
 producer anyway (the 30 `anofox_tab_*` table functions other than the
 config/status ones) on small deterministic tables. It reshapes each output into
 the nearest schema (check results and profiles → `summary`, the time-aware checks

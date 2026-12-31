@@ -31,12 +31,12 @@ ORDER BY ALL;
 
 # Six scalars (anofox_render, anofox_contract_version, and flAPI's
 # anofox_plan_dashboard, anofox_lint_dashboard, anofox_render_dashboard_svg and
-# anofox_visualization_version), six column macros and twenty-five contract plot
+# anofox_visualization_version), six column macros and twenty-six contract plot
 # macros (factor graphs are a plugin, #1218).
 query I
 SELECT count(*) FROM duckdb_functions() WHERE function_name LIKE 'anofox_%';
 ----
-37
+38
 
 # The contract macros say which schema they consume (duckdb_functions().tags).
 query I
@@ -45,7 +45,7 @@ WHERE function_name LIKE 'anofox_plot%'
   AND list_contains(map_keys(tags), 'anofox.consumes')
   AND list_contains(map_keys(tags), 'anofox.contract');
 ----
-25
+26
 
 query I
 SELECT parameters FROM duckdb_functions() WHERE function_name = 'anofox_plot_prediction';

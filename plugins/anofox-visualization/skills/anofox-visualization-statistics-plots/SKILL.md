@@ -4,8 +4,8 @@ description: >
   Plot the output of the anofox extensions (statistics, forecast, ml, tabfm,
   decide, tabular, optimize, similarity) and of Python / R models with the
   anofox_plot_* macros: coefficient forests, residual diagnostics, forecasts,
-  ROC / calibration / survival / learning curves, feature importance, test
-  results, confusion and correlation matrices, data-quality checks, Gantt
+  ROC / calibration / survival / learning curves, feature importance, PCA /
+  t-SNE / cluster / outlier maps, test results, confusion and correlation matrices, data-quality checks, Gantt
   charts, packing and allocation plans. Use to plot a model, forecast, test,
   check or optimizer result, or when an anofox_plot_* call fails.
 version: 2026.12.30
@@ -58,6 +58,7 @@ SELECT grp, anofox_plot_terms(t) FROM ols_tidy_by('d', grp, y, [x1, x2]) t GROUP
 | `sequence` | position, item, setup | cumulative setup |
 | `weights` | item, weight | shares |
 | `distribution` | id, option, probability | option probabilities |
+| `embedding` | features (a LIST) \| x, y | map of points: PCA, t-SNE, clusters, outliers |
 | `diagram` | id (+ `edges :=` source, target) | nodes and arrows |
 
 - `model_id` colours or facets models, `id` makes panels. Combine tables with `UNION ALL BY NAME`.
@@ -84,4 +85,4 @@ SELECT DISTINCT function_name, tags['anofox.output'] AS schema
 FROM duckdb_functions() WHERE tags['anofox.contract'] IS NOT NULL ORDER BY ALL;
 ```
 
-A label is no promise: `scores`, `profile`, `diff`, `findings`, `clusters` and `mapping` have no macro yet; use the recipes. `anofox_forecast`, `anofox_ml` and `anofox_similarity` label nothing; their references list what draws anyway.
+A label is no promise: `findings` and `mapping` have no macro yet, `scores` and `clusters` need a join; use the recipes. `anofox_forecast`, `anofox_ml` and `anofox_similarity` label nothing; their references list what draws anyway.
