@@ -917,3 +917,24 @@ statement error
 SELECT anofox_plot(t) FROM (SELECT 'x' AS team, 'binary' AS kind, 0.7 AS probability) t;
 ----
 <!REGEX>:.*closest.*
+
+# ── anofox_plot_embedding: a map of points (#1631) ───────────────────────────
+query III
+SELECT anofox_plot_embedding(p) LIKE '%component 2%', anofox_plot_embedding(p) LIKE '%noise%',
+       anofox_plot(p) = anofox_plot_embedding(p)
+FROM (VALUES (1, [0.1, 0.3], 0), (2, [0.2, 0.1], 1), (3, [5.0, 0.2], -1)) p(id, features, cluster);
+----
+true	true	true
+
+# Outliers joined to their table: named columns as the position, the flagged case is labelled.
+query II
+SELECT svg LIKE '%>a7</text>%', svg LIKE '%>a8</text>%'
+FROM (SELECT anofox_plot_embedding(t, x := 'amount', y := 'qty', label := 'name') AS svg
+      FROM (VALUES ('a7', 900, 1, 0.75, true), ('a8', 40, 2, 0.4, false)) t(name, amount, qty, anomaly_score, is_anomaly));
+----
+true	false
+
+statement error
+SELECT anofox_plot_embedding(p, dims := [1, 3]) FROM (VALUES ([0.1, 0.3])) p(features);
+----
+has no component 3

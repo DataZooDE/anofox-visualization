@@ -45,6 +45,7 @@ Principles
 | `choice` | one row per option: **unit, option, value**, selected, cost (LIST), budget (LIST), model_id, status, violated | anofox-optimize `opt_mckp_by` (contract 2, #1483) | a row per unit, a dot per option, the chosen one named; budget use in the caption |
 | `plan` | one row per item and period: **item, period, production**, inventory, demand, dependent_demand, backlog, model_id, a scenario column, status, violated | anofox-optimize `opt_lotsize_by` (contract 2, #1483) | a panel per item: production bars, inventory and demand lines, backlog below zero |
 | `flow` | one row per lane: **source, sink, flow**, fill_rate, model_id, status, violated | anofox-optimize `opt_transport_by` (contract 2, #1483) | a source × sink heatmap, underserved sinks labelled |
+| `embedding` | one row per case: **features** \| **embedding** (LIST of numbers) or **x, y**; cluster \| cluster_id (−1 = noise), outlier_score \| anomaly_score, is_anomaly, label \| id \| row_id, model_id | anofox-ml `ml_fit_transform_by`, `ml_cluster_by`, `ml_outlier_score_by`; anofox-tabular `isolation_forest*`, `dbscan*` joined to their table (#1631) | a map of points coloured by cluster or outlier score |
 
 anofox-optimize tags its `*_by` tables `anofox.contract = '2'`: version 1 plus the certificate columns
 `guarantee` (`exact` / `feasible` / `heuristic` / `refused`), `bound` and `gap` before `row_order`. They are never read as a

@@ -516,6 +516,21 @@ says so in its label. Several model_id's are rows of the same heatmap.",
         tags: &[("anofox.consumes", "flow"), CONTRACT_TAG],
     },
     MacroSpec {
+        name: "anofox_plot_embedding",
+        params: &["tbl"],
+        named: &[("x", "NULL"), ("y", "NULL"), ("dims", "NULL"), ("color", "NULL"), ("label", "NULL"), ("label_top", "NULL"), ("facet", "NULL"), ("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        body: contract_body!("embedding", "'x', x, 'y', y, 'dims', dims, 'color', color, 'label', label, 'label_top', label_top, 'facet', facet, 'title', title, 'x_label', x_label, 'y_label', y_label"),
+        description: "A map of points, one row per case: a projection (anofox-ml's ml_fit_transform_by: PCA, t-SNE), clusters or outliers. \
+The position is the first two entries of the LIST features / embedding (dims := [1, 3] picks others), else x and y; \
+x := / y := name other columns. The colour is cluster / cluster_id (-1 = noise, grey), else outlier_score / anomaly_score; \
+color := names another column: text and small whole numbers are groups, other numbers a ramp. With an outlier score the \
+flagged cases (is_anomaly) or the label_top (3) most unusual are large and named by label :=, id or row_id. facet := or \
+several model_id's make panels.",
+        example: "SELECT anofox_plot_embedding(p) FROM (VALUES (1, [0.1, 0.3], 0), (2, [0.2, 0.1], 0), (3, [2.1, 1.9], 1), \
+(4, [5.0, 0.2], -1)) p(id, features, cluster)",
+        tags: &[("anofox.consumes", "embedding"), CONTRACT_TAG],
+    },
+    MacroSpec {
         name: "anofox_plot",
         params: &["tbl"],
         named: &[("title", "NULL"), ("x_label", "NULL"), ("y_label", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],

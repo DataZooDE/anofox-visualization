@@ -23,13 +23,18 @@ FROM (SELECT column_name AS model_id, metric, value
 
 SELECT anofox_plot_checks(c) FROM (VALUES ('rows', 'pass', 120.0, 100.0, NULL), ('customer present', 'fail', 0.083, NULL, 0.05))
   c(check_name, status, value, lower_threshold, upper_threshold);
+
+-- outliers and clusters carry no position: join them to their table with the *_query functions, name two columns.
+-- the flagged cases are large and named by label := (default id); no CASE needed
+SELECT anofox_plot_embedding(t, x := 'amount', y := 'qty')   -- dbscan_mv_query(…, output_mode := 'clusters') alike
+FROM (SELECT * FROM d JOIN anofox_tab_isolation_forest_mv_query((FROM d), ['amount', 'qty'],
+        output_mode := 'scores', id_column := 'id') USING (id)) t;
 ```
 
 No macro fits these; use dashboard roles:
 
 | Output | Chart |
 |---|---|
-| `isolation_forest`, `dbscan` in `'scores'` / `'clusters'` mode | `row_id::XAXIS, value::SCATTER, is_anomaly::CATEGORY` |
 | `diff_hashdiff`, `diff_joindiff` | bars of `count(*)` per `diff_type`; the rows as a table |
 | `pii_scan_table` | `anofox_plot_matrix` with `column_name AS "row"`, `pii_type AS col`, `confidence AS value`, `domain := [0, 1]` |
 | `text_dedupe_clusters` | bars of the cluster sizes |

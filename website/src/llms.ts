@@ -9,7 +9,7 @@ const section = (id: string) => [...sections].reverse().find(([p]) => id === p |
 
 // The sidebar's order (astro.config.mjs); the chart pages follow their overview.
 const ORDER = ["start/overview", "start/install", "start/first-dashboard", "gallery", "gallery/inputs", "gallery/kpis",
-  "gallery/tables", "gallery/maps", "gallery/features", "gallery/statistics", "gallery/forecast", "gallery/tabular", "gallery/optimize",
+  "gallery/tables", "gallery/maps", "gallery/features", "gallery/statistics", "gallery/forecast", "gallery/tabular", "gallery/ml", "gallery/optimize",
   "gallery/decide", "build", "build/kpis-tables", "build/inputs", "build/layout",
   "build/model-output", "build/theming", "build/design", "build/charts", "deploy", "deploy/browser", "deploy/cli", "deploy/static-site",
   "deploy/authoring", "deploy/locked-server", "deploy/security", "deploy/embedding", "deploy/agent", "deploy/flapi", "deploy/recipes", "deploy/checklist", "integrate",

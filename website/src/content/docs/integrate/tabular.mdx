@@ -29,6 +29,15 @@ SELECT anofox_plot_matrix(t) FROM anofox_tab_profile_correlations('d') t;      -
 | profile correlations | `anofox_plot_matrix` |
 | one-row checks (`null_rate`, `compliance`, …) | `anofox_plot_summary`, after a reshape |
 | time-aware checks | `anofox_plot_events` |
+| outliers and clusters (`isolation_forest_mv_query`, `dbscan_mv_query`) | `anofox_plot_embedding`, joined to their table |
+
+Outliers and clusters come without a position, so join them to the table and name two columns:
+
+```sql
+SELECT anofox_plot_embedding(t, x := 'amount', y := 'qty')
+FROM (SELECT * FROM d JOIN anofox_tab_isolation_forest_mv_query((FROM d), ['amount', 'qty'],
+        output_mode := 'scores', id_column := 'id') USING (id)) t;
+```
 
 `anofox_plot(t)` picks the macro from the table's columns. The macros are aggregates: `GROUP BY` gives one SVG per group.
 

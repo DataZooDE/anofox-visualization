@@ -123,8 +123,8 @@ def check_ts(src: str, label: str, value: str, lower: str, upper: str) -> str:
             f"({lower})::DOUBLE AS lower_threshold, ({upper})::DOUBLE AS upper_threshold, message FROM {src})")
 
 
-SUMMARY, EVENTS, TERMS, PRED, CHECK, MATRIX, GENERIC = (
-    "summary", "events", "terms", "prediction", "check", "matrix", "generic",
+SUMMARY, EVENTS, TERMS, PRED, CHECK, MATRIX, EMBEDDING, GENERIC = (
+    "summary", "events", "terms", "prediction", "check", "matrix", "embedding", "generic",
 )
 SPECIFIC = {
     SUMMARY: "anofox_plot_summary(t)",
@@ -133,6 +133,7 @@ SPECIFIC = {
     PRED: "anofox_plot_prediction(t)",
     CHECK: "anofox_plot_checks(t)",
     MATRIX: "anofox_plot_matrix(t)",
+    EMBEDDING: "anofox_plot_embedding(t, x := 'amount', y := 'qty')",
 }
 
 # Producers whose raw output already follows a contract schema (checked with
@@ -163,6 +164,12 @@ NOT_RESULTS = {"anofox_tab_text_download_model", "anofox_tab_text_model_status",
 # producer → [(variant, source, schema, plot)]: the call, then the adapted
 # table (schema in SPECIFIC) or, for GENERIC, the whole plot SELECT over `t`.
 RECIPES: dict[str, list[tuple[str, str, str, str]]] = {}
+
+
+def points(call: str, key: str = "row_id") -> str:
+    """Scores or clusters per row, joined to the table: two columns are the position."""
+    d = "d" if key == "id" else "(SELECT *, row_number() OVER () AS row_id FROM d)"
+    return f"(SELECT d.id, d.amount, d.qty, d.amount AS x, d.qty AS y, t.* EXCLUDE ({key}) FROM {d} d JOIN {call} t USING ({key}))"
 
 
 def recipe(name: str, src: str, schema: str, plot: str, variant: str = "") -> None:
@@ -212,9 +219,7 @@ for _f, _cols, _x in (("anofox_tab_dbscan", "'amount'", []), ("anofox_tab_dbscan
     recipe(_f, f"{_f}('d', {_cols}, 5.0, 3)", SUMMARY,
            summary(f"{_f}('d', {_cols}, 5.0, 3)", ["cluster_count", "noise_count", "noise_rate", "largest_cluster_size"] + _x),
            "summary")
-    recipe(_f, f"{_f}('d', {_cols}, 5.0, 3, 'clusters')", GENERIC,
-           f"SELECT anofox_xyc(d.amount, d.qty, t.point_type, kind := 'SCATTER') FROM {_f}('d', {_cols}, 5.0, 3, 'clusters') t "
-           "JOIN (SELECT *, row_number() OVER () AS row_id FROM d) d USING (row_id)", "clusters")
+    recipe(_f, f"{_f}('d', {_cols}, 5.0, 3, 'clusters')", EMBEDDING, points(f"{_f}('d', {_cols}, 5.0, 3, 'clusters')"), "clusters")
 
 # run_checks: the suite already follows the `check` schema as it comes.
 recipe("anofox_tab_run_checks", "anofox_tab_run_checks('checks')", CHECK,
@@ -240,10 +245,8 @@ recipe("anofox_tab_isolation_forest", "anofox_tab_isolation_forest('d', 'amount'
 recipe("anofox_tab_isolation_forest", "anofox_tab_isolation_forest('d', 'amount', 100, 64, 0.05, 'summary', 42)", SUMMARY,
        summary("anofox_tab_isolation_forest('d', 'amount', 100, 64, 0.05, 'summary', 42)",
                ["outlier_count", "total_count", "avg_value", "contamination"]), "summary")
-recipe("anofox_tab_isolation_forest_mv", "anofox_tab_isolation_forest_mv('d', 'amount, qty', 100, 64, 0.05, 'scores', 42)", GENERIC,
-       "SELECT anofox_xyc(d.amount, d.qty, CASE WHEN t.is_anomaly THEN 'anomaly' ELSE 'normal' END, kind := 'SCATTER') "
-       "FROM anofox_tab_isolation_forest_mv('d', 'amount, qty', 100, 64, 0.05, 'scores', 42) t "
-       "JOIN (SELECT *, row_number() OVER () AS row_id FROM d) d USING (row_id)", "scores")
+recipe("anofox_tab_isolation_forest_mv", "anofox_tab_isolation_forest_mv('d', 'amount, qty', 100, 64, 0.05, 'scores', 42)", EMBEDDING,
+       points("anofox_tab_isolation_forest_mv('d', 'amount, qty', 100, 64, 0.05, 'scores', 42)"), "scores")
 recipe("anofox_tab_isolation_forest_mv", "anofox_tab_isolation_forest_mv('d', 'amount, qty', 100, 64, 0.05, 'summary', 42)", SUMMARY,
        summary("anofox_tab_isolation_forest_mv('d', 'amount, qty', 100, 64, 0.05, 'summary', 42)",
                ["outlier_count", "total_count", "n_columns", "contamination"]), "summary")
@@ -295,15 +298,12 @@ for _f, _cols, _x in (("anofox_tab_dbscan_query", "'amount'", []),
     recipe(_f, _c, SUMMARY,
            summary(_c, ["cluster_count", "noise_count", "noise_rate", "largest_cluster_size"] + _x), "summary")
     _c = f"{_f}((FROM d), {_cols}, eps := 5.0, min_pts := 3, output_mode := 'clusters', id_column := 'id')"
-    recipe(_f, _c, GENERIC,
-           f"SELECT anofox_xyc(d.amount, d.qty, t.point_type, kind := 'SCATTER') FROM {_c} t JOIN d USING (id)", "clusters")
+    recipe(_f, _c, EMBEDDING, points(_c, "id"), "clusters")
 for _f, _cols, _m in (("anofox_tab_isolation_forest_query", "'amount'", "avg_value"),
                       ("anofox_tab_isolation_forest_mv_query", "['amount', 'qty']", "n_columns")):
     _o = "n_trees := 100, sample_size := 64, contamination := 0.05, seed := 42"
     _c = f"{_f}((FROM d), {_cols}, {_o}, output_mode := 'scores', id_column := 'id')"
-    recipe(_f, _c, GENERIC,
-           "SELECT anofox_xyc(d.amount, t.anomaly_score, CASE WHEN t.is_anomaly THEN 'anomaly' ELSE 'normal' END, kind := 'SCATTER') "
-           f"FROM {_c} t JOIN d USING (id)", "scores")
+    recipe(_f, _c, EMBEDDING, points(_c, "id"), "scores")
     _c = f"{_f}((FROM d), {_cols}, {_o}, output_mode := 'summary')"
     recipe(_f, _c, SUMMARY, summary(_c, ["outlier_count", "total_count", _m, "contamination"]), "summary")
 _c = "anofox_tab_outlier_tree_query((FROM d), ['channel', 'qty', 'amount'], output_mode := '{}')"

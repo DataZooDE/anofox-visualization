@@ -35,6 +35,7 @@ mod curves;
 mod cv;
 mod decomposition;
 mod distribution;
+mod embedding;
 mod events;
 mod graph;
 mod look;
@@ -80,6 +81,7 @@ pub const PLOTS: &[&str] = &[
     "choice",
     "plan",
     "flow",
+    "embedding",
     "auto",
 ];
 
@@ -125,8 +127,9 @@ fn render_plot(
     // columns; `compare` takes raw rows whose columns the options name.
     let mut renamed = Vec::new();
     let mut rename = |rows: &[Row]| match plot {
-        // `compare` reads its rows as given, `diagram` with its own names
-        "compare" | "diagram" => None,
+        // `compare` and `embedding` read their rows as given, `diagram` with
+        // its own names
+        "compare" | "diagram" | "embedding" => None,
         // #1444: interval columns per level (lo_80 / hi_80, q0.05 … q0.95)
         "prediction" => {
             let melted = names::melt_levels(rows, options, &mut renamed);
@@ -295,6 +298,7 @@ fn render_plot(
         "choice" => return direct(&|| optimize::choice(&t, options, w, h, o, place)),
         "plan" => return direct(&|| optimize::plan(&t, options, w, h, o, place)),
         "flow" => return direct(&|| optimize::flow(&t, options, w, h, o, place)),
+        "embedding" => return direct(&|| embedding::embedding(&t, options, w, h, o, place)),
         "assignment" => assignment::columns(&t, options),
         "selection" => selection::columns(&t, options).map(|(c, w)| (c, w, None)),
         "sequence" => plan::sequence(&t).map(|(c, w)| (c, w, None)),
@@ -699,6 +703,8 @@ fn detect(rows: &[Row]) -> Result<&'static str, RenderError> {
         "prediction"
     } else if has("fitted") && has("residual") {
         "diagnostics"
+    } else if embedding::is(rows) {
+        "embedding"
     } else if has("metric") && has("value") {
         "summary"
     } else if has("status")
@@ -754,7 +760,8 @@ fn detect(rows: &[Row]) -> Result<&'static str, RenderError> {
              assignment (bin | wave, item, size), selection (item, selected | listed), sequence \
              (position, item, setup), weights (item, weight), \
              distribution (id, option, probability), choice (unit, option, value, selected), \
-             plan (item, period, production) or flow (source, sink, flow){}",
+             plan (item, period, production), flow (source, sink, flow) or embedding (features | x, y and \
+             cluster | outlier_score){}",
             keys.join(", "),
             closest(&keys)
         )));
