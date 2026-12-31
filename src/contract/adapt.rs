@@ -1,8 +1,9 @@
 //! Outputs that carry no contract schema but have a fixed column signature,
 //! read as the schema that draws them (#1631): anofox_ml's
 //! `ml_learning_curve_agg` / `ml_validation_curve_agg` → `prediction`,
-//! `ml_permutation_importance_agg` → `terms`, `ml_roc_curve` → `curve`,
-//! `ml_confusion_matrix` / `ml_classification_report` → `matrix`, and
+//! `ml_permutation_importance_agg` → `terms`, `ml_roc_curve` /
+//! `ml_precision_recall_curve` → `curve`, `ml_confusion_matrix` /
+//! `ml_classification_report` → `matrix`, and
 //! anofox_similarity's `bootstrap_ci` → `summary`. The nested form (the
 //! aggregate's STRUCT or LIST in one column) and the unnested one both work.
 //! Options the caller gives win over the defaults set here.
@@ -44,7 +45,12 @@ fn signature(rows: &[Row]) -> Option<Adapted> {
     {
         importance(rows)
     } else if !has(&["curve_type"]) && has(&["fpr", "tpr"]) {
-        roc(rows)
+        curve(rows, "roc", ("fpr", "tpr"))
+    } else if !has(&["curve_type"])
+        && !has(&["label"])
+        && has(&["threshold", "precision", "recall"])
+    {
+        curve(rows, "pr", ("recall", "precision"))
     } else if has(&["labels", "matrix"]) {
         confusion(rows)
     } else if !has(&["value"]) && has(&["label", "precision", "recall", "f1"]) {
@@ -196,10 +202,10 @@ fn importance(rows: &[Row]) -> Option<Adapted> {
     )
 }
 
-fn roc(rows: &[Row]) -> Option<Adapted> {
-    let mut out = renamed(rows, &[("fpr", "x"), ("tpr", "y")]);
+fn curve(rows: &[Row], kind: &str, (x, y): (&str, &str)) -> Option<Adapted> {
+    let mut out = renamed(rows, &[(x, "x"), (y, "y")]);
     for r in &mut out {
-        r.insert("curve_type".into(), "roc".into());
+        r.insert("curve_type".into(), kind.into());
     }
     adapted("curve", out, &[])
 }
@@ -337,6 +343,11 @@ mod tests {
         assert_eq!(
             read("curve", &r, &Row::new()).unwrap().rows[0]["curve_type"],
             json!("roc")
+        );
+        let pr = auto(json!([{"threshold": 0.1, "precision": 0.5, "recall": 1.0}])).unwrap();
+        assert_eq!(
+            (&pr.rows[0]["curve_type"], &pr.rows[0]["x"]),
+            (&json!("pr"), &json!(1.0))
         );
         let r =
             rows(json!([{"label": "a", "precision": 0.5, "recall": 1.0, "f1": 0.7, "support": 3}]));

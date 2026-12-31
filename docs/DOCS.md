@@ -1511,6 +1511,30 @@ See `docs/plans/integration-contract.md` ("anofox-tabular producers") for the
 full adapter table, and `scripts/tabular_conformance.py` for every producer
 rendered end to end.
 
+### Plotting machine-learning results
+
+[anofox-ml](https://github.com/DataZooDE/anofox-ml)'s evaluation aggregates
+return a STRUCT or a LIST. Select one in a subquery and plot it; the unnested
+table plots too:
+
+```sql
+SELECT anofox_plot(t) FROM (SELECT ml_learning_curve_agg('RandomForestRegressor', y, [x1, x2]) FROM d) t;
+```
+
+| Output | Plot |
+|---|---|
+| `ml_learning_curve_agg`, `ml_validation_curve_agg` | `anofox_plot_prediction`: train and test score over the training rows or the one parameter that varies; the band is the test score ± 1 SD over the folds |
+| `ml_permutation_importance_agg` | `anofox_plot_terms`: most important feature first, ± 2 SD of the shuffles. Features are "feature 1", "feature 2", … unless the unnested table has a `term` column |
+| `ml_roc_curve`, `ml_precision_recall_curve` | `anofox_plot_curve` |
+| `ml_confusion_matrix` | `anofox_plot_matrix`: actual × predicted; one matrix per plot |
+| `ml_classification_report` | `anofox_plot_matrix`: class × precision, recall, f1 on a 0–1 scale |
+| anofox-similarity `bootstrap_ci` | `anofox_plot_summary` with intervals |
+| anofox-tabfm `tabfm_*_curve_by`, `tabfm_confusion_matrix_by`, `tabfm_*_metrics_by`, `tabfm_augment_by` | the schema each one is tagged with |
+
+They are recognised by their column names, by `anofox_plot` and by the macro
+named in the table. Options you pass replace the ones set here.
+`scripts/ml_conformance.py` renders each of them.
+
 ### Heatmaps
 
 ```sql

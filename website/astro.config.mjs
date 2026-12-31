@@ -135,6 +135,7 @@ export default defineConfig({
           { label: "anofox-tabular", slug: "integrate/tabular" },
           { label: "anofox-optimize", slug: "integrate/optimize" },
           { label: "anofox-decide", slug: "integrate/decide" },
+          { label: "Machine learning", slug: "integrate/ml" },
           { label: "Python and R", slug: "integrate/python-r" },
           { label: "Your own features", slug: "integrate/extend" },
         ] },
