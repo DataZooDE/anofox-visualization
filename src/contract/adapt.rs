@@ -8,7 +8,7 @@
 //! Options the caller gives win over the defaults set here.
 
 use super::{flatten, Row};
-use serde_json::{json, Value as J};
+use serde_json::Value as J;
 
 /// Rows of a contract schema, the plot that draws them and its options.
 pub(super) struct Adapted {
@@ -60,147 +60,171 @@ fn num(r: &Row, k: &str) -> Option<f64> {
     r.get(k).and_then(J::as_f64)
 }
 
-fn row(v: J) -> Row {
-    match v {
-        J::Object(m) => m,
-        _ => Row::new(),
+/// A row of `keys` and `values`. Out of line, like the helpers below: this
+/// module ships in the browser bundle.
+#[inline(never)]
+fn row(keys: &[&str], values: Vec<J>) -> Row {
+    keys.iter().map(|k| k.to_string()).zip(values).collect()
+}
+
+fn opt(v: Option<f64>) -> J {
+    v.map_or(J::Null, J::from)
+}
+
+fn adapted(plot: &'static str, rows: Vec<Row>, options: &[(&str, &str)]) -> Option<Adapted> {
+    let options = options
+        .iter()
+        .map(|(k, v)| (k.to_string(), J::from(*v)))
+        .collect();
+    Some(Adapted {
+        plot,
+        rows,
+        options,
+    })
+}
+
+/// The rows with some columns under the contract's names.
+#[inline(never)]
+fn renamed(rows: &[Row], names: &[(&str, &str)]) -> Vec<Row> {
+    let mut out = rows.to_vec();
+    for r in &mut out {
+        for (from, to) in names {
+            let v = r.remove(*from).unwrap_or(J::Null);
+            r.insert(to.to_string(), v);
+        }
     }
+    out
 }
 
 /// Train and test score over the training size, or over the one parameter
 /// that varies; the test score's band is ± one standard deviation.
 fn score_curve(rows: &[Row]) -> Option<Adapted> {
     let (label, xs) = if rows[0].contains_key("train_size") {
-        let xs: Option<Vec<f64>> = rows.iter().map(|r| num(r, "train_size")).collect();
-        ("training rows".to_string(), xs?)
+        ("training rows".to_string(), column(rows, "train_size")?)
     } else {
         varying_param(rows)?
     };
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by(|&a, &b| xs[a].total_cmp(&xs[b]));
     let mut out = Vec::new();
-    for (series, score, std) in [
-        ("test", "test_score", "test_score_std"),
-        ("train", "train_score", "train_score_std"),
-    ] {
+    for series in ["test", "train"] {
+        let score = format!("{series}_score");
+        let std = format!("{score}_std");
         for &i in &order {
-            let Some(y) = num(&rows[i], score) else {
+            let Some(y) = num(&rows[i], &score) else {
                 continue;
             };
-            let sd = num(&rows[i], std);
-            out.push(row(json!({
-                "x": xs[i], "model_id": series, "yhat": y,
-                "yhat_lower": sd.map(|s| y - s), "yhat_upper": sd.map(|s| y + s),
-            })));
+            let sd = num(&rows[i], &std);
+            out.push(row(
+                &["x", "model_id", "yhat", "yhat_lower", "yhat_upper"],
+                vec![
+                    xs[i].into(),
+                    series.into(),
+                    y.into(),
+                    opt(sd.map(|s| y - s)),
+                    opt(sd.map(|s| y + s)),
+                ],
+            ));
         }
     }
-    Some(Adapted {
-        plot: "prediction",
-        rows: out,
-        options: row(json!({"band": "test", "x_label": label, "y_label": "score"})),
-    })
+    adapted(
+        "prediction",
+        out,
+        &[("band", "test"), ("x_label", &label), ("y_label", "score")],
+    )
+}
+
+/// A column's numbers; `None` when one is missing.
+fn column(rows: &[Row], k: &str) -> Option<Vec<f64>> {
+    rows.iter().map(|r| num(r, k)).collect()
 }
 
 /// The parameter of `params` (JSON text or an object) whose value differs
 /// between the rows, with its values: exactly one, and numeric.
 fn varying_param(rows: &[Row]) -> Option<(String, Vec<f64>)> {
-    let parsed: Option<Vec<Row>> = rows
-        .iter()
-        .map(|r| match r.get("params")? {
-            J::Object(m) => Some(m.clone()),
-            J::String(s) => serde_json::from_str(s).ok(),
-            _ => None,
-        })
-        .collect();
-    let parsed = parsed?;
+    let mut parsed: Vec<Row> = Vec::new();
+    for r in rows {
+        let v = match r.get("params")? {
+            J::String(s) => serde_json::from_str::<J>(s).ok()?,
+            v => v.clone(),
+        };
+        parsed.push(v.as_object()?.clone());
+    }
     let mut varying = parsed[0]
         .keys()
         .filter(|k| parsed.iter().any(|p| p.get(*k) != parsed[0].get(*k)));
-    let name = varying.next()?;
+    let name = varying.next()?.clone();
     if varying.next().is_some() {
         return None;
     }
-    let xs: Option<Vec<f64>> = parsed.iter().map(|p| num(p, name)).collect();
-    Some((name.clone(), xs?))
+    let xs = column(&parsed, &name)?;
+    Some((name, xs))
 }
 
 /// Permutation importance, the most important feature first; the interval is
 /// ± two standard deviations of the shuffles. `term` names a feature, else
 /// its position in the feature list.
 fn importance(rows: &[Row]) -> Option<Adapted> {
-    let mut sorted: Vec<&Row> = rows.iter().collect();
-    let mean = |r: &Row| num(r, "importance_mean").unwrap_or(f64::NEG_INFINITY);
-    sorted.sort_by(|a, b| mean(b).total_cmp(&mean(a)));
-    let name = |r: &Row| match (r.get("term"), r.get("feature")) {
-        (Some(J::String(s)), _) | (_, Some(J::String(s))) => s.clone(),
-        (_, Some(n)) => format!("feature {n}"),
-        _ => "feature".to_string(),
-    };
-    let out = sorted
-        .into_iter()
-        .map(|r| {
-            let m = num(r, "importance_mean");
-            let sd = num(r, "importance_std");
-            let at = |k: f64| m.zip(sd).map(|(m, s)| m + k * s);
-            let mut o = row(json!({
-                "term": name(r), "estimate": m, "conf_low": at(-2.0), "conf_high": at(2.0),
-            }));
-            if let Some(id) = r.get("model_id") {
-                o.insert("model_id".into(), id.clone());
-            }
-            o
-        })
-        .collect();
-    Some(Adapted {
-        plot: "terms",
-        rows: out,
-        options: row(json!({"x_label": "drop in score when shuffled (± 2 SD)"})),
-    })
+    let mut out = Vec::new();
+    for r in rows {
+        let m = num(r, "importance_mean");
+        let sd = num(r, "importance_std");
+        let term = match r.get("term").or_else(|| r.get("feature"))? {
+            J::String(s) => s.clone(),
+            n => format!("feature {n}"),
+        };
+        let mut o = row(
+            &["term", "estimate", "conf_low", "conf_high"],
+            vec![
+                term.into(),
+                opt(m),
+                opt(m.zip(sd).map(|(m, s)| m - 2.0 * s)),
+                opt(m.zip(sd).map(|(m, s)| m + 2.0 * s)),
+            ],
+        );
+        if let Some(id) = r.get("model_id") {
+            o.insert("model_id".into(), id.clone());
+        }
+        out.push(o);
+    }
+    let mean = |r: &Row| num(r, "estimate").unwrap_or(f64::NEG_INFINITY);
+    out.sort_by(|a, b| mean(b).total_cmp(&mean(a)));
+    adapted(
+        "terms",
+        out,
+        &[("x_label", "drop in score when shuffled (± 2 SD)")],
+    )
 }
 
 fn roc(rows: &[Row]) -> Option<Adapted> {
-    let out = rows
-        .iter()
-        .map(|r| {
-            let mut o = r.clone();
-            let (x, y) = (o.remove("fpr"), o.remove("tpr"));
-            o.insert("curve_type".into(), "roc".into());
-            o.insert("x".into(), x.unwrap_or(J::Null));
-            o.insert("y".into(), y.unwrap_or(J::Null));
-            o
-        })
-        .collect();
-    Some(Adapted {
-        plot: "curve",
-        rows: out,
-        options: Row::new(),
-    })
+    let mut out = renamed(rows, &[("fpr", "x"), ("tpr", "y")]);
+    for r in &mut out {
+        r.insert("curve_type".into(), "roc".into());
+    }
+    adapted("curve", out, &[])
 }
+
+const CELL: &[&str] = &["row", "col", "value"];
 
 /// `{labels, matrix}`: rows are the actual classes, columns the predicted.
 /// Several matrices need a plot each, so only one is read.
 fn confusion(rows: &[Row]) -> Option<Adapted> {
     let [r] = rows else { return None };
-    let labels: Vec<String> = r
-        .get("labels")?
-        .as_array()?
-        .iter()
-        .map(|l| match l {
-            J::String(s) => s.clone(),
-            other => other.to_string(),
-        })
-        .collect();
+    let labels = r.get("labels")?.as_array()?;
     let mut out = Vec::new();
     for (actual, line) in labels.iter().zip(r.get("matrix")?.as_array()?) {
         for (predicted, v) in labels.iter().zip(line.as_array()?) {
-            out.push(row(json!({"row": actual, "col": predicted, "value": v})));
+            out.push(row(
+                CELL,
+                vec![actual.clone(), predicted.clone(), v.clone()],
+            ));
         }
     }
-    Some(Adapted {
-        plot: "matrix",
-        rows: out,
-        options: row(json!({"x_label": "predicted", "y_label": "actual"})),
-    })
+    adapted(
+        "matrix",
+        out,
+        &[("x_label", "predicted"), ("y_label", "actual")],
+    )
 }
 
 fn report(rows: &[Row]) -> Option<Adapted> {
@@ -208,43 +232,38 @@ fn report(rows: &[Row]) -> Option<Adapted> {
     for r in rows {
         for metric in ["precision", "recall", "f1"] {
             out.push(row(
-                json!({"row": r.get("label"), "col": metric, "value": r.get(metric)}),
+                CELL,
+                vec![
+                    r.get("label")?.clone(),
+                    metric.into(),
+                    r.get(metric)?.clone(),
+                ],
             ));
         }
     }
-    Some(Adapted {
-        plot: "matrix",
-        rows: out,
-        options: row(json!({"domain": [0, 1]})),
-    })
+    let mut a = adapted("matrix", out, &[])?;
+    a.options
+        .insert("domain".into(), J::Array(vec![0.into(), 1.into()]));
+    Some(a)
 }
 
 fn intervals(rows: &[Row]) -> Option<Adapted> {
-    let out = rows
-        .iter()
-        .map(|r| {
-            let mut o = r.clone();
-            for (from, to) in [
-                ("estimate", "value"),
-                ("lo", "conf_low"),
-                ("hi", "conf_high"),
-            ] {
-                let v = o.remove(from).unwrap_or(J::Null);
-                o.insert(to.into(), v);
-            }
-            o
-        })
-        .collect();
-    Some(Adapted {
-        plot: "summary",
-        rows: out,
-        options: Row::new(),
-    })
+    let names = [
+        ("estimate", "value"),
+        ("lo", "conf_low"),
+        ("hi", "conf_high"),
+    ];
+    adapted("summary", renamed(rows, &names), &[])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn object(v: J) -> Row {
+        serde_json::from_value(v).unwrap()
+    }
 
     fn rows(v: J) -> Vec<Row> {
         serde_json::from_value(v).unwrap()
@@ -303,7 +322,7 @@ mod tests {
             assert_eq!((a.plot, a.rows.len()), ("matrix", 4));
             assert_eq!(
                 a.rows[1],
-                row(json!({"row": "no", "col": "yes", "value": 2.0}))
+                object(json!({"row": "no", "col": "yes", "value": 2.0}))
             );
             assert_eq!(a.options["y_label"], json!("actual"));
         }
@@ -321,7 +340,12 @@ mod tests {
         );
         let r =
             rows(json!([{"label": "a", "precision": 0.5, "recall": 1.0, "f1": 0.7, "support": 3}]));
-        let a = read("auto", &r, &row(json!({"domain": [0.5, 1], "title": null}))).unwrap();
+        let a = read(
+            "auto",
+            &r,
+            &object(json!({"domain": [0.5, 1], "title": null})),
+        )
+        .unwrap();
         assert_eq!(a.options["domain"], json!([0.5, 1]));
         assert!(!a.options.contains_key("title"));
         assert!(auto(json!([{"a": 1}])).is_none());
