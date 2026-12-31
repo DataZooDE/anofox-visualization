@@ -84,4 +84,4 @@ SELECT DISTINCT function_name, tags['anofox.output'] AS schema
 FROM duckdb_functions() WHERE tags['anofox.contract'] IS NOT NULL ORDER BY ALL;
 ```
 
-A label is no promise: `choice`, `plan`, `flow`, `scores`, `profile`, `diff`, `findings`, `clusters` and `mapping` have no macro yet; use the recipes. `anofox_forecast`, `anofox_ml` and `anofox_similarity` label nothing; their references list what draws anyway.
+A label is no promise: `scores`, `profile`, `diff`, `findings`, `clusters` and `mapping` have no macro yet; use the recipes. `anofox_forecast`, `anofox_ml` and `anofox_similarity` label nothing; their references list what draws anyway.

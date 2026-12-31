@@ -2,7 +2,7 @@
 // (scripts/<ext>_conformance.py --out) are shown, under which name.
 // `from` is the run's file, `file` the committed copy, `call` the macro and
 // the producer it plots.
-const p = (from, title, text, call) => ({ from, file: from.replace(/\[|\]/g, "-").replace(/\.(auto|specific|extra|generic|view)(\.\d)?\.svg$/, "$2.svg").replace(/^producer\.|^statistics\./, ""), title, text, call });
+const p = (from, title, text, call) => ({ from, file: from.replace(/\[|\]/g, "-").replace(/\.(auto|specific|extra|generic|view|choice|plan|flow)(\.\d)?\.svg$/, "$2.svg").replace(/^producer\.|^statistics\./, ""), title, text, call });
 
 export const plots = {
   statistics: [
@@ -55,6 +55,9 @@ export const plots = {
     p("knapsack_best_of.view.svg", "What fits the carrier", "Selected shipments against the ones left out.", "anofox_render (bars) · anofox_optimize_knapsack_best_of"),
     p("assortment_best_of.view.svg", "Which products to list", "Listed against unlisted products by expected margin.", "anofox_render (bars) · anofox_optimize_assortment_best_of"),
     p("portfolio_best_of.view.svg", "Portfolio weights", "The weight per asset of the optimised portfolio.", "anofox_render (bars) · anofox_optimize_portfolio_best_of"),
+    p("mckp_best_of.choice.svg", "One measure per site", "The chosen option of each site among its alternatives, with the budget use.", "anofox_plot · opt_mckp_by"),
+    p("lotsize_best_of.plan.svg", "What to produce when", "Production per day with inventory and demand, a panel per product.", "anofox_plot · opt_lotsize_by"),
+    p("transport_lp.flow.svg", "Who supplies whom", "Units from each plant to each customer; a customer that goes short is marked.", "anofox_plot · opt_transport_by"),
     p("schedule_compare.extra.svg", "Algorithms compared", "Makespan and weighted tardiness for each scheduling rule.", "anofox_plot_summary · six anofox_optimize_schedule_* rules"),
   ],
   decide: [

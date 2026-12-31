@@ -161,7 +161,7 @@ pub(super) fn levels(t: &Table, k: &str) -> Vec<String> {
 
 /// One text key per row from the columns in `keys` that vary (joined with
 /// " · "), or `None` when none varies.
-fn combo(t: &Table, keys: &[&str]) -> Option<Vec<Value>> {
+pub(super) fn combo(t: &Table, keys: &[&str]) -> Option<Vec<Value>> {
     let vary: Vec<&str> = keys
         .iter()
         .copied()

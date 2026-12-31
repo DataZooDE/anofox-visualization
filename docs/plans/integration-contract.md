@@ -42,6 +42,13 @@ Principles
 | `matrix` | **row, col, value**, model_id — also read: `column_a` / `column_b` (and `var1`/`var2`, `row_name`/`col_name`), and `pearson` / `spearman` / `kendall` / `correlation` / `corr` / `count` / `n` as the value | anofox-tabular `profile_correlations` (as it comes; a pair list is mirrored), correlation / confusion / setup matrices | heatmap, diverging around 0, −1…1 for correlations (`anofox_plot_matrix`) |
 | `assignment` | one row per item: **bin \| wave, item, size**, capacity, model_id | anofox-optimize bin packing (`pack_*`) and pick-wave batching (`wave_*`), via a long-form bridge (anofox-optimize#6 proposes a tagged producer) | items stacked per bin/wave (numeric order, not row order); a capacity shared by the whole table as a quiet reference line, else a marker per bin (it varies); `model_id` faceted to compare algorithms (`anofox_plot_assignment`) |
 | `distribution` | one row per option: **id, option, probability**, model_id — also read: `question_id` for id, `model` for model_id | anofox-decide `decide_choice_distribution` (a MAP, unnested) and `decide_table.distribution` | bars per id, or a 100% stacked bar per id over several ids; `model_id` faceted to compare models (`anofox_plot_distribution`) |
+| `choice` | one row per option: **unit, option, value**, selected, cost (LIST), budget (LIST), model_id, status, violated | anofox-optimize `opt_mckp_by` (contract 2, #1483) | a row per unit, a dot per option, the chosen one named; budget use in the caption |
+| `plan` | one row per item and period: **item, period, production**, inventory, demand, dependent_demand, backlog, model_id, a scenario column, status, violated | anofox-optimize `opt_lotsize_by` (contract 2, #1483) | a panel per item: production bars, inventory and demand lines, backlog below zero |
+| `flow` | one row per lane: **source, sink, flow**, fill_rate, model_id, status, violated | anofox-optimize `opt_transport_by` (contract 2, #1483) | a source × sink heatmap, underserved sinks labelled |
+
+anofox-optimize tags its `*_by` tables `anofox.contract = '2'`: version 1 plus the certificate columns
+`guarantee` (`exact` / `feasible` / `heuristic` / `refused`), `bound` and `gap` before `row_order`. They are never read as a
+group in the three schemas above. A result without a solution keeps its rows with NULLs; the plot then shows `status` and `violated`
 
 Provisional: the long-form names are to be agreed with anofox-orchestration
 (DataZooDE/anofox-orchestration#539) and anofox-forecast
