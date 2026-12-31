@@ -101,7 +101,7 @@ DIRECT = [
 
 # (extension, case, SQL): the reshapes of the skill's ml reference.
 RESHAPED = [
-    ("anofox_ml", "cross_val_predict", """SELECT anofox_plot_obs(o)
+    ("anofox_ml", "cross_val_predict", """SELECT anofox_plot_diagnostics(o)
 FROM (SELECT id AS row_id, prediction AS fitted, y - prediction AS residual
       FROM ml_cross_val_predict_by('d', g, id, y, [x1, x2], 'RandomForestRegressor')) o"""),
     ("anofox_ml", "domain_classifier_drift", """SELECT anofox_plot_checks(k)
@@ -133,7 +133,8 @@ def cases() -> list[dict]:
         add(ext, name, "auto", f"SELECT anofox_plot(t) FROM {table} t", expect)
         add(ext, name, "specific", f"SELECT anofox_plot_{schema}(t) FROM {table} t", expect)
     for ext, name, sql in RESHAPED:
-        add(ext, name, "reshaped", sql)
+        # a model without leverage: the fourth panel is the fit itself
+        add(ext, name, "reshaped", sql, ["Observed vs fitted"] if name == "cross_val_predict" else [])
     return out
 
 

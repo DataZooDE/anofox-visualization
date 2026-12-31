@@ -145,6 +145,9 @@ NATIVE: dict[str, str] = {
     "anofox_tab_run_checks_spec": CHECK,
     "anofox_tab_agg_check": CHECK,
     "anofox_tab_profile_correlations": MATRIX,
+    "anofox_tab_profile_table": MATRIX,
+    "anofox_tab_diff_hashdiff": SUMMARY,
+    "anofox_tab_diff_joindiff": SUMMARY,
     # Tagged `anofox.output = events` upstream: (ds, kind, label, severity,
     # value, threshold, series), one row per flagged reference date.
     "anofox_tab_metric_anomaly_iqr_events": EVENTS,
@@ -259,10 +262,9 @@ recipe("anofox_tab_outlier_tree", "anofox_tab_outlier_tree('d', 'channel,qty,amo
        summary("anofox_tab_outlier_tree('d', 'channel,qty,amount', 'summary')",
                ["total_rows", "outlier_count", "columns_analyzed", "clusters_evaluated", "max_depth_reached"]), "summary")
 
-# Diffs: rows per diff type (bars).
+# Diffs: rows added, removed and changed per column.
 for _f, _k in (("anofox_tab_diff_hashdiff", "'id'"), ("anofox_tab_diff_joindiff", "['id']")):
-    recipe(_f, f"{_f}('d', 'd_new', {_k})", GENERIC,
-           f"SELECT anofox_bar(diff_type, n) FROM (SELECT diff_type, count(*) AS n FROM {_f}('d', 'd_new', {_k}) GROUP BY ALL) t")
+    recipe(_f, f"{_f}('d', 'd_new', {_k})", SUMMARY, f"{_f}('d', 'd_new', {_k})")
 
 # Schema diff: columns per drift kind (same / added / removed / retyped).
 recipe("anofox_tab_diff_schema", "anofox_tab_diff_schema('d', 'd_new')", GENERIC,
@@ -275,11 +277,8 @@ recipe("anofox_tab_pii_audit_table", "anofox_tab_pii_audit_table('d')", GENERIC,
        "SELECT anofox_xyc(column_name, n, pii_type) FROM (SELECT column_name, pii_type, count(*) AS n, avg(confidence) AS c, "
        "max(end_pos - start_pos) AS w, any_value(masked_value) AS m FROM anofox_tab_pii_audit_table('d') GROUP BY ALL) t")
 
-# Profiles → summary: a panel per statistic, a dot per column (or pair).
-recipe("anofox_tab_profile_table", "anofox_tab_profile_table('d')", SUMMARY,
-       "(SELECT model_id, metric, value FROM (UNPIVOT (SELECT column_name AS model_id, null_rate, distinct_rate, "
-       "(len(top_values) > 0)::DOUBLE AS has_top_values, is_unique::DOUBLE AS is_unique, row_count::DOUBLE AS row_count "
-       "FROM anofox_tab_profile_table('d')) ON COLUMNS(* EXCLUDE (model_id)) INTO NAME metric VALUE value))")
+# A profile and the diffs plot as they come (src/contract/adapt.rs, #1631).
+recipe("anofox_tab_profile_table", "anofox_tab_profile_table('d')", MATRIX, "anofox_tab_profile_table('d')")
 recipe("anofox_tab_profile_summary", "anofox_tab_profile_summary('d')", SUMMARY,
        summary("anofox_tab_profile_summary('d')", ["row_count", "column_count", "numeric_columns", "string_columns",
                                                     "temporal_columns", "total_null_rate", "duplicate_row_count"]))

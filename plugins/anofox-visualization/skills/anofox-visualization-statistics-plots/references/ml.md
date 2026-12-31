@@ -30,8 +30,8 @@ FROM (SELECT ['x1', 'x2'][feature] AS term, *
       FROM (SELECT unnest(ml_permutation_importance_agg(m, y, [x1, x2]), recursive := true)
             FROM d, reg WHERE NOT train)) t;
 
--- residuals of out-of-fold predictions
-SELECT anofox_plot_obs(o)
+-- residuals of out-of-fold predictions; anofox_plot_obs(o, kind := 'observed') is actual against predicted alone
+SELECT anofox_plot_diagnostics(o)
 FROM (SELECT id AS row_id, prediction AS fitted, y - prediction AS residual
       FROM ml_cross_val_predict_by('d', g, id, y, [x1, x2], 'RandomForestRegressor')) o;
 

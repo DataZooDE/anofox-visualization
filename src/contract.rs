@@ -91,7 +91,14 @@ pub fn is_plot(plot: &str) -> bool {
 }
 
 /// The `obs` panel kinds (`options.kind`).
-pub const OBS_KINDS: &[&str] = &["resid_fitted", "qq", "scale_location", "leverage", "cooks"];
+pub const OBS_KINDS: &[&str] = &[
+    "resid_fitted",
+    "qq",
+    "scale_location",
+    "leverage",
+    "cooks",
+    "observed",
+];
 
 /// Render a contract plot. `place` positions it (a nested fragment for the
 /// 2×2 diagnostics). This is the single entry point for every plot kind:
@@ -1254,6 +1261,24 @@ fn obs(t: &Table, kind: &str, k: usize) -> Result<Vec<Column>, String> {
             cols.push(konst("cut", Role::RefLine, Value::Float(4.0 / n as f64)));
             top(&mut cols, None);
         }
+        "observed" => {
+            // the observed value is fitted + residual; the line is a perfect fit
+            t.need(&["fitted", "residual"])?;
+            let (f, r) = (t.num("fitted")?, t.num("residual")?);
+            let sum = |(a, b): (&Value, &Value)| match (a.as_f64(), b.as_f64()) {
+                (Some(a), Some(b)) => Value::Float(a + b),
+                _ => Value::Na,
+            };
+            let observed = f.iter().zip(&r).map(sum).collect();
+            let off = r
+                .iter()
+                .map(|v| v.as_f64().map_or(Value::Na, |v| Value::Float(v.abs())))
+                .collect();
+            cols.push(col("fitted", Role::X, f));
+            cols.push(col("observed", Role::Value(Kind::Point), observed));
+            cols.push(konst("id", Role::Identity, Value::Float(1.0)));
+            top(&mut cols, cooks.or(Some(off)));
+        }
         other => {
             return Err(format!(
                 "kind '{other}' is not one of {}",
@@ -1268,7 +1293,7 @@ fn obs(t: &Table, kind: &str, k: usize) -> Result<Vec<Column>, String> {
 }
 
 /// The plot.lm 2×2: residuals vs fitted, normal QQ, scale-location and
-/// residuals vs leverage (Cook's distance when there is no leverage), as a
+/// residuals vs leverage (else Cook's distance, else observed vs fitted), as a
 /// patchwork-style `PlotGrid` (one legend when several models are compared).
 fn diagnostics(
     t: &Table,
@@ -1285,16 +1310,15 @@ fn diagnostics(
     } else if t.has("cooks_d") {
         ("cooks", "Cook's distance")
     } else {
-        ("scale_location", "")
+        // a machine-learning model has neither (#1631)
+        ("observed", "Observed vs fitted")
     };
-    let mut panels = vec![
+    let panels = [
         ("resid_fitted", "Residuals vs fitted"),
         ("qq", "Normal Q-Q"),
         ("scale_location", "Scale-location"),
+        last,
     ];
-    if !last.1.is_empty() {
-        panels.push(last);
-    }
     let (w, h) = (width / 2, height / 2);
     let mut grid = ggplot_rs::compose::PlotGrid::new()
         .ncol(2)
@@ -1554,6 +1578,8 @@ mod tests {
             })
             .collect();
         let svg = go("diagnostics", &format!("[{}]", obs.join(",")), "{}").unwrap();
+        // no leverage, no Cook's distance: the fourth panel is the fit itself
+        assert!(svg.contains("Observed vs fitted"));
         let circles: Vec<&str> = svg
             .split("<circle ")
             .skip(1)

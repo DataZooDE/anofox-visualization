@@ -126,19 +126,21 @@ fn groups(t: &Table, key: &str, grey: (u8, u8, u8)) -> Option<Groups> {
         }
         of.push(s(name));
     }
-    let noise = |n: &(f64, String, usize)| n.0 == f64::INFINITY;
-    let mut sizes: Vec<usize> = names.iter().filter(|n| !noise(n)).map(|n| n.2).collect();
-    sizes.sort_unstable_by(|a, b| b.cmp(a));
-    let small = sizes.len().saturating_sub(MAX_GROUPS);
-    names.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.total_cmp(&b.0)));
+    let noise = |i: usize| names[i].0 == f64::INFINITY;
+    // the largest groups, equal ones by rank, then all in the legend's order
+    let mut kept: Vec<usize> = (0..names.len()).filter(|&i| !noise(i)).collect();
+    order(&mut kept, &|i| names[i].0);
+    order(&mut kept, &|i| -(names[i].2 as f64));
+    let small = kept.len().saturating_sub(MAX_GROUPS);
+    kept.truncate(MAX_GROUPS);
+    let text = kept.iter().all(|&i| names[i].0 == 0.0);
+    let top = kept.clone();
+    order(&mut kept, &|i| match text {
+        true => top.iter().filter(|&&j| names[j].1 < names[i].1).count() as f64,
+        false => names[i].0,
+    });
     let rest = format!("{small} smaller");
-    let mut kept: Vec<&(f64, String, usize)> = names
-        .iter()
-        .filter(|n| !noise(n))
-        .take(MAX_GROUPS)
-        .collect();
-    kept.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let mut levels: Vec<String> = kept.iter().map(|n| n.1.clone()).collect();
+    let mut levels: Vec<String> = kept.iter().map(|&i| names[i].1.clone()).collect();
     let mut colors = look::level_colors(&levels);
     if small > 0 {
         for v in &mut of {
@@ -149,11 +151,17 @@ fn groups(t: &Table, key: &str, grey: (u8, u8, u8)) -> Option<Groups> {
         levels.push(rest);
         colors.push(look::REF);
     }
-    if names.iter().any(noise) {
+    if (0..names.len()).any(noise) {
         levels.push(NOISE.into());
         colors.push(grey);
     }
     Some(Groups { of, levels, colors })
+}
+
+/// Sort `rows` by `key`, equal ones as they were. The module's only sort: a
+/// sort's code is generated per closure, and this ships in the browser bundle.
+fn order(rows: &mut [usize], key: &dyn Fn(usize) -> f64) {
+    rows.sort_by(|&a, &b| key(a).total_cmp(&key(b)));
 }
 
 fn fmt_whole(v: f64) -> String {
@@ -220,9 +228,9 @@ pub(super) fn embedding(
                 .as_ref()
                 .is_some_and(|g| text_of(&g.of[i]).is_some_and(|n| n != NOISE))
         };
-        rows.sort_by_key(|&i| last(i));
+        order(&mut rows, &|i| last(i) as u8 as f64);
     } else if !measure.is_empty() {
-        rows.sort_by(|&a, &b| unusual(a).total_cmp(&unusual(b)));
+        order(&mut rows, &unusual);
     }
     if score {
         let flagged = |i: &usize| super::selection::picked(t.rows[*i].get("is_anomaly"));
