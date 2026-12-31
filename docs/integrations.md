@@ -73,6 +73,22 @@ python3 scripts/tabular_conformance.py --duckdb duckdb --ext /tmp/anofox_visuali
 
 CI job *anofox-tabular conformance*.
 
+## Conformance with anofox-ml, anofox-similarity and anofox-tabfm
+
+anofox-ml and anofox-similarity do not tag their functions; the extension
+recognises their outputs by the column names (`src/contract/adapt.rs`).
+`scripts/ml_conformance.py` plots each recognised output nested and unnested,
+the tagged `tabfm_*_by` macros, and four outputs that need a reshape. It fails
+on a SQL error, a missing label, a render warning, or a tagged anofox-tabfm
+macro without a case. Other anofox-ml functions are not covered.
+
+```bash
+duckdb -c "INSTALL anofox_ml FROM community; INSTALL anofox_similarity FROM community; INSTALL anofox_tabfm FROM community"
+python3 scripts/ml_conformance.py --duckdb duckdb --ext /tmp/anofox_visualization.duckdb_extension --out /tmp/ml-viz
+```
+
+It runs in the CI job *anofox-tabular conformance*, which has the extension built.
+
 ## Conformance with anofox-forecast
 
 `scripts/forecast_conformance.py` does the same for

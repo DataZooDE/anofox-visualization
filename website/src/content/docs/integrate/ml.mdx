@@ -1,0 +1,61 @@
+---
+title: Machine learning
+description: "Learning curves, feature importance, ROC curves and confusion matrices from anofox-ml, anofox-tabfm and anofox-similarity."
+---
+
+import { Badge } from "@astrojs/starlight/components";
+
+<Badge text="Browser: precomputed results" variant="note" /> <Badge text="Native: community extension and full toolkit" variant="note" />
+
+[anofox-ml](https://github.com/DataZooDE/anofox-ml) trains and evaluates models in SQL. Its evaluation results plot without reshaping.
+
+```sql
+INSTALL anofox_ml FROM community;
+LOAD anofox_ml; LOAD anofox_visualization;
+```
+
+## Plot its results
+
+Select the result in a subquery and hand it to `anofox_plot`:
+
+```sql
+-- d: one row per case, with the target y and the features x1, x2
+SELECT anofox_plot(t) FROM (SELECT ml_learning_curve_agg('RandomForestRegressor', y, [x1, x2]) FROM d) t;
+
+-- model: a classifier from ml_fit_agg; test: rows it has not seen, with the true class c
+SELECT anofox_plot(t) FROM (SELECT ml_confusion_matrix(c, ml_predict(m, [x1, x2])) FROM test, model) t;
+```
+
+| Output | What you see |
+|---|---|
+| `ml_learning_curve_agg` | train and test score over the number of training rows |
+| `ml_validation_curve_agg` | train and test score over the parameter that varies |
+| `ml_permutation_importance_agg` | how much the score drops without each feature, largest first |
+| `ml_roc_curve`, `ml_precision_recall_curve` | the curve; the ROC curve also shows its AUC |
+| `ml_confusion_matrix` | actual against predicted classes |
+| `ml_classification_report` | precision, recall and f1 per class |
+
+anofox-ml knows a feature by its position, so the importance plot says "feature 1". Add a `term` column to name them:
+
+```sql
+SELECT anofox_plot(t) FROM (
+  SELECT ['price', 'promo'][feature] AS term, *
+  FROM (SELECT unnest(ml_permutation_importance_agg(m, y, [price, promo]), recursive := true) FROM test, model)
+) t;
+```
+
+## anofox-tabfm and anofox-similarity
+
+These plot the same way:
+
+- **anofox-tabfm**: `tabfm_roc_curve_by`, `tabfm_calibration_curve_by`, `tabfm_confusion_matrix_by`, `tabfm_augment_by`, `tabfm_regression_metrics_by` and `tabfm_classification_metrics_by`.
+- **anofox-similarity**: `bootstrap_ci`, one panel per metric with its interval.
+
+## In practice
+
+- [One global model for 2,959 items](../../use-cases/global-forecast/)
+- [The M5 competition, 28 days ahead](../../use-cases/m5-daily-forecast/)
+
+## Checked in CI
+
+Every output named on this page is plotted against the extensions' latest community builds ([`scripts/ml_conformance.py`](https://github.com/DataZooDE/anofox-visualization/blob/master/scripts/ml_conformance.py)): a SQL error or a missing label fails the run. [Reference →](https://github.com/DataZooDE/anofox-visualization/blob/master/docs/DOCS.md#plotting-machine-learning-results)

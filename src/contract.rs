@@ -28,6 +28,7 @@ use crate::{Column, Kind, Place, RenderError, RenderOptions, Role};
 use ggplot_rs::prelude::Value;
 use serde_json::{Map, Value as J};
 
+mod adapt;
 mod assignment;
 mod checks;
 mod curves;
@@ -111,6 +112,11 @@ fn render_plot(
     o: &RenderOptions,
     place: Place,
 ) -> Result<(String, Vec<String>), RenderError> {
+    // #1631: an untagged output with a known signature (anofox_ml's learning
+    // curve, confusion matrix, …), read as the schema that draws it.
+    if let Some(a) = adapt::read(plot, rows, options) {
+        return render_plot(a.plot, &a.rows, &a.options, width, height, o, place);
+    }
     // Producer spellings (`coef`, `P>|t|`, `.fitted`, …) read as contract
     // columns; `compare` takes raw rows whose columns the options name.
     let mut renamed = Vec::new();

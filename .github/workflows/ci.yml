@@ -1702,6 +1702,24 @@ jobs:
             --ext "$RUNNER_TEMP/anofox_visualization.duckdb_extension" \
             --out "$RUNNER_TEMP/tabular-conformance" --jobs 4 --no-montage
 
+      # #1631: anofox_ml, anofox_similarity and anofox_tabfm on the same build.
+      - name: Install the machine-learning extensions from the community repository
+        if: ${{ !cancelled() }}
+        run: |
+          for e in anofox_ml anofox_similarity anofox_tabfm; do
+            for i in 1 2 3; do
+              duckdb -c "INSTALL $e FROM community" && break
+              echo "install attempt $i of $e failed; retrying"; sleep 10
+            done
+          done
+
+      - name: Conformance of the machine-learning extensions
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/ml_conformance.py --duckdb duckdb \
+            --ext "$RUNNER_TEMP/anofox_visualization.duckdb_extension" \
+            --out "$RUNNER_TEMP/tabular-conformance/ml" --jobs 4 --no-montage
+
       - name: Upload the SVGs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
