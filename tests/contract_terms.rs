@@ -162,3 +162,40 @@ fn the_no_effect_value_follows_the_scale_and_the_user() {
     let svg = render(flagged);
     assert_ne!(fill_of(&svg, "a"), fill_of(&svg, "b"));
 }
+
+/// Ratios lie on a log axis (0.5 and 2 equally far from 1), so one wide
+/// interval leaves room for the others; a value ≤ 0 keeps the axis linear.
+#[test]
+fn ratios_are_drawn_on_a_log_axis() {
+    let x = |svg: &str, term: &str| -> f64 {
+        let i = svg
+            .find(&format!(">{term}: "))
+            .unwrap_or_else(|| panic!("no point for {term}: {svg}"));
+        let tag = &svg[svg[..i].rfind("<circle").expect("a circle")..i];
+        let at = tag.find("cx=\"").expect("cx") + 4;
+        tag[at..].split('"').next().unwrap().parse().unwrap()
+    };
+    let rows = |low: &str| {
+        format!(
+            r#"[{{"term": "half", "odds_ratio": 0.5, "conf_low": {low}, "conf_high": 0.9}},
+                {{"term": "one", "odds_ratio": 1.0, "conf_low": 0.8, "conf_high": 1.3}},
+                {{"term": "two", "odds_ratio": 2.0, "conf_low": 1.1, "conf_high": 200}}]"#
+        )
+    };
+    let svg = render(&rows("0.3"));
+    let (l, r) = (
+        x(&svg, "one") - x(&svg, "half"),
+        x(&svg, "two") - x(&svg, "one"),
+    );
+    assert!((l - r).abs() < 1.0, "log: {l} vs {r}");
+    assert!(l > 30.0, "room around 1: {l}");
+    for tick in ["1", "10", "100"] {
+        assert!(svg.contains(&format!(">{tick}<")), "tick {tick}: {svg}");
+    }
+    let svg = render(&rows("0"));
+    let (l, r) = (
+        x(&svg, "one") - x(&svg, "half"),
+        x(&svg, "two") - x(&svg, "one"),
+    );
+    assert!((r / l - 2.0).abs() < 0.2, "linear: {l} vs {r}");
+}

@@ -156,6 +156,11 @@ fn forest(t: &Table, options: &Row, w: u32, h: u32, o: &RenderOptions, place: Pl
     // estimates on a ratio scale (an `odds_ratio` / `hazard_ratio` / `irr` /
     // `exp_estimate` … column, or `exponentiate` true), else 0.
     let null = no_effect(t, options);
+    // Ratios are read on a log axis: 0.5 and 2 lie equally far from 1, and
+    // one wide interval doesn't squeeze the others against it.
+    let ratio = (is_ratio(t) && null == 1.0 && !is_mediation)
+        .then(|| ratio_range(&rows))
+        .flatten();
     let any_faded = rows.iter().any(|r| crosses(r, null));
     let caption = [
         missing_ci.then_some("○ = no interval reported".to_string()),
@@ -190,6 +195,14 @@ fn forest(t: &Table, options: &Row, w: u32, h: u32, o: &RenderOptions, place: Pl
         } else {
             xlab.as_str()
         };
+        if let Some((lo, hi)) = ratio {
+            plot = plot.scale_x_continuous(
+                ScaleContinuous::new()
+                    .with_transform(ggplot_rs::scale::transform::ScaleTransform::Log10)
+                    .with_limits(lo, hi)
+                    .with_breaks(ratio_breaks(lo, hi)),
+            );
+        }
         plot = labels.apply(plot, panel_xlab, "");
         if let Some(p) = p {
             plot = plot.title(p);
@@ -217,17 +230,71 @@ fn no_effect(t: &Table, options: &Row) -> f64 {
     {
         return v;
     }
+    if is_ratio(t) {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Are the estimates ratios (the estimate column was a ratio's, or an
+/// `exponentiate` column is true)?
+fn is_ratio(t: &Table) -> bool {
     let truthy = |col: &str, want: &[&str]| {
         t.has(col)
             && t.text(col)
                 .iter()
                 .any(|v| matches!(v, Value::Str(s) if want.contains(&s.trim().to_ascii_lowercase().as_str())))
     };
-    if truthy("estimate_scale", &["ratio"]) || truthy("exponentiate", &["true", "1", "yes"]) {
-        1.0
-    } else {
-        0.0
+    truthy("estimate_scale", &["ratio"]) || truthy("exponentiate", &["true", "1", "yes"])
+}
+
+/// The range of a ratio forest, 1 included. `None` when a value is not
+/// positive: it has no place on a log axis, so the axis stays linear.
+fn ratio_range(rows: &[Coef]) -> Option<(f64, f64)> {
+    let mut range = (1.0_f64, 1.0_f64);
+    for v in rows.iter().flat_map(|r| [r.est, r.lo, r.hi]).flatten() {
+        if v <= 0.0 {
+            return None;
+        }
+        range = (range.0.min(v), range.1.max(v));
     }
+    (range.0 < range.1).then_some(range)
+}
+
+/// Round breaks of a log axis over `lo..hi` (which holds 1), always with 1:
+/// 1-2-5 steps, whole decades when those are too many, even steps when the
+/// range is too narrow for them.
+fn ratio_breaks(lo: f64, hi: f64) -> Vec<f64> {
+    const MOST: usize = 7;
+    let inside = |v: &f64| (lo * (1.0 - 1e-9)..=hi * (1.0 + 1e-9)).contains(v);
+    let decades = lo.log10().floor() as i32..=hi.log10().ceil() as i32;
+    let steps: Vec<f64> = decades
+        .clone()
+        .flat_map(|k| [1.0, 2.0, 5.0].map(|m| m * 10f64.powi(k)))
+        .filter(inside)
+        .collect();
+    if steps.len() > MOST {
+        let every = (decades.clone().count() as i32 + MOST as i32 - 1) / MOST as i32;
+        return decades
+            .filter(|k| k % every == 0)
+            .map(|k| 10f64.powi(k))
+            .filter(inside)
+            .collect();
+    }
+    if steps.len() >= 3 {
+        return steps;
+    }
+    let step = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5]
+        .into_iter()
+        .find(|s| (hi - lo) / s <= 5.0)
+        .unwrap_or(1.0);
+    let (a, b) = ((lo - 1.0) / step, (hi - 1.0) / step);
+    (a.ceil() as i64..=b.floor() as i64)
+        .map(|i| 1.0 + i as f64 * step)
+        .map(|v| (v * 1e6).round() / 1e6)
+        .filter(|v| *v > 0.0)
+        .collect()
 }
 
 /// Does a coefficient's interval contain the no-effect value `null` (not
@@ -1124,6 +1191,31 @@ pub(super) fn spread(ys: &mut [f64], gap: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ratio_breaks_are_round_few_and_hold_one() {
+        assert_eq!(
+            ratio_breaks(0.4, 9.0),
+            vec![0.5, 1.0, 2.0, 5.0],
+            "1-2-5 steps"
+        );
+        assert_eq!(
+            ratio_breaks(0.05, 2217.0),
+            vec![0.1, 1.0, 10.0, 100.0, 1000.0],
+            "decades"
+        );
+        assert_eq!(ratio_breaks(0.93, 1.12), vec![0.95, 1.0, 1.05, 1.1]);
+        for (lo, hi) in [
+            (1e-9, 1e12),
+            (0.999, 1.0),
+            (1.0, 1.0004),
+            (0.2, 1.0),
+            (1.0, 3.0),
+        ] {
+            let b = ratio_breaks(lo, hi);
+            assert!(b.contains(&1.0) && b.len() <= 7, "{lo}..{hi}: {b:?}");
+        }
+    }
 
     #[test]
     fn labels_spread_symmetrically() {
