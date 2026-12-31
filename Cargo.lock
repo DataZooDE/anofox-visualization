@@ -836,9 +836,9 @@ dependencies = [
 
 [[package]]
 name = "ggplot-rs"
-version = "0.76.0"
+version = "0.78.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "761d8b883c9976d391b98dfbb2feab3b2ce880b806cf14b8defe29203a02e291"
+checksum = "c557c3b4064bf4732fe1e05fa5de8418ad1f32658afb66b236f98d4b8c12273d"
 dependencies = [
  "indexmap",
 ]

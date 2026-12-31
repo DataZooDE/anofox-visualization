@@ -15,7 +15,7 @@ All producers draw as they come. Pattern: `<model>_tidy_by('table', group_col, y
 
 ## Options
 
-- **terms**: `highlight := ['x1']` greys the other paths; `lambda_min :=`, `lambda_1se :=`; `facet := true` (a panel per term on a path); `reference := 0` or a LIST of full-sample rows. Blue is above the no-effect value, red below, faded when the interval contains it. That value is 0, and 1 when the estimate column is named as a ratio: write `exp(estimate) AS odds_ratio` (or `hazard_ratio`, `rate_ratio`), or pass `reference := 1`.
+- **terms**: `highlight := ['x1']` greys the other paths; `lambda_min :=`, `lambda_1se :=`; `facet := true` (a panel per term on a path); `reference := 0` or a LIST of full-sample rows. Blue is above the no-effect value, red below, faded when the interval contains it. That value is 0, and 1 when the estimate column is named as a ratio: write `exp(estimate) AS odds_ratio` (or `hazard_ratio`, `rate_ratio`). A ratio is drawn on a log axis (linear when a value is ≤ 0). `reference := 1` alone moves only the line.
 - **summary**: `metrics := ['r_squared', 'aic']` (panels and order; `n_observations`, `n_features`, `iterations` only when named), `baseline := 'range' | 'zero'`. The best model is marked where the metric has a direction.
 - **obs**: `kind := 'resid_fitted' | 'qq' | 'scale_location' | 'leverage' | 'cooks'`, `label_top := 3`. `diagnostics` needs `leverage` for its fourth panel; without it that corner is empty.
 - **prediction**: `band := '<model>'`, `kind := 'fit' | 'difference'`, `x :=`, `y :=`, `facet :=`.
