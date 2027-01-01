@@ -191,6 +191,41 @@ fn a_contract_plot_takes_its_caption() {
         .contains("Figure 1."));
 }
 
+/// A contract plot call's `::TITLE` is drawn above its figure, like a
+/// chart's, with the `GROUP BY` key of each plot.
+#[test]
+fn a_contract_plot_keeps_its_title() {
+    struct Terms;
+    impl DataProvider for Terms {
+        fn execute(&mut self, _sql: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn query(&mut self, _sql: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
+            let t = |v: &str| Value::Str(v.into());
+            let rows = t(r#"[{"term":"price","estimate":-0.5,"conf_low":-0.7,"conf_high":-0.3}]"#);
+            Ok(vec![
+                ("c0".into(), vec![t("north"), t("south")]),
+                ("c1".into(), vec![rows.clone(), rows]),
+                ("c2".into(), vec![t("{}"), t("{}")]),
+                ("c3".into(), vec![t("Effects"), t("Effects")]),
+            ])
+        }
+    }
+    let script = "SELECT grp, anofox_plot_terms(c), 'Effects'::TITLE FROM coefs c GROUP BY grp;";
+    let doc = render_dashboard_doc(script, &mut Terms, &DashboardOptions::default()).unwrap();
+    let svgs: Vec<&str> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Figure { svg, .. } => Some(svg.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(svgs.len(), 2);
+    assert!(svgs[0].contains(">Effects — north</text>"), "{}", svgs[0]);
+    assert!(svgs[1].contains(">Effects — south</text>"), "{}", svgs[1]);
+}
+
 /// #1516 S4: a columns block reaches the document raw (its own columns), not
 /// as the static page's HTML columns (a #1564 regression stacked them).
 #[test]

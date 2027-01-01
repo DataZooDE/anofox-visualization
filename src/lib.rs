@@ -2160,7 +2160,25 @@ pub fn render_with_title(
     height: u32,
     o: &RenderOptions,
 ) -> Result<String, RenderError> {
-    let title = panel_title(cols, o).map(cap_page_title);
+    titled_above(panel_title(cols, o), width, height, o, |h| {
+        Ok(if tracks.is_empty() {
+            render_with(cols, width, h, o)?
+        } else {
+            track::render_stack(cols, tracks, width, h, o)?.concat()
+        })
+    })
+}
+
+/// `draw`'s chart under a `title` bar, both within `height` (see
+/// [`render_with_title`]); without a title exactly the chart.
+pub(crate) fn titled_above(
+    title: Option<String>,
+    width: u32,
+    height: u32,
+    o: &RenderOptions,
+    draw: impl FnOnce(u32) -> Result<String, RenderError>,
+) -> Result<String, RenderError> {
+    let title = title.map(cap_page_title);
     // #1345: a title too long for the bar wraps (up to three lines) instead
     // of being cut; the bar grows a line at a time, the chart gives way
     let lines = title.as_deref().map_or_else(Vec::new, |t| {
@@ -2172,11 +2190,7 @@ pub fn render_with_title(
     } else {
         height
     };
-    let chart = if tracks.is_empty() {
-        render_with(cols, width, h, o)?
-    } else {
-        track::render_stack(cols, tracks, width, h, o)?.concat()
-    };
+    let chart = draw(h)?;
     Ok(match title {
         Some(_) => format!(
             "{open}{text}</svg>{chart}",

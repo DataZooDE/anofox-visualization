@@ -1913,7 +1913,14 @@ fn render_dashboard_html(
         // A contract plot call: one figure per result row (GROUP BY key).
         if let Some(cp) = &p.contract {
             let narrow = if phone {
-                sql::contract_call::render_rows_opts(cp, &rows, page::PHONE_PX, ph, &opts)
+                sql::contract_call::render_titled_rows(
+                    cp,
+                    &rows,
+                    &p.roles,
+                    page::PHONE_PX,
+                    ph,
+                    &opts,
+                )
             } else {
                 Vec::new()
             };
@@ -1927,11 +1934,11 @@ fn render_dashboard_html(
                 queried.next();
                 captions.push_str(&c);
             }
-            let plots = sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts);
+            let plots = sql::contract_call::render_titled_rows(cp, &rows, &p.roles, pw, ph, &opts);
             let last = plots.len().saturating_sub(1);
-            for (k, (_, r)) in plots.into_iter().enumerate() {
+            for (k, r) in plots.into_iter().enumerate() {
                 let wide = r.unwrap_or_else(|e| undrawn(&p, &e));
-                let svg = page::with_phone(wide, narrow.next().and_then(|(_, r)| r.ok()));
+                let svg = page::with_phone(wide, narrow.next().and_then(|r| r.ok()));
                 let cap = if k == last { captions.as_str() } else { "" };
                 panels.push_str(&format!(
                     "<figure class=\"panel{span}\">{svg}{cap}</figure>"

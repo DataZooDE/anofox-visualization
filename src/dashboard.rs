@@ -509,22 +509,22 @@ pub fn render_dashboard_doc(
             // #1520: its `-- @name` (a chunk's `label: fig-…`) on the first
             // figure, the cross-references' target
             let mut name = panel.name.clone();
-            for (_, r) in contract_call::render_rows_opts(cp, &json_rows(rows), cw, ch, &ropts) {
-                if let Ok(svg) = r {
-                    #[cfg(feature = "pdf")]
-                    if panel.editable && doc.slides {
-                        let why = "it is a statistics plot".into();
-                        let at = doc.blocks.len();
-                        doc.native
-                            .push((at, crate::native_chart::Native::Picture(why)));
-                    }
-                    doc.blocks.push(Block::Figure {
-                        svg,
-                        caption: Vec::new(),
-                        name: name.take(),
-                        kpi: false,
-                    });
+            let plots =
+                contract_call::render_titled_rows(cp, &json_rows(rows), roles, cw, ch, &ropts);
+            for svg in plots.into_iter().flatten() {
+                #[cfg(feature = "pdf")]
+                if panel.editable && doc.slides {
+                    let why = "it is a statistics plot".into();
+                    let at = doc.blocks.len();
+                    doc.native
+                        .push((at, crate::native_chart::Native::Picture(why)));
                 }
+                doc.blocks.push(Block::Figure {
+                    svg,
+                    caption: Vec::new(),
+                    name: name.take(),
+                    kpi: false,
+                });
             }
             continue;
         }
