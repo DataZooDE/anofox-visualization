@@ -144,7 +144,10 @@ fn forest(t: &Table, options: &Row, w: u32, h: u32, o: &RenderOptions, place: Pl
         vec![None]
     };
     let any_ci = rows.iter().any(|r| r.lo.is_some() && r.hi.is_some());
-    let missing_ci = any_ci && rows.iter().any(|r| r.lo.is_none() || r.hi.is_none());
+    let missing_ci = any_ci
+        && rows
+            .iter()
+            .any(|r| r.est.is_some() && (r.lo.is_none() || r.hi.is_none()));
     let xlab = if any_ci {
         format!("estimate ({})", conf_label(t))
     } else {
@@ -492,6 +495,35 @@ fn forest_panel(
                 ])
                 .layer_aes(Aes::new().x("x").y("y"));
         }
+    }
+    // Rows without an estimate (a dropped, collinear coefficient) say so,
+    // beside the no-effect line on the side with more room.
+    let bare: Vec<f64> = rows
+        .iter()
+        .filter(|r| r.est.is_none())
+        .filter_map(|r| ypos(r))
+        .collect();
+    if !bare.is_empty() {
+        let (lo, hi) = keep
+            .iter()
+            .flat_map(|r| [r.est, r.lo, r.hi])
+            .flatten()
+            .fold((null, null), |(a, b), v| (a.min(v), b.max(v)));
+        let n = bare.len();
+        plot = plot
+            .geom_text_with(GeomText {
+                size: 10.0,
+                color: o.theme.colors.muted,
+                hjust: if hi - null >= null - lo { -0.1 } else { 1.1 },
+                vjust: 0.5,
+                ..Default::default()
+            })
+            .layer_data(vec![
+                ("x".into(), vec![Value::Float(null); n]),
+                ("y".into(), bare.into_iter().map(Value::Float).collect()),
+                ("note".into(), vec![s("no estimate"); n]),
+            ])
+            .layer_aes(Aes::new().x("x").y("y").label("note"));
     }
     if several {
         plot = plot.scale_color(look::series_scale(Aesthetic::Color, series));

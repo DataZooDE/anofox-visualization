@@ -357,6 +357,22 @@ pub fn render_call(
     render_values(macro_name, rows, args, width, height, primary)
 }
 
+/// Why an element of `rows` is no row: the plot macro got a column's values.
+/// DuckDB reads a name that is both a table alias and a column as the column.
+pub(crate) fn not_a_row(v: &J) -> String {
+    let got = match v {
+        J::Null => "NULL".to_string(),
+        J::String(s) => format!("the text '{}'", s.chars().take(40).collect::<String>()),
+        J::Number(n) => format!("the number {n}"),
+        J::Bool(b) => format!("the value {b}"),
+        _ => "a list".to_string(),
+    };
+    format!(
+        "got {got}, not table rows: the alias is also a column's name; use another alias \
+         (DuckDB reads such a name as the column)"
+    )
+}
+
 fn render_values(
     macro_name: &str,
     rows: J,
@@ -384,9 +400,7 @@ fn render_values_opts(
             .into_iter()
             .map(|r| match r {
                 J::Object(m) => Ok(m),
-                _ => Err(RenderError::BadSpec(
-                    "`rows` must be an array of objects".into(),
-                )),
+                other => Err(RenderError::BadSpec(not_a_row(&other))),
             })
             .collect::<Result<_, _>>()?,
         _ => return Err(RenderError::BadSpec("rows must be a JSON array".into())),
@@ -466,6 +480,48 @@ pub fn render_rows_opts(
                     render_values_opts(&cp.macro_name, rows, args, width, height, &mut opts.clone())
                 });
             (label, out)
+        })
+        .collect()
+}
+
+/// [`render_rows_opts`] under the statement's `::TITLE`, for a static page or
+/// a document: a bar above each plot, as above a chart, with the plot's
+/// `GROUP BY` key (`Effects — north`) as in `--svg`. A plot titled by the
+/// macro itself (`title :=`) gets no second one.
+pub fn render_titled_rows(
+    cp: &ContractPanel,
+    rows: &[Map<String, J>],
+    roles: &[(usize, crate::Role)],
+    width: u32,
+    height: u32,
+    opts: &crate::RenderOptions,
+) -> Vec<Result<String, RenderError>> {
+    let at = roles.iter().find(|(_, r)| *r == crate::Role::Title);
+    let title = at.and_then(|(i, _)| {
+        let v = rows
+            .iter()
+            .find_map(|r| r.get(&format!("c{i}")).filter(|v| !v.is_null()))?;
+        let t = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+        Some(t.trim().to_string()).filter(|t| !t.is_empty())
+    });
+    rows.iter()
+        .map(|r| {
+            let own = r
+                .get(&format!("c{}", cp.args))
+                .and_then(|a| payload(a).ok())
+                .is_some_and(|a| a.get("title").is_some_and(|t| !t.is_null()));
+            let title = title
+                .as_deref()
+                .filter(|_| !own)
+                .map(|t| match row_label(cp, r) {
+                    l if l.is_empty() => t.to_string(),
+                    l => format!("{t} — {l}"),
+                });
+            crate::titled_above(title, width, height, opts, |h| {
+                render_rows_opts(cp, std::slice::from_ref(r), width, h, opts)
+                    .remove(0)
+                    .1
+            })
         })
         .collect()
 }

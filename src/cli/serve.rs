@@ -3512,7 +3512,14 @@ fn render_dashboard_page(
         }
         if let Some(cp) = &panel.contract {
             let narrow = if phone {
-                sql::contract_call::render_rows_opts(cp, &rows, page::PHONE_PX, ph, &opts)
+                sql::contract_call::render_titled_rows(
+                    cp,
+                    &rows,
+                    &panel.roles,
+                    page::PHONE_PX,
+                    ph,
+                    &opts,
+                )
             } else {
                 Vec::new()
             };
@@ -3526,10 +3533,11 @@ fn render_dashboard_page(
                 queried.next();
                 captions.push_str(&c);
             }
-            let plots = sql::contract_call::render_rows_opts(cp, &rows, pw, ph, &opts);
+            let plots =
+                sql::contract_call::render_titled_rows(cp, &rows, &panel.roles, pw, ph, &opts);
             let last = plots.len().saturating_sub(1);
-            for (k, (_, r)) in plots.into_iter().enumerate() {
-                let phone_svg = narrow.next().and_then(|(_, r)| r.ok());
+            for (k, r) in plots.into_iter().enumerate() {
+                let phone_svg = narrow.next().and_then(|r| r.ok());
                 let svg = r
                     .map(|wide| page::with_phone(wide, phone_svg))
                     .unwrap_or_else(|e| {
