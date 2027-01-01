@@ -149,6 +149,11 @@ fn render_plot(
             let next = names::normalize(post.as_deref().unwrap_or(rows), options, &mut renamed);
             next.or(post)
         }
+        // a survival curve's band under its producer's names
+        "curve" | "auto" => {
+            let next = names::normalize(rows, options, &mut renamed);
+            names::survival_band(next.as_deref().unwrap_or(rows), &mut renamed).or(next)
+        }
         _ => names::normalize(rows, options, &mut renamed),
     };
     let normed;

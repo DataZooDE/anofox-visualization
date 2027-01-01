@@ -2660,7 +2660,22 @@ pub(super) fn km(t: &Table, options: &Row, w: u32, h: u32, o: &RenderOptions, pl
                 .with_breaks(vec![0.0, 0.25, 0.5, 0.75, 1.0]),
         )
         .scale_x_continuous(ScaleContinuous::new().with_breaks(ticks.clone()));
-    let plot = labels.apply(plot, "time", "survival probability");
+    let mut plot = labels.apply(plot, "time", "survival probability");
+    // A band that isn't read is named, not dropped silently.
+    let unread: Vec<&str> = t
+        .rows
+        .first()
+        .into_iter()
+        .flat_map(|r| r.keys())
+        .map(String::as_str)
+        .filter(|k| !band && t.has(k) && super::names::is_bound(k))
+        .collect();
+    if !unread.is_empty() {
+        plot = plot.caption(&format!(
+            "band not drawn: {} (a band needs y_low and y_high)",
+            unread.join(", ")
+        ));
+    }
     finish(styled(plot, o, false), w, h, place)
 }
 

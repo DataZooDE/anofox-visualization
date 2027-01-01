@@ -566,6 +566,69 @@ pub(super) fn posterior_terms(
     Some(out)
 }
 
+/// A survival curve's band under another name as `y_low` / `y_high`: the
+/// interval spellings [`rename`] reads as `conf_low` / `conf_high`, `lcl` /
+/// `ucl`, `low` / `high`, `lo` / `hi`, a level's pair (`lo_95`, `hi_95`) or
+/// the widest quantile pair (`q05`, `q95`). The contract's own columns win.
+pub(super) fn survival_band(rows: &[Row], renamed: &mut Vec<(String, String)>) -> Option<Vec<Row>> {
+    let km = |r: &Row| {
+        r.get("curve_type")
+            .and_then(J::as_str)
+            .is_some_and(|t| t.eq_ignore_ascii_case("km"))
+    };
+    let keys = all_keys(rows);
+    if !rows.first().is_some_and(km)
+        || keys
+            .iter()
+            .any(|k| matches!(k.as_str(), "y_low" | "y_high"))
+    {
+        return None;
+    }
+    let key = |n: &str| keys.iter().find(|k| norm(k) == n).map(|k| k.to_string());
+    let (lo, hi) = [
+        ("conf_low", "conf_high"),
+        ("lcl", "ucl"),
+        ("low", "high"),
+        ("lo", "hi"),
+    ]
+    .iter()
+    .find_map(|(lo, hi)| key(lo).zip(key(hi)))
+    .or_else(|| {
+        keys.iter().find_map(|k| match level_side(k) {
+            Some((true, l)) => {
+                let hi = keys.iter().find(|h| level_side(h) == Some((false, l)))?;
+                Some((k.to_string(), hi.to_string()))
+            }
+            _ => None,
+        })
+    })
+    .or_else(|| quantile_band(&keys).map(|(_, lo, hi)| (lo, hi)))?;
+    let map = [(lo, "y_low"), (hi, "y_high")];
+    // `lower` → `conf_low` → `y_low`: an error names the column as given
+    let given: Vec<(String, String)> = map
+        .iter()
+        .map(|(o, c)| {
+            let first = renamed.iter().position(|(_, t)| t == o);
+            let from = first.map_or(o.clone(), |i| renamed.remove(i).0);
+            (from, c.to_string())
+        })
+        .collect();
+    let out = rename_columns(rows, &map, &mut Vec::new());
+    renamed.extend(given);
+    Some(out)
+}
+
+/// Does a column's name read as one side of a band (`surv_lo`, `upper_ci`)?
+pub(super) fn is_bound(k: &str) -> bool {
+    !(COLUMNS.contains(&k) && !matches!(k, "y_low" | "y_high" | "conf_low" | "conf_high"))
+        && norm(k).split('_').any(|w| {
+            matches!(
+                w,
+                "lo" | "low" | "lower" | "lcl" | "hi" | "high" | "upper" | "ucl"
+            )
+        })
+}
+
 /// The level a single-column interval's name carries: `ci95` (pingouin's
 /// `CI95%`) → `Some(Some(95))`, `conf_int` → `Some(None)`, other names
 /// `None`.
