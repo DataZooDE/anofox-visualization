@@ -18,8 +18,10 @@
 //!    `ORDER BY` on it), the first `max − 1` in row order — and folds the
 //!    rest into an `Other` level; aggregating charts sum the folded rows. A
 //!    rate or an average (#281: `'percent'::YFORMAT`, or a measure named
-//!    like one, the table totals' rule) is never summed: it keeps `max`
-//!    levels and the rest are left out.
+//!    like one, the table totals' rule) is never summed, and neither are the
+//!    series of a line or step chart (#1638: 40 sensors around 5 are no
+//!    `Other` at 50): it keeps `max` levels and the rest are left out, which
+//!    a line under the chart says ([`left_out`]).
 //! 4. **LTTB**: a line/area/step series with more than
 //!    [`RenderOptions::max_line_points`] points is downsampled with
 //!    Largest-Triangle-Three-Buckets (visual shape preserved, O(n)).
@@ -177,7 +179,8 @@ fn cap_categories(mut cols: Vec<Column>, kind: Kind, max: usize) -> Vec<Column> 
         .map(|c| c.values.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect())
         .unwrap_or_default();
     // #281: a rate or an average can't be summed into "Other": left out instead.
-    let rate = aggregating && rate_measure(&cols);
+    // #1638: nor can the series of a line chart.
+    let rate = aggregating && (matches!(kind, Kind::Line | Kind::Step) || rate_measure(&cols));
     let mut dropped = vec![false; n];
     let mut changed = false;
     for target in [Role::Category, Role::X] {
@@ -247,6 +250,24 @@ fn cap_categories(mut cols: Vec<Column>, kind: Kind, max: usize) -> Vec<Column> 
         cols = aggregate(cols);
     }
     cols
+}
+
+/// The note under a chart whose series the cap left out (#1638): `30 of 40
+/// series drawn`. `None` when all are there or the rest is in [`OTHER`].
+pub(crate) fn left_out(before: &[Column], after: &[Column]) -> Option<String> {
+    let series = |cols: &[Column]| {
+        let c = cols.iter().find(|c| c.role == Role::Category)?;
+        let all: std::collections::HashSet<String> = c
+            .values
+            .iter()
+            .filter(|v| !matches!(v, Value::Na))
+            .map(key)
+            .collect();
+        Some(all)
+    };
+    let (a, b) = (series(before)?, series(after)?);
+    (b.len() < a.len() && b.is_subset(&a))
+        .then(|| format!("{} of {} series drawn", b.len(), a.len()))
 }
 
 /// The query ranked its levels (#281): their totals, in the order the rows

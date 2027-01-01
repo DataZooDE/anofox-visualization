@@ -178,6 +178,8 @@ data into categories.",
 over the index instead: a λ path in one panel with direct labels (highlight := [...], lambda_min := / lambda_1se := \
 mark λ.min / λ.1se, facet := true for a panel per term), a LARS path on the |β|₁ fraction, the quantile process \
 and rolling coefficients (window_end dates) per term with a full-sample reference (reference := a terms LIST). \
+Several rows per term with a time column (time, t, ds, date, period, month, ...) are drawn the same way, as a line \
+with a band per term. lo / hi, low / high and lo_95 / hi_95 are read as the interval. \
 title := / x_label := / y_label := label the chart (no inner title by default).",
         example: "SELECT anofox_plot_terms(c) FROM (VALUES ('x1', 0.5, 0.2, 0.8), ('x2', -0.3, -0.7, 0.1)) \
 c(term, estimate, conf_low, conf_high)",

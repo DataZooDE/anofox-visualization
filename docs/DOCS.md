@@ -1118,7 +1118,8 @@ producer's order when the table has the optional `row_order` column
 (anofox-statistics 0.15+ sets it on every contract producer: coefficients
 with `(Intercept)` first, then in model order); without it, the macro sorts
 the rows for a deterministic result, so a forest lists its terms
-alphabetically:
+alphabetically, except that terms which differ only in their numbers count up
+(`week -2`, `week -1`, `week 0`; `x2` before `x10`):
 
 ```sql
 SELECT anofox_plot_terms(c) FROM coefficients c;                    -- one SVG
@@ -1235,6 +1236,17 @@ More shapes are read as the contract's:
   Only in a table without an estimate: `estimate` and its other spellings win,
   then `mean` and the quantiles are left alone; so does an interval under a
   contract spelling (`conf_low`, `lower`, …) over the quantiles.
+- **Short interval names in a table with `term`.** `lo` / `hi`, `low` /
+  `high`, `lcl` / `ucl` or a level's pair (`lo_95` / `hi_95`, the widest when
+  there are several; it names the level) are `conf_low` / `conf_high`. An
+  interval under a contract spelling wins.
+- **One estimate per point in time.** A table with several rows per term and a
+  column `time`, `t`, `ds`, `date`, `period`, `day`, `week`, `month` or `year`
+  (numbers or dates) that tells them apart, such as a coefficient function or
+  an event study, is drawn as a line with a band per term, with the no-effect
+  line when the estimates come near it. `t` stays the t statistic when the
+  terms share none of its values, or next to a standard error or p-value in a
+  one-term table. For other names set `index_value` (and `index_name`).
 - **An interval in one column.** A `[low, high]` LIST or a two-field STRUCT
   (`{lower, upper}`, `{0, 1}`) named `conf_int`, `ci`, `confint` or `CI95%`
   (pingouin) is split into `conf_low` / `conf_high` (`yhat_lower` /
@@ -4937,7 +4949,7 @@ A few rules where the wrong form makes a panel render incorrectly or disappear:
 
 ### Rendering limits & data hygiene
 
-- **Discrete axes are capped**: more than 30 levels on a bar/box/violin/jitter x axis or in a `::CATEGORY` keep 29. By default those are the largest (by total |measure|, or row count for raw-row charts). When the rows come ranked by the measure (an `ORDER BY` on it, either direction), they are the **first 29 in row order**, so a worst-first ranking keeps its worst. The rest fold into **"Other"** (summed for bars/lines/areas/pies). A **rate or an average** is never summed: with `'percent'::YFORMAT`, or a measure named like one (`%`, `pct`, `rate`, `ratio`, `share`, `per`, `avg`, `mean`, `score`, …, the table totals' rule), the chart keeps 30 levels and leaves the rest out. To show fewer, `LIMIT` the query. Hosts can change it (`max_categories` in a `render_spec` JSON, `RenderOptions::max_categories`; `0` disables).
+- **Discrete axes are capped**: more than 30 levels on a bar/box/violin/jitter x axis or in a `::CATEGORY` keep 29. By default those are the largest (by total |measure|, or row count for raw-row charts). When the rows come ranked by the measure (an `ORDER BY` on it, either direction), they are the **first 29 in row order**, so a worst-first ranking keeps its worst. The rest fold into **"Other"** (summed for bars/areas/pies). A **rate or an average** is never summed: with `'percent'::YFORMAT`, or a measure named like one (`%`, `pct`, `rate`, `ratio`, `share`, `per`, `avg`, `mean`, `score`, …, the table totals' rule), the chart keeps 30 levels and leaves the rest out. The same goes for the series of a **line or step chart**: 40 sensors around 5 are no "Other" at 50. A line under the chart counts what is drawn ("30 of 40 series drawn"). To show fewer, `LIMIT` the query. Hosts can change it (`max_categories` in a `render_spec` JSON, `RenderOptions::max_categories`; `0` disables).
 - **Long lines are downsampled**: a line/area/step series with more than 5,000
   points is reduced with LTTB (Largest-Triangle-Three-Buckets), which keeps the
   visual shape (`max_line_points` / `RenderOptions::max_line_points`).

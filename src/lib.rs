@@ -2410,6 +2410,18 @@ impl Panel {
         self
     }
 
+    /// A note under the chart: what the cap left out (#1638).
+    fn with_note(mut self, note: Option<&str>) -> Panel {
+        if let (Panel::Plot { plot, .. }, Some(n)) = (&mut self, note) {
+            let p = std::mem::replace(
+                plot.as_mut(),
+                GGPlot::new(Vec::<(String, Vec<Value>)>::new()),
+            );
+            **plot = p.caption(n);
+        }
+        self
+    }
+
     /// `::XTITLE` / `::YTITLE` (#651) as the plot's axis titles — ggplot-rs's
     /// own `xlab`/`ylab`, so they follow `::FLIP` (the x title names the
     /// `::XAXIS` variable wherever its axis is drawn) and sit once beside a
@@ -2882,11 +2894,14 @@ fn render_placed(
             Some((view, o2, f)) => (view.as_slice(), o2, Some(f)),
             None => (cols, o, None),
         };
+        let full = cols;
         let cols = downsample::prepare(cols, o);
+        let left_out = downsample::left_out(full, &cols);
         let cols = boxstats::prepare(cols).map_err(RenderError::Render)?;
         let (svg, warnings) = render_inner(&cols, w, h, o)
             .map(|p| p.localized(o, &cols))
             .map(|p| p.with_motion_attrs(&cols))
+            .map(|p| p.with_note(left_out.as_deref()))
             .map(|p| p.with_frame(frame))
             .map(|p| p.with_axis_titles(&cols))
             .and_then(|p| p.finish(place))
@@ -2967,11 +2982,14 @@ pub(crate) fn chart_plot_for_track(
             return Ok(None);
         }
         let (w, h) = (clamp_dim(width as u64), clamp_dim(height as u64));
+        let full = cols;
         let cols = downsample::prepare(cols, o);
+        let left_out = downsample::left_out(full, &cols);
         let cols = boxstats::prepare(cols).map_err(RenderError::Render)?;
         let panel = render_inner(&cols, w, h, o)
             .map(|p| p.localized(o, &cols))
             .map(|p| p.with_motion_attrs(&cols))
+            .map(|p| p.with_note(left_out.as_deref()))
             .map_err(RenderError::Render)?;
         match panel {
             Panel::Plot { plot, attrs, .. } => {

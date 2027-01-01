@@ -55,7 +55,7 @@ The macros are aggregates over the rows, so `GROUP BY` gives one SVG per group.
 | `primary` | brand colour `rrggbb` for single-series marks (default: the theme's) |
 | `theme` | `light` (default), `dark`, `print`, `colorblind`, `high-contrast`, `'a+b'`, or a theme JSON object |
 | `locale` | `en-US` (default), `de-DE`, `fr-FR`, … (most European ones): numbers, currency, month names; an unknown region falls back to its language |
-| `max_categories` | discrete axis / colour cap (default 30: the largest 29 + "Other"; `0` = off) |
+| `max_categories` | discrete axis / colour cap (default 30: the largest 29 + "Other", lines: the largest 30; `0` = off) |
 | `max_line_points` | LTTB downsampling threshold per line series (default 5,000) |
 
 A `[i, "TITLE"]` role draws a title bar above the chart — its first non-NULL value, as on a dashboard card (the panel keeps `height`; the chart gets 26 px less). A KPI tile (`METRIC`, `MONEY`, …) has no title bar: its caption is `LABEL`.
@@ -142,5 +142,5 @@ PNG: `rsvg-convert -o chart.png chart.svg`.
 
 1. `NaN` / `±Inf` count as missing and are reported on the SVG root as `data-warnings`.
 2. No rows → a "No data" SVG, not an error.
-3. More than 30 levels on an axis or colour fold into "Other": `max_categories` in a spec changes that.
+3. More than 30 levels on an axis or colour fold into "Other" (lines: are left out, with a note): `max_categories` in a spec changes that.
 4. `SMOOTH` needs a numeric x for its trend.
