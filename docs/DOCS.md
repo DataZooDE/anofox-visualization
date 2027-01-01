@@ -1220,8 +1220,14 @@ So `p_t` is statsmodels' `P>|t|`, `pr_t` R's `Pr(>|t|)`, `p_unc` pingouin's
 `conf_high` and the bracket columns are the forecast interval (`yhat_lower` /
 `yhat_upper`).
 
-Three more shapes are read as the contract's:
+More shapes are read as the contract's:
 
+- **A posterior summary in `anofox_plot_terms`.** `mean` (else `median`, else
+  `q50`) is the estimate, the widest symmetric pair of quantile columns
+  (`q05` with `q95`) its interval, and the axis names the level ("90% CI").
+  Only in a table without an estimate: `estimate` and its other spellings win,
+  then `mean` and the quantiles are left alone; so does an interval under a
+  contract spelling (`conf_low`, `lower`, …) over the quantiles.
 - **An interval in one column.** A `[low, high]` LIST or a two-field STRUCT
   (`{lower, upper}`, `{0, 1}`) named `conf_int`, `ci`, `confint` or `CI95%`
   (pingouin) is split into `conf_low` / `conf_high` (`yhat_lower` /

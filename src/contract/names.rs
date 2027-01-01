@@ -492,6 +492,80 @@ pub(super) fn melt_levels(
     Some(out)
 }
 
+/// The widest symmetric pair of quantile columns (`q05` with `q95`): (level %,
+/// low, high).
+fn quantile_band(keys: &[&String]) -> Option<(f64, String, String)> {
+    let qs: Vec<(f64, &String)> = keys
+        .iter()
+        .filter_map(|k| quantile_of(k).map(|p| (p, *k)))
+        .collect();
+    qs.iter()
+        .filter(|(p, _)| *p < 0.5)
+        .filter_map(|(p, lo)| {
+            let (_, hi) = qs.iter().find(|(q, _)| (p + q - 1.0).abs() < 1e-9)?;
+            let level = ((1.0 - 2.0 * p) * 1000.0).round() / 10.0;
+            Some((level, lo.to_string(), hi.to_string()))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The rows with some columns renamed, in their order; each pair goes onto
+/// `renamed`.
+fn rename_columns(
+    rows: &[Row],
+    map: &[(String, &'static str)],
+    renamed: &mut Vec<(String, String)>,
+) -> Vec<Row> {
+    renamed.extend(map.iter().map(|(o, c)| (o.clone(), c.to_string())));
+    rows.iter()
+        .map(|r| {
+            r.iter()
+                .map(|(k, v)| {
+                    let to = map.iter().find(|(o, _)| o == k).map(|(_, c)| *c);
+                    (to.unwrap_or(k).to_string(), v.clone())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A posterior summary as a `terms` table: `mean` (else `median`, `q50`) is
+/// the estimate and the widest symmetric pair of quantile columns (`q05`,
+/// `q95`) its interval, at the level their names carry. Only without an
+/// estimate under a contract spelling: those columns win as a set. An interval
+/// under a contract spelling wins over the quantiles.
+pub(super) fn posterior_terms(
+    rows: &[Row],
+    renamed: &mut Vec<(String, String)>,
+) -> Option<Vec<Row>> {
+    let keys = all_keys(rows);
+    let present = |c: &str| keys.iter().any(|k| target(k, false) == Some(c));
+    if present("estimate") {
+        return None;
+    }
+    let center = keys
+        .iter()
+        .find(|k| norm(k) == "mean")
+        .or_else(|| keys.iter().find(|k| norm(k) == "median"))
+        .or_else(|| keys.iter().find(|k| quantile_of(k) == Some(0.5)))?;
+    let mut map = vec![(center.to_string(), "estimate")];
+    let interval = present("conf_low")
+        || present("conf_high")
+        || keys.iter().any(|k| interval_name(k).is_some());
+    let band = quantile_band(&keys).filter(|_| !interval);
+    if let Some((_, lo, hi)) = &band {
+        map.push((lo.clone(), "conf_low"));
+        map.push((hi.clone(), "conf_high"));
+    }
+    let mut out = rename_columns(rows, &map, renamed);
+    if let Some((level, ..)) = band.filter(|_| !present("conf_level")) {
+        for r in &mut out {
+            r.insert("conf_level".into(), J::from(level / 100.0));
+        }
+    }
+    Some(out)
+}
+
 /// The level a single-column interval's name carries: `ci95` (pingouin's
 /// `CI95%`) → `Some(Some(95))`, `conf_int` → `Some(None)`, other names
 /// `None`.

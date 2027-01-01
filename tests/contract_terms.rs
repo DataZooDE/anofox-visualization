@@ -199,3 +199,38 @@ fn ratios_are_drawn_on_a_log_axis() {
     );
     assert!((r / l - 2.0).abs() < 0.2, "linear: {l} vs {r}");
 }
+
+/// A posterior summary names its columns `mean`, `q05`, `q95`: read as the
+/// estimate and its interval, with the level the names carry.
+#[test]
+fn a_posterior_summary_is_a_terms_table() {
+    let svg = render(
+        r#"[{"term":"price","mean":-0.8,"q05":-1.1,"q95":-0.5},
+            {"term":"season","mean":0.4,"q05":0.1,"q95":0.7}]"#,
+    );
+    assert!(svg.contains("price: -0.8 [-1.1, -0.5]"), "{svg}");
+    assert!(svg.contains("90% CI"), "{svg}");
+    // no mean: the median; the widest pair of quantiles
+    let svg = render(
+        r#"[{"term":"price","q50":-0.8,"q25":-0.9,"q75":-0.7,"q05":-1.1,"q95":-0.5},
+            {"term":"season","q50":0.4,"q25":0.3,"q75":0.5,"q05":0.1,"q95":0.7}]"#,
+    );
+    assert!(svg.contains("price: -0.8 [-1.1, -0.5]"), "{svg}");
+    // a mean with a contract interval keeps that interval
+    let svg = render(
+        r#"[{"term":"price","mean":-0.8,"conf_low":-1.2,"conf_high":-0.4,"q05":-1.1,"q95":-0.5}]"#,
+    );
+    assert!(svg.contains("price: -0.8 [-1.2, -0.4]"), "{svg}");
+}
+
+/// Both namings in one table: the contract's columns win, as a set.
+#[test]
+fn an_estimate_wins_over_a_mean() {
+    let plain = render(r#"[{"term":"price","estimate":-0.8,"conf_low":-1.1,"conf_high":-0.5}]"#);
+    let both = render(
+        r#"[{"term":"price","estimate":-0.8,"conf_low":-1.1,"conf_high":-0.5,"mean":9,"q05":8,"q95":10}]"#,
+    );
+    assert_eq!(plain, both);
+    let coef = render(r#"[{"term":"price","coef":-0.8,"mean":9,"q05":8,"q95":10}]"#);
+    assert!(coef.contains("price: -0.8 (no CI)"), "{coef}");
+}
