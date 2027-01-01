@@ -1356,6 +1356,12 @@ impl ResolvedTheme {
         ]
     }
 
+    /// The line of a series that isn't in `::FOCUS` (#1638), quiet on the
+    /// card in both variants.
+    pub fn focus_grey(&self) -> Rgb {
+        mix(self.colors.other, self.colors.card, 0.6)
+    }
+
     /// The tile fill of a neutral status (a value no `::THRESHOLDS` rule
     /// covers).
     pub fn neutral_tile(&self) -> Rgb {
@@ -1546,6 +1552,7 @@ impl ResolvedTheme {
             || self.sequential.is_some_and(|s| s.contains(&c))
             || self.owns(c)
             || c == self.neutral_tile()
+            || c == self.focus_grey()
             || self.on_diverging_fill(c);
         if mx - mn > 32 || own {
             return None;

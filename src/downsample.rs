@@ -22,6 +22,7 @@
 //!    series of a line or step chart (#1638: 40 sensors around 5 are no
 //!    `Other` at 50): it keeps `max` levels and the rest are left out, which
 //!    a line under the chart says ([`left_out`]).
+//!    A chart with `::FOCUS` keeps every line ([`crate::focus`]).
 //! 4. **LTTB**: a line/area/step series with more than
 //!    [`RenderOptions::max_line_points`] points is downsampled with
 //!    Largest-Triangle-Three-Buckets (visual shape preserved, O(n)).
@@ -70,7 +71,9 @@ pub(crate) fn prepare(cols: &[Column], o: &RenderOptions) -> Vec<Column> {
     let Some(kind) = kind else {
         return out;
     };
-    if o.max_categories >= 2 && !out.iter().any(|c| c.role == Role::Geometry) {
+    if let Some(on) = crate::focus::levels(&out) {
+        out = crate::focus::on_top(out, &on);
+    } else if o.max_categories >= 2 && !out.iter().any(|c| c.role == Role::Geometry) {
         out = cap_categories(out, kind, o.max_categories);
     }
     if o.max_line_points >= 3 {
@@ -123,6 +126,7 @@ fn row_aligned(r: Role) -> bool {
             | Role::FacetFree
             | Role::Rank
             | Role::Censor
+            | Role::Focus
             | Role::Tooltip
     )
 }

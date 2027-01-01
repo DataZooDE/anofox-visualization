@@ -38,6 +38,7 @@ mod downsample;
 pub mod embed;
 pub mod figure;
 pub mod flapi;
+mod focus;
 pub mod form;
 pub mod format;
 pub mod freshness;
@@ -757,6 +758,8 @@ pub enum Role {
     /// scatter (`::COOKS_CONTOUR p`, p = the model's parameter count; x =
     /// leverage, y = standardised residual), as R's `plot.lm(which = 5)`.
     CooksContour,
+    /// The lines that matter among many (`::FOCUS`, #1638): see [`focus`].
+    Focus,
     /// Censoring marks (`::CENSOR`): a `+` on a ::STEP curve at every row
     /// whose value is > 0 / true (Kaplan–Meier `n_censor`).
     Censor,
@@ -1729,6 +1732,10 @@ fn level_color(
     cols: &[Column],
     level: &str,
 ) -> Option<(u8, u8, u8)> {
+    let on = focus::levels(cols);
+    if on.as_ref().is_some_and(|on| !on.iter().any(|l| l == level)) {
+        return Some(o.theme.focus_grey());
+    }
     let spec = cols
         .iter()
         .find(|c| c.role == Role::GaugeColors)
@@ -1749,7 +1756,10 @@ fn level_color(
         let c = dz_color(o, i);
         return Some((c.r, c.g, c.b));
     }
-    let i = distinct_labels(col).iter().position(|l| l == level)?;
+    let i = on
+        .unwrap_or_else(|| distinct_labels(col))
+        .iter()
+        .position(|l| l == level)?;
     let c = parse_hex(level).unwrap_or_else(|| dz_color(o, i));
     Some((c.r, c.g, c.b))
 }
@@ -1761,6 +1771,24 @@ fn category_scale(
     col: &Column,
     cols: &[Column],
 ) -> ScaleColorDiscrete {
+    // #1638: the focused series coloured and listed, the others grey
+    if let Some(on) = focus::levels(cols) {
+        let levels = distinct_labels(col);
+        let palette = levels
+            .iter()
+            .map(|l| {
+                let (r, g, b) = Some(l)
+                    .filter(|l| on.contains(l))
+                    .and_then(|l| level_color(o, col, cols, l))
+                    .unwrap_or_else(|| o.theme.focus_grey());
+                ggplot_rs::scale::color::RGBAColor::new(r, g, b)
+            })
+            .collect();
+        return ScaleColorDiscrete::new(aesthetic)
+            .with_levels(levels)
+            .with_palette(palette)
+            .with_breaks(on);
+    }
     mapped_scale(o, aesthetic.clone(), col, cols).unwrap_or_else(|| dz_scale(o, aesthetic, col))
 }
 
@@ -4819,6 +4847,8 @@ fn cartesian(
         Some("none") => PointVisibility::Hidden,
         Some("always") => PointVisibility::Visible,
         _ if split.is_some() => PointVisibility::Hidden,
+        // many grey lines: their dots would hide the focused ones
+        _ if focus::levels(cols).is_some() => PointVisibility::Hidden,
         _ => PointVisibility::AUTO,
     };
     let small_point = || GeomPoint {

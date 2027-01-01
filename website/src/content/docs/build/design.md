@@ -19,6 +19,7 @@ The rules below come from Nielsen Norman Group, Tufte and Few, *Storytelling wit
 |---|---|
 | rank or compare categories | a **sorted** [`::BARCHART`](../charts/barchart/) (`::FLIP` for long labels) |
 | a value over time | [`::LINECHART`](../charts/linechart/), ≤ ~6 series |
+| a few lines among many | the same, with `(sensor IN ('s3', 's17'))::FOCUS`: the rest is grey |
 | part of a whole | [`::BARCHART_STACKED`](../charts/barchart-stacked/); a [`::DONUTCHART`](../charts/donutchart/) only up to 5–6 slices |
 | the distribution of a number | [`::HISTOGRAM`](../charts/histogram/), [`::BOXPLOT`](../charts/boxplot/) by group |
 | two numbers | [`::SCATTER`](../charts/scatter/), a third as [`::BUBBLE`](../charts/bubble/) size |

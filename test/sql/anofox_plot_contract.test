@@ -969,3 +969,15 @@ query I
 SELECT regexp_matches(anofox_plot_terms(c), '(?s)>week -2<.*>week -1<.*>week 0<.*>week 2<.*>week 10<') OR regexp_matches(anofox_plot_terms(c), '(?s)>week 10<.*>week 2<.*>week 0<.*>week -1<.*>week -2<') FROM (SELECT 'week ' || i AS term, i * 0.1 AS estimate FROM unnest([-2, -1, 0, 2, 10]) r(i)) c;
 ----
 true
+
+# #1638: highlight keeps two of 40 lines in colour and in the legend; the others are drawn too
+query III
+SELECT svg LIKE '%>s3</text>%', svg LIKE '%>s4</text>%', svg LIKE '%data-series="s4"%' FROM (SELECT anofox_xyc(x, s + x, 's' || s, kind := 'LINECHART', highlight := ['s3', 's17']) AS svg FROM range(40) a(s), range(3) b(x));
+----
+true	false	true
+
+# without it the chart is as before
+query I
+SELECT anofox_xyc(x, s + x, 's' || s, kind := 'LINECHART') LIKE '%>s4</text>%' FROM range(5) a(s), range(3) b(x);
+----
+true

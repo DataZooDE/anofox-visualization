@@ -73,8 +73,8 @@ impl MacroSpec {
 // aggregation.
 const XY: &str = "anofox_render(json_object('rows', to_json(list({c0: x, c1: y} ORDER BY x, y)), \
 'roles', json_array(json_array(0, 'XAXIS'), json_array(1, kind)), 'theme', coalesce(theme, getvariable('anofox_theme')), 'locale', coalesce(locale, getvariable('anofox_locale')), 'width', width, 'height', height))";
-const XYC: &str = "anofox_render(json_object('rows', to_json(list({c0: x, c1: y, c2: series} ORDER BY x, series, y)), \
-'roles', json_array(json_array(0, 'XAXIS'), json_array(1, kind), json_array(2, 'CATEGORY')), \
+const XYC: &str = "anofox_render(json_object('rows', to_json(list({c0: x, c1: y, c2: series, c3: list_contains(highlight, series)} ORDER BY x, series, y)), \
+'roles', json_array(json_array(0, 'XAXIS'), json_array(1, kind), json_array(2, 'CATEGORY'), json_array(3, 'FOCUS')), \
 'theme', coalesce(theme, getvariable('anofox_theme')), 'locale', coalesce(locale, getvariable('anofox_locale')), 'width', width, 'height', height))";
 
 const CONTRACT_TAG: (&str, &str) = ("anofox.contract", "1");
@@ -123,10 +123,11 @@ pub static MACROS: &[MacroSpec] = &[
     MacroSpec {
         name: "anofox_xyc",
         params: &["x", "y", "series"],
-        named: &[("kind", "'BARCHART_STACKED'"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
+        named: &[("kind", "'BARCHART_STACKED'"), ("highlight", "NULL"), ("theme", "NULL"), ("locale", "NULL"), ("width", "640"), ("height", "400")],
         body: XYC,
         description: "Aggregate three columns into a multi-series chart and render it as SVG, with 'series' splitting the \
-data into categories.",
+data into categories. In a line or step chart highlight := ['a', 'b'] keeps these series in colour and draws \
+the others in grey.",
         example: "SELECT anofox_xyc(x, y, s) FROM (VALUES ('Jan', 10, 'EU'), ('Jan', 8, 'US')) t(x, y, s)",
         tags: &[],
     },

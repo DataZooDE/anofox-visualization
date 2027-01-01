@@ -266,7 +266,7 @@ fn weights(v: &str) -> Option<Vec<f64>> {
         .collect()
 }
 
-fn truthy(v: &ggplot_rs::prelude::Value) -> bool {
+pub(crate) fn truthy(v: &ggplot_rs::prelude::Value) -> bool {
     match v {
         ggplot_rs::prelude::Value::Bool(b) => *b,
         v => {
