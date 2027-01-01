@@ -2207,6 +2207,21 @@ where
                 }
             }
         }
+        // #1638: ::FOCUS greys the other lines of a chart with series
+        if p.roles.iter().any(|(_, r)| *r == Role::Focus)
+            && !(p.roles.iter().any(|(_, r)| *r == Role::Category)
+                && chart_kind(&p.roles).is_some_and(crate::focus::reads))
+        {
+            diags.push(Diagnostic {
+                severity: Severity::Warning,
+                stmt,
+                code: "focus/no-effect",
+                message: "::FOCUS has no effect here — it marks the lines that matter in a \
+                          ::LINECHART or ::STEP with a ::CATEGORY"
+                    .into(),
+                sql: short.clone(),
+            });
+        }
         if p.roles
             .iter()
             .any(|(_, r)| matches!(r, Role::Table | Role::PagedTable))
@@ -2983,7 +2998,10 @@ where
                 ) {
                     if let Some(ci) = role_index(&p.roles, Role::Category) {
                         let n = distinct_count(&rows, ci);
-                        if n > 7 {
+                        // (with ::FOCUS only a few are coloured and listed)
+                        let focus =
+                            crate::focus::reads(k) && role_index(&p.roles, Role::Focus).is_some();
+                        if n > 7 && !focus {
                             diags.push(Diagnostic {
                                 severity: Severity::Warning,
                                 stmt,
@@ -11615,6 +11633,35 @@ mod design_tests {
             data,
         );
         assert!(has(&d, "design/many-series"), "{d:?}");
+    }
+
+    /// #1638: with `::FOCUS` only the marked lines are coloured and listed;
+    /// on a chart that doesn't read it the role is flagged.
+    #[test]
+    fn focus_quiets_many_series_and_is_flagged_elsewhere() {
+        let lint = |kind: &str, cat: &str| {
+            let data = rows(
+                8,
+                |i| json!({ "c0": i as f64, "c1": format!("s{i}"), "c2": i as f64, "c3": i == 3 }),
+            );
+            lint_one(
+                &format!(
+                    "SELECT x::XAXIS, s::{cat}, n::{kind}, (s = 's3')::FOCUS, 'T'::TITLE FROM t;"
+                ),
+                data,
+            )
+        };
+        let d = lint("LINECHART", "CATEGORY");
+        assert!(
+            !has(&d, "design/many-series") && !has(&d, "focus/no-effect"),
+            "{d:?}"
+        );
+        let d = lint("BARCHART", "CATEGORY");
+        assert!(
+            has(&d, "design/many-series") && has(&d, "focus/no-effect"),
+            "{d:?}"
+        );
+        assert!(has(&lint("LINECHART", "LABEL"), "focus/no-effect"));
     }
 
     /// #639: `-- @lint_allow design/many-series` turns that one advisory into

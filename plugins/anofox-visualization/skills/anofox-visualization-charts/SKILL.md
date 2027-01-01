@@ -142,5 +142,5 @@ PNG: `rsvg-convert -o chart.png chart.svg`.
 
 1. `NaN` / `±Inf` count as missing and are reported on the SVG root as `data-warnings`.
 2. No rows → a "No data" SVG, not an error.
-3. More than 30 levels on an axis or colour fold into "Other" (lines: are left out, with a note): `max_categories` in a spec changes that.
+3. More than 30 levels on an axis or colour fold into "Other" (lines: are left out, with a note; `anofox_xyc(…, kind := 'line', highlight := ['s3'])` draws them all, the others grey): `max_categories` in a spec changes that.
 4. `SMOOTH` needs a numeric x for its trend.

@@ -200,12 +200,14 @@ crate-type = ["cdylib", "rlib"]
 # aliases; a top/bottom legend's title left of its keys, as ggplot2.
 # 0.78.1 (sipemu/ggplot-rs#669, #1630): category labels that would collide on
 # the panel as drawn are rotated instead of dropped.
+# 0.79.0 (sipemu/ggplot-rs#670, #673, #1638): a top colourbar stays above the
+# panel; a legend that lists only some levels (`::FOCUS`).
 # 0.48.1 (sipemu/ggplot-rs#505): a factor graph's parameter edges run as a bus.
 # 0.48.0 (sipemu/ggplot-rs#493–#497): stacks follow the fill levels; an
 # unmapped column named like an aesthetic changes nothing; factor-graph shapes
 # and the banded layout (#1151).
 # For local ggplot-rs work, `[patch.crates-io]` it to a path.
-ggplot-rs = { version = "0.78.1", default-features = false, features = ["sf", "tiles"] }
+ggplot-rs = { version = "0.79.0", default-features = false, features = ["sf", "tiles"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # The drawing-only SVG check (src/svg_safe.rs): `--site`'s assets and runtime
 # plugins' panels, natively and in the browser build (#1213).

@@ -106,6 +106,8 @@ pub static REGISTRY: &[RoleSpec] = &[
       "score ranking points for ::LABEL_TOP (higher = labelled first)"),
     e("CENSOR", &["CENSORED", "N_CENSOR"], R::Censor, "encoding", true,
       "censoring marks (+) on a ::STEP curve where the value is > 0 / true (Kaplan-Meier)"),
+    e("FOCUS", &["FOCUSED"], R::Focus, "encoding", true,
+      "the lines that matter in a ::LINECHART / ::STEP with many ::CATEGORY series: true on a series' rows keeps its colour and legend entry, the others are grey behind them (all drawn, no cap at 30) — (sensor IN ('s3', 's17'))::FOCUS"),
     e("UPSTREAM", &["PARENTS"], R::Upstream, "encoding", true,
       "a ::DIAGRAM node's input(s): an id or a list of ids → edges into the row's node"),
     e("LANE", &["SWIMLANE"], R::Lane, "encoding", true,
@@ -1464,6 +1466,7 @@ mod tests {
             Role::LabelTop,
             Role::Rank,
             Role::Censor,
+            Role::Focus,
             Role::CooksContour,
             Role::SmoothMethod,
             Role::HistBins,
@@ -1662,6 +1665,7 @@ mod tests {
                 | Role::LabelTop
                 | Role::Rank
                 | Role::Censor
+                | Role::Focus
                 | Role::CooksContour
                 | Role::SmoothMethod
                 | Role::HistBins
