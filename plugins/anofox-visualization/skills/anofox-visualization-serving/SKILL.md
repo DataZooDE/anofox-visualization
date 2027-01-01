@@ -12,7 +12,7 @@ description: >
   on my data", asks whether serving is safe or how to refresh served data,
   or gets "nothing is serving on port", "already serving", 421 / 503 / 413.
   Login, row-level security and embedding: the access-control skill.
-version: 2026.12.30
+version: 2027.1.1
 user-invocable: false
 ---
 

@@ -395,6 +395,8 @@ pub(super) fn melt_levels(
     {
         return None;
     }
+    // the SQL macro always sends `bands`, NULL when it isn't given
+    let given = options.get("bands").is_some_and(|b| !b.is_null());
     // (level %, lo key, hi key)
     let mut bands: Vec<(f64, String, String)> = Vec::new();
     // #1450: `bands := [['p10', 'p90', 80], ['lo_a', 'hi_a']]` names the pairs;
@@ -429,7 +431,7 @@ pub(super) fn melt_levels(
             return None;
         }
     }
-    for k in keys.iter().filter(|_| !options.contains_key("bands")) {
+    for k in keys.iter().filter(|_| !given) {
         if let Some((true, l)) = level_side(k) {
             if let Some(hi) = keys.iter().find(|h| level_side(h) == Some((false, l))) {
                 bands.push((l, k.to_string(), hi.to_string()));
@@ -441,7 +443,7 @@ pub(super) fn melt_levels(
         .filter_map(|k| quantile_of(k).map(|p| (p, *k)))
         .collect();
     let mut median = None;
-    if bands.is_empty() && !options.contains_key("bands") {
+    if bands.is_empty() && !given {
         for &(p, k) in &qs {
             if (p - 0.5).abs() < 1e-9 {
                 median = Some(k.to_string());
@@ -918,7 +920,9 @@ mod tests {
         )
         .unwrap();
         let mut renamed = Vec::new();
-        let out = melt_levels(&rows, &Row::new(), &mut renamed).unwrap();
+        // as the SQL macro calls it: every option there, NULL
+        let null: Row = [("bands".to_string(), J::Null)].into_iter().collect();
+        let out = melt_levels(&rows, &null, &mut renamed).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0]["level"], 95.0);
         assert_eq!(
