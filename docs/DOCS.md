@@ -1111,7 +1111,9 @@ long-table schemas of the [anofox integration
 contract](plans/integration-contract.md) shared by anofox-statistics,
 anofox-forecast and friends. They are aggregate macros over **whole rows**:
 name the table with an alias and pass the alias — DuckDB hands each row over
-as a STRUCT, so the macro sees the column names. Rows are drawn in the
+as a STRUCT, so the macro sees the column names. The alias must not be the
+name of a column (`FROM forecast t` when `forecast` has a column `t`): DuckDB
+then passes the column, and the macro's error says so. Rows are drawn in the
 producer's order when the table has the optional `row_order` column
 (anofox-statistics 0.15+ sets it on every contract producer: coefficients
 with `(Intercept)` first, then in model order); without it, the macro sorts

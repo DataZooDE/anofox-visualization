@@ -1947,8 +1947,13 @@ fn render_spec_inner(spec_json: &str, themes: &theme::ThemeSet) -> Result<String
         }
         let rows: Vec<serde_json::Map<String, serde_json::Value>> = match spec.get("rows") {
             None | Some(serde_json::Value::Null) => Vec::new(),
-            Some(v) => serde_json::from_value(v.clone())
-                .map_err(|_| RenderError::BadSpec("`rows` must be an array of objects".into()))?,
+            Some(v) => serde_json::from_value(v.clone()).map_err(|_| {
+                let stray = v.as_array().and_then(|a| a.iter().find(|r| !r.is_object()));
+                RenderError::BadSpec(match stray.filter(|_| spec.get("plot").is_some()) {
+                    Some(r) => sql::contract_call::not_a_row(r),
+                    None => "`rows` must be an array of objects".into(),
+                })
+            })?,
         };
         let plot = match spec.get("plot") {
             None | Some(serde_json::Value::Null) => None,
