@@ -1528,6 +1528,44 @@ fn datalabel_spec(c: Option<&Column>) -> (Option<LabelAt>, Option<f64>) {
     (at, size)
 }
 
+/// A `::DATALABELS` column that sets how the values are shown: every text is
+/// empty, a switch (`'true'`), or at most one place and one number. Any other
+/// text is the labels themselves ([`datalabel_text`]).
+fn datalabel_is_setting(c: &Column) -> bool {
+    c.values.iter().all(|v| {
+        let Value::Str(t) = v else { return true };
+        let t = t.trim().to_ascii_lowercase();
+        if matches!(
+            t.as_str(),
+            "" | "true" | "false" | "on" | "yes" | "show" | "value" | "values" | "label" | "labels"
+        ) {
+            return true;
+        }
+        let (mut places, mut numbers) = (0, 0);
+        for w in t.split(|ch: char| ch.is_whitespace() || ch == ',') {
+            match w {
+                "" => {}
+                "outside" | "end" | "inside" | "in" | "center" | "centre" | "middle" => places += 1,
+                n if n.parse::<f64>().is_ok() => numbers += 1,
+                _ => return false,
+            }
+        }
+        places <= 1 && numbers <= 1
+    })
+}
+
+/// The `::DATALABELS` column that sets place and size.
+fn datalabel_setting(cols: &[Column]) -> Option<&Column> {
+    cols.iter()
+        .find(|c| c.role == Role::DataLabels && datalabel_is_setting(c))
+}
+
+/// The `::DATALABELS` column whose texts are the labels, one per row.
+fn datalabel_text(cols: &[Column]) -> Option<&Column> {
+    cols.iter()
+        .find(|c| c.role == Role::DataLabels && !datalabel_is_setting(c))
+}
+
 /// Why a render failed — so hosts (the DuckDB extension, services) can surface
 /// a real error instead of an SVG.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4366,7 +4404,7 @@ fn cartesian(
     // `14::DATALABELS` — otherwise a readable default.
     let datalabels = find_role(cols, Role::DataLabels);
     let show_labels = datalabels.is_some();
-    let (dlabel_at, dlabel_size) = datalabel_spec(datalabels);
+    let (dlabel_at, dlabel_size) = datalabel_spec(datalabel_setting(cols));
     let dlabel_size = dlabel_size.unwrap_or(11.0);
     let label_stacked = matches!(
         kind,
@@ -4397,6 +4435,14 @@ fn cartesian(
                 None => Value::Str(fmt_label(v)),
             })
             .collect();
+        // a text column: its own words instead of the values
+        let dl = match datalabel_text(cols) {
+            Some(c) => cell_texts(c, dl.len())
+                .into_iter()
+                .map(Value::Str)
+                .collect(),
+            None => dl,
+        };
         data.push(("dlab".to_string(), dl));
         // #959: each label's side of the mark's end, as ggplot2's hjust /
         // vjust: past the end of a positive bar above (or right, flipped),
@@ -6886,67 +6932,33 @@ fn render_heatmap(
             ScaleDiscrete::new().with_limits(levels.iter().map(String::as_str).collect()),
         );
     }
-    if let Some(dl) = find_role(cols, Role::DataLabels) {
-        let short: Vec<String> = value
-            .values
-            .iter()
-            .map(|v| {
-                v.as_f64()
-                    .map(|f| fmt.short(f, &o.locale))
-                    .unwrap_or_default()
-            })
-            .collect();
-        let size = dl
-            .values
-            .iter()
-            .find_map(|v| v.as_f64())
-            .filter(|s| (5.0..=40.0).contains(s))
-            .unwrap_or_else(|| {
-                let nx = distinct_labels_of(&x.values).max(1) as f64;
-                let ny = distinct_labels_of(&y.values).max(1) as f64;
-                let chars = short.iter().map(|s| s.chars().count()).max().unwrap_or(1) as f64;
-                let cw = width as f64 * 0.8 / nx;
-                let ch = height as f64 * 0.85 / ny;
-                (cw / (chars * 0.62 + 1.2)).min(ch * 0.4).clamp(7.0, 12.0)
-            });
-        // One text layer per label colour (ggplot text has one colour).
-        let mut by_ink: Vec<((u8, u8, u8), Vec<usize>)> = Vec::new();
-        for (i, v) in value.values.iter().enumerate() {
-            let Some(f) = v.as_f64().filter(|f| f.is_finite()) else {
-                continue;
-            };
-            let ink = o.theme.text_on(fill.color_of(o, f));
-            match by_ink.iter_mut().find(|(c, _)| *c == ink) {
-                Some((_, rows)) => rows.push(i),
-                None => by_ink.push((ink, vec![i])),
-            }
-        }
-        for (ink, rows) in by_ink {
-            let pick =
-                |vals: &[Value]| -> Vec<Value> { rows.iter().map(|&i| vals[i].clone()).collect() };
-            let mut layer_data = vec![
-                ("x".to_string(), pick(&x_data)),
-                ("y".to_string(), pick(&y.values)),
-                (
-                    "cell".to_string(),
-                    rows.iter().map(|&i| Value::Str(short[i].clone())).collect(),
-                ),
-            ];
-            // So `::FACET` still splits each ink colour's labels into their
-            // own panel, not all of them into the first one.
-            if let Some(f) = facet {
-                layer_data.push(("facet".to_string(), pick(&f.values)));
-            }
-            plot = plot
-                .geom_text_with(GeomText {
-                    size,
-                    color: ink,
-                    ..Default::default()
+    if find_role(cols, Role::DataLabels).is_some() {
+        let short: Vec<String> = match datalabel_text(cols) {
+            Some(c) => cell_texts(c, value.values.len()),
+            None => value
+                .values
+                .iter()
+                .map(|v| {
+                    v.as_f64()
+                        .map(|f| fmt.short(f, &o.locale))
+                        .unwrap_or_default()
                 })
-                .layer_data(layer_data)
-                .layer_aes(Aes::new().x("x").y("y").label("cell"))
-                .show_legend(false);
-        }
+                .collect(),
+        };
+        let inks: Vec<Option<theme::Rgb>> = value
+            .values
+            .iter()
+            .map(|v| v.as_f64().filter(|f| f.is_finite()))
+            .map(|f| Some(o.theme.text_on(fill.color_of(o, f?))))
+            .collect();
+        plot = heatmap_cell_labels(
+            plot,
+            cols,
+            (&x_data, &y.values),
+            &short,
+            &inks,
+            (width, height),
+        );
     }
     if let Some(f) = facet {
         let ncol = role_num(cols, Role::FacetCols)
@@ -6969,14 +6981,87 @@ fn render_heatmap(
     Ok(panel)
 }
 
+/// A text `::DATALABELS` column as `n` labels, empty where NULL.
+fn cell_texts(c: &Column, n: usize) -> Vec<String> {
+    (0..n)
+        .map(|i| match c.values.get(i) {
+            None | Some(Value::Na) => String::new(),
+            Some(v) => fmt_label(v),
+        })
+        .collect()
+}
+
+/// A heatmap's `::DATALABELS`: each row's text in its cell in its ink (`None`:
+/// no cell, no label), at the size the setting names or one that fits the
+/// cells.
+fn heatmap_cell_labels(
+    mut plot: GGPlot,
+    cols: &[Column],
+    (x, y): (&[Value], &[Value]),
+    short: &[String],
+    inks: &[Option<theme::Rgb>],
+    (width, height): (u32, u32),
+) -> GGPlot {
+    let facet = cols
+        .iter()
+        .find(|c| matches!(c.role, Role::Facet | Role::FacetFree));
+    let size = datalabel_setting(cols)
+        .and_then(|c| c.values.iter().find_map(|v| v.as_f64()))
+        .filter(|s| (5.0..=40.0).contains(s))
+        .unwrap_or_else(|| {
+            let nx = distinct_labels_of(x).max(1) as f64;
+            let ny = distinct_labels_of(y).max(1) as f64;
+            let chars = short.iter().map(|s| s.chars().count()).max().unwrap_or(1) as f64;
+            let cw = width as f64 * 0.8 / nx;
+            let ch = height as f64 * 0.85 / ny;
+            (cw / (chars * 0.62 + 1.2)).min(ch * 0.4).clamp(7.0, 12.0)
+        });
+    // One text layer per label colour (ggplot text has one colour).
+    let mut by_ink: Vec<(theme::Rgb, Vec<usize>)> = Vec::new();
+    for (i, ink) in inks.iter().enumerate() {
+        let Some(ink) = ink else { continue };
+        match by_ink.iter_mut().find(|(c, _)| c == ink) {
+            Some((_, rows)) => rows.push(i),
+            None => by_ink.push((*ink, vec![i])),
+        }
+    }
+    for (ink, rows) in by_ink {
+        let pick =
+            |vals: &[Value]| -> Vec<Value> { rows.iter().map(|&i| vals[i].clone()).collect() };
+        let mut layer_data = vec![
+            ("x".to_string(), pick(x)),
+            ("y".to_string(), pick(y)),
+            (
+                "cell".to_string(),
+                rows.iter().map(|&i| Value::Str(short[i].clone())).collect(),
+            ),
+        ];
+        // So `::FACET` still splits each ink colour's labels into their
+        // own panel, not all of them into the first one.
+        if let Some(f) = facet {
+            layer_data.push(("facet".to_string(), pick(&f.values)));
+        }
+        plot = plot
+            .geom_text_with(GeomText {
+                size,
+                color: ink,
+                ..Default::default()
+            })
+            .layer_data(layer_data)
+            .layer_aes(Aes::new().x("x").y("y").label("cell"))
+            .show_legend(false);
+    }
+    plot
+}
+
 /// `render_heatmap`'s categorical branch (#332): a string `::HEATMAP`
 /// measure gets [`category_scale`] — the same `::COLORS` level map /
 /// default palette + legend a `::CATEGORY` column gets elsewhere — so the
 /// legend prints the status words themselves (`blocked`, `QP-ready`, …)
 /// instead of numeric band boundaries. `GeomTile`'s own fallback (no
 /// `"label"` aesthetic given) uses the fill value as each tile's tooltip, so
-/// the raw word is still there on hover; `::DataLabels` isn't drawn here —
-/// it formats a number, which a status word isn't.
+/// the raw word is still there on hover; `::DATALABELS` is drawn here only
+/// when it is a text column: the values are words the colours already name.
 fn render_heatmap_categorical(
     o: &RenderOptions,
     value: &Column,
@@ -6992,7 +7077,7 @@ fn render_heatmap_categorical(
         .find(|c| matches!(c.role, Role::Facet | Role::FacetFree));
     let (x_data, x_levels, x_thin) = heatmap_x_axis(&x.values, width);
     let mut data = vec![
-        ("x".to_string(), x_data),
+        ("x".to_string(), x_data.clone()),
         ("y".to_string(), y.values.clone()),
         ("fill".to_string(), value.values.clone()),
     ];
@@ -7010,9 +7095,24 @@ fn render_heatmap_categorical(
             line_width: 2.0,
             ..Default::default()
         });
-    let mut plot = plot
-        .scale_fill(category_scale(o, Aesthetic::Fill, value, cols))
-        .theme(th);
+    let fill = category_scale(o, Aesthetic::Fill, value, cols);
+    let inks: Vec<Option<theme::Rgb>> = value
+        .values
+        .iter()
+        .map(|v| match v {
+            Value::Na => None,
+            v => {
+                let c = fill.color_for_value(&Value::Str(value_str(v)));
+                Some(o.theme.text_on((c.r, c.g, c.b)))
+            }
+        })
+        .collect();
+    let mut plot = plot.scale_fill(fill).theme(th);
+    if let Some(c) = datalabel_text(cols) {
+        let short = cell_texts(c, value.values.len());
+        let at = (&x_data[..], &y.values[..]);
+        plot = heatmap_cell_labels(plot, cols, at, &short, &inks, (width, height));
+    }
     if let Some(pos) = legend_position_of(cols) {
         plot = plot.legend_position(pos);
     }

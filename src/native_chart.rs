@@ -697,6 +697,9 @@ fn read(cols: &[Column], o: &RenderOptions) -> Result<Chart, String> {
         axis
     };
     if let Some(c) = find_role(cols, Role::DataLabels) {
+        if !crate::datalabel_is_setting(c) {
+            return Err("::DATALABELS with text can't be shown in one".into());
+        }
         let at = crate::datalabel_spec(Some(c)).0;
         if stack == Stack::Percent {
             // the workbook holds the amounts, our picture shows the shares

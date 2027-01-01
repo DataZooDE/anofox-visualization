@@ -133,3 +133,72 @@ fn stacked_and_inside_labels_take_the_fills_contrast_colour() {
     );
     assert_ne!(i[0].4, o[0].4, "…in the bar's contrast colour");
 }
+
+/// A text column's own words are the labels; NULL leaves a mark bare.
+#[test]
+fn a_text_column_is_the_label() {
+    let notes = vec![
+        Value::Str("new site".into()),
+        Value::Str("2 closed".into()),
+        Value::Na,
+        Value::Str("10 %".into()),
+    ];
+    let v = [15100.0, 12400.0, 9800.0, 7300.0];
+    let svg = bars(vec![Column::new("n", Role::DataLabels, notes.clone())], &v);
+    assert_eq!(labels(&svg, &["new site", "2 closed", "10 %"]).len(), 3);
+    assert!(!svg.contains(">NA<"), "a NULL label draws nothing");
+    assert!(labels(&svg, &["15.1K", "12.4K", "9.8K", "7.3K"]).is_empty());
+    // a place and a size in a second ::DATALABELS
+    let svg = bars(
+        vec![
+            Column::new("n", Role::DataLabels, notes),
+            Column::new("p", Role::DataLabels, s(&["inside 14"; 4])),
+        ],
+        &v,
+    );
+    let l = labels(&svg, &["new site"]);
+    assert_eq!(l.len(), 1);
+    assert!(l[0].4.eq_ignore_ascii_case("#FFFFFF"), "inside: {l:?}");
+}
+
+/// What switched the values on before still does: a size, a place, a flag, an
+/// empty text, numbers written as text.
+#[test]
+fn a_setting_is_not_a_text_label() {
+    let v = [15100.0, 12400.0, 9800.0, 7300.0];
+    for c in [
+        "",
+        "true",
+        "on",
+        "yes",
+        "show",
+        "12",
+        "15100",
+        "outside",
+        "inside 12",
+        "center, 14",
+    ] {
+        let svg = bars(vec![Column::new("d", Role::DataLabels, s(&[c; 4]))], &v);
+        assert_eq!(
+            labels(&svg, &["15.1K", "12.4K", "9.8K", "7.3K"]).len(),
+            4,
+            "{c:?}"
+        );
+    }
+}
+
+#[test]
+fn a_heatmap_cell_takes_its_text() {
+    let heat = |v: Vec<Value>| {
+        let cols = [
+            Column::new("x", Role::X, s(&["a", "b"])),
+            Column::new("y", Role::Y, s(&["p", "p"])),
+            Column::new("v", Role::Value(Kind::Heatmap), v),
+            Column::new("d", Role::DataLabels, s(&["first", "second"])),
+        ];
+        render_with(&cols, 600, 360, &RenderOptions::default()).unwrap()
+    };
+    for svg in [heat(f(&[1.0, 5.0])), heat(s(&["ok", "late"]))] {
+        assert!(svg.contains(">first<") && svg.contains(">second<"), "{svg}");
+    }
+}
