@@ -7,7 +7,7 @@ description: >
   extension. Use for "a chart from this query", "render an SVG in DuckDB", or
   when such a call fails. Model, forecast, check and optimizer results: the
   statistics-plots skill; ::ROLE dashboards: the dashboards skill.
-version: 2026.12.30
+version: 2027.1.1
 user-invocable: false
 ---
 

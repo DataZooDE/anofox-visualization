@@ -8,7 +8,7 @@ description: >
   t-SNE / cluster / outlier maps, test results, confusion and correlation matrices, data-quality checks, Gantt
   charts, packing and allocation plans. Use to plot a model, forecast, test,
   check or optimizer result, or when an anofox_plot_* call fails.
-version: 2026.12.30
+version: 2027.1.1
 user-invocable: false
 ---
 

@@ -20,7 +20,7 @@ It provides `anofox_render` and the `anofox_bar` / `_line` / `_scatter` / `_area
 Every [release](https://github.com/DataZooDE/anofox-visualization/releases) carries the extension with the servers and the embedded builder, the `dashboard` and `serve` CLIs, for Linux (x86_64, arm64), macOS (Apple silicon, Intel) and Windows, with a signed `SHA256SUMS`.
 
 ```sh
-TAG=v2026.12.30 PLATFORM=linux_amd64      # linux_arm64, osx_arm64, osx_amd64, windows_amd64
+TAG=v2027.1.1 PLATFORM=linux_amd64      # linux_arm64, osx_arm64, osx_amd64, windows_amd64
 EXT=anofox_visualization.$TAG.duckdb-v2.0.1.$PLATFORM.duckdb_extension
 curl -fLO https://github.com/DataZooDE/anofox-visualization/releases/download/$TAG/$EXT
 curl -fLO https://github.com/DataZooDE/anofox-visualization/releases/download/$TAG/SHA256SUMS
