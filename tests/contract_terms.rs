@@ -234,3 +234,25 @@ fn an_estimate_wins_over_a_mean() {
     let coef = render(r#"[{"term":"price","coef":-0.8,"mean":9,"q05":8,"q95":10}]"#);
     assert!(coef.contains("price: -0.8 (no CI)"), "{coef}");
 }
+
+/// A term without an estimate (a dropped, collinear coefficient) says so.
+#[test]
+fn a_term_without_an_estimate_is_marked() {
+    let svg = render(
+        r#"[{"term":"price","estimate":-0.8,"conf_low":-1.1,"conf_high":-0.5},
+            {"term":"dropped","estimate":null,"conf_low":null,"conf_high":null}]"#,
+    );
+    assert_eq!(svg.matches(">no estimate<").count(), 1, "{svg}");
+    assert!(
+        !svg.contains("no interval reported"),
+        "no ring is drawn, so none is explained: {svg}"
+    );
+    let full = render(r#"[{"term":"price","estimate":-0.8,"conf_low":-1.1,"conf_high":-0.5}]"#);
+    assert!(!full.contains("no estimate"));
+    // several models: in the slot of the model that lacks it
+    let svg = render(
+        r#"[{"model_id":"a","term":"price","estimate":-0.8},{"model_id":"b","term":"price","estimate":null},
+            {"model_id":"a","term":"age","estimate":-0.3},{"model_id":"b","term":"age","estimate":-0.2}]"#,
+    );
+    assert_eq!(svg.matches(">no estimate<").count(), 1, "{svg}");
+}
