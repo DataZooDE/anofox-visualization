@@ -48,6 +48,65 @@ fn first_seen<'a>(it: impl Iterator<Item = &'a str>) -> Vec<String> {
     out
 }
 
+/// The terms in the order they are drawn: the producer's (`row_order`), else
+/// as the rows come, with terms that differ only in their numbers counting up
+/// (`week -2, week -1, week 0`; `x2` before `x10`): the macros sort rows as
+/// text (#1638). Other terms keep their places.
+fn term_order(t: &Table, rows: &[Coef]) -> Vec<String> {
+    let terms = first_seen(rows.iter().map(|r| r.term.as_str()));
+    if t.has("row_order") {
+        return terms;
+    }
+    let keys: Vec<(String, Vec<f64>)> = terms.iter().map(|x| numbers(x)).collect();
+    // insertion within each family: a term moves before the larger ones
+    let mut at: Vec<usize> = (0..terms.len()).collect();
+    for i in 1..at.len() {
+        let mut j = i;
+        for p in (0..i).rev() {
+            let (a, b) = (&keys[at[p]], &keys[at[j]]);
+            if a.0 == b.0 && a.1.partial_cmp(&b.1) == Some(std::cmp::Ordering::Greater) {
+                at.swap(p, j);
+                j = p;
+            }
+        }
+    }
+    at.into_iter().map(|i| terms[i].clone()).collect()
+}
+
+/// A term's text with its numbers taken out, and the numbers. A minus counts
+/// unless it follows a letter, a digit or a bracket (`week -1`, not `q-1`).
+fn numbers(term: &str) -> (String, Vec<f64>) {
+    let c: Vec<char> = term.chars().collect();
+    let (mut text, mut nums) = (String::new(), Vec::new());
+    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
+    let mut i = 0;
+    while i < c.len() {
+        let minus = matches!(c[i], '-' | '−')
+            && digit(i + 1)
+            && (i == 0 || !(c[i - 1].is_alphanumeric() || matches!(c[i - 1], ')' | ']')));
+        if !minus && !digit(i) {
+            text.push(c[i]);
+            i += 1;
+            continue;
+        }
+        let from = i + minus as usize;
+        i = from;
+        while digit(i) || (c.get(i) == Some(&'.') && digit(i + 1)) {
+            i += 1;
+        }
+        let n: String = c[from..i].iter().collect();
+        // `1.2.3` is no number: its digits stay text
+        match n.parse::<f64>() {
+            Ok(v) => {
+                text.push('\u{1}');
+                nums.push(if minus { -v } else { v });
+            }
+            Err(_) => text.push_str(&n),
+        }
+    }
+    (text, nums)
+}
+
 fn conf_label(t: &Table) -> String {
     t.num("conf_level")
         .ok()
@@ -132,8 +191,7 @@ fn forest(t: &Table, options: &Row, w: u32, h: u32, o: &RenderOptions, place: Pl
             );
         }
     }
-    // The producer's order (`row_order`, applied before rendering, #445).
-    let terms = first_seen(rows.iter().map(|r| r.term.as_str()));
+    let terms = term_order(t, &rows);
     let series: Vec<String> = first_seen(rows.iter().filter_map(|r| r.series.as_deref()));
     let panels: Vec<Option<String>> = if panel_key.is_some() || is_mediation {
         first_seen(rows.iter().filter_map(|r| r.panel.as_deref()))
@@ -699,6 +757,8 @@ fn path(t: &Table, options: &Row, w: u32, h: u32, o: &RenderOptions, place: Plac
                     .all(|r| r.x.as_ref().and_then(fin).is_some_and(|v| v > 0.0));
             per_term(
                 &rows,
+                term_order(t, &rows),
+                no_effect(t, options),
                 &path_series,
                 &reference,
                 &labels,
@@ -718,6 +778,8 @@ fn path(t: &Table, options: &Row, w: u32, h: u32, o: &RenderOptions, place: Plac
 #[allow(clippy::too_many_arguments)]
 fn per_term(
     rows: &[Coef],
+    mut terms: Vec<String>,
+    null: f64,
     series: &[String],
     reference: &[(String, f64, Option<f64>, Option<f64>)],
     labels: &Labels,
@@ -729,7 +791,6 @@ fn per_term(
     o: &RenderOptions,
     place: Place,
 ) -> Out {
-    let mut terms = first_seen(rows.iter().map(|r| r.term.as_str()));
     // The intercept of a path is rarely the question; keep it last.
     terms.sort_by_key(|t| is_intercept(t));
     let panels: Vec<Option<String>> = {
@@ -778,7 +839,7 @@ fn per_term(
                 aes = aes.color("model").group("model");
             }
             let mut plot = GGPlot::new(data).aes(aes);
-            // The zero line only when the estimates come near zero: it would
+            // The no-effect line only when the estimates come near it: it would
             // otherwise stretch the axis and flatten the path.
             let (lo, hi) = idx
                 .iter()
@@ -787,8 +848,8 @@ fn per_term(
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
                     (a.min(v), b.max(v))
                 });
-            if lo.is_finite() && lo - (hi - lo) * 0.25 <= 0.0 && hi + (hi - lo) * 0.25 >= 0.0 {
-                plot = look::hline(plot, 0.0);
+            if lo.is_finite() && lo - (hi - lo) * 0.25 <= null && hi + (hi - lo) * 0.25 >= null {
+                plot = look::hline(plot, null);
             }
             // Full-sample reference: grey band + dashed line.
             if let Some((_, e, rl, rh)) = reference.iter().find(|r| r.0 == *term) {

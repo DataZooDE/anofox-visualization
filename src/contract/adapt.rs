@@ -201,6 +201,10 @@ fn importance(rows: &[Row]) -> Option<Adapted> {
     }
     let mean = |r: &Row| num(r, "estimate").unwrap_or(f64::NEG_INFINITY);
     out.sort_by(|a, b| mean(b).total_cmp(&mean(a)));
+    // this order stays: "feature 9" may matter more than "feature 1"
+    for (i, r) in out.iter_mut().enumerate() {
+        r.insert("row_order".into(), i.into());
+    }
     adapted(
         "terms",
         out,

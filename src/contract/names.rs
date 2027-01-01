@@ -566,6 +566,120 @@ pub(super) fn posterior_terms(
     Some(out)
 }
 
+/// Column names that place an estimate in time. `t` is also a t statistic:
+/// see [`estimate_index`].
+const TIMES: &[&str] = &[
+    "time", "t", "ds", "date", "period", "day", "week", "month", "year",
+];
+
+/// #1638: the interval of a coefficient table under a short name: `lo` /
+/// `hi`, `low` / `high`, `lcl` / `ucl`, or the widest level's pair (`lo_95`,
+/// `hi_95`, which also gives `conf_level`), as `conf_low` / `conf_high`. An
+/// interval under a contract spelling wins.
+pub(super) fn estimate_interval(
+    rows: &[Row],
+    renamed: &mut Vec<(String, String)>,
+) -> Option<Vec<Row>> {
+    let keys = all_keys(rows);
+    let present = |c: &str| keys.iter().any(|k| target(k, false) == Some(c));
+    if !present("term")
+        || present("conf_low")
+        || present("conf_high")
+        || keys.iter().any(|k| interval_name(k).is_some())
+    {
+        return None;
+    }
+    let key = |n: &str| keys.iter().find(|k| norm(k) == n).map(|k| k.to_string());
+    let plain = [("lo", "hi"), ("low", "high"), ("lcl", "ucl")]
+        .iter()
+        .find_map(|(lo, hi)| key(lo).zip(key(hi)))
+        .map(|(lo, hi)| (lo, hi, None));
+    let (lo, hi, level) = plain.or_else(|| {
+        keys.iter()
+            .filter_map(|k| {
+                let (_, l) = level_side(k).filter(|(low, _)| *low)?;
+                let hi = keys.iter().find(|h| level_side(h) == Some((false, l)))?;
+                Some((k.to_string(), hi.to_string(), Some(l)))
+            })
+            .max_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+    })?;
+    let mut out = rename_columns(rows, &[(lo, "conf_low"), (hi, "conf_high")], renamed);
+    if let Some(l) = level.filter(|_| !present("conf_level")) {
+        for r in &mut out {
+            r.insert("conf_level".into(), J::from(l / 100.0));
+        }
+    }
+    Some(out)
+}
+
+/// #1638: one estimate per point in time (a coefficient function, an event
+/// study): the time column ([`TIMES`]: numbers or dates) as `index_value`,
+/// which draws a line with a band per term instead of a forest. Only when a
+/// term has several rows and the time tells them apart. `t` may be a t
+/// statistic: several terms must share their times, and a single term's table
+/// must not carry a standard error or a p-value.
+pub(super) fn estimate_index(
+    rows: &[Row],
+    renamed: &mut Vec<(String, String)>,
+) -> Option<Vec<Row>> {
+    let keys = all_keys(rows);
+    let present = |c: &str| keys.iter().any(|k| target(k, false) == Some(c));
+    if !present("term") || !present("estimate") || present("index_value") || present("window_end") {
+        return None;
+    }
+    let by: Vec<&&String> = keys
+        .iter()
+        .filter(|k| {
+            matches!(
+                target(k, false),
+                Some("term" | "model_id" | "model_name" | "id")
+            )
+        })
+        .collect();
+    let key = TIMES.iter().find_map(|n| {
+        let k = keys.iter().find(|k| norm(k) == *n)?;
+        let t = super::Table { rows, renamed: &[] };
+        let mut groups = std::collections::HashSet::new();
+        let mut times = std::collections::HashSet::new();
+        let mut cells = std::collections::HashSet::new();
+        let mut placed = 0;
+        for (r, x) in rows.iter().zip(t.xpos(k)) {
+            if x == ggplot_rs::prelude::Value::Na {
+                continue;
+            }
+            let x = super::stats::fin(&x)?.to_bits();
+            let g: String = by
+                .iter()
+                .map(|k| format!("{:?}\u{1}", r.get(k.as_str())))
+                .collect();
+            placed += 1;
+            groups.insert(g.clone());
+            times.insert(x);
+            if !cells.insert((g, x)) {
+                return None; // two rows at one time: something else splits them
+            }
+        }
+        let shared = if groups.len() > 1 {
+            times.len() < placed
+        } else {
+            *n != "t" || !(present("std_error") || present("p_value"))
+        };
+        (placed > groups.len() && shared).then(|| k.to_string())
+    })?;
+    let name = if norm(&key) == "ds" {
+        "date".to_string()
+    } else {
+        key.clone()
+    };
+    let mut out = rename_columns(rows, &[(key, "index_value")], renamed);
+    if !present("index_name") {
+        for r in &mut out {
+            r.insert("index_name".into(), J::String(name.clone()));
+        }
+    }
+    Some(out)
+}
+
 /// A survival curve's band under another name as `y_low` / `y_high`: the
 /// interval spellings [`rename`] reads as `conf_low` / `conf_high`, `lcl` /
 /// `ucl`, `low` / `high`, `lo` / `hi`, a level's pair (`lo_95`, `hi_95`) or

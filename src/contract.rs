@@ -145,14 +145,21 @@ fn render_plot(
         }
         // a posterior summary (`mean`, `q05`, `q95`) as a coefficient table
         "terms" => {
-            let post = names::posterior_terms(rows, &mut renamed);
-            let next = names::normalize(post.as_deref().unwrap_or(rows), options, &mut renamed);
-            next.or(post)
+            let mut out = names::estimate_interval(rows, &mut renamed);
+            out = names::posterior_terms(out.as_deref().unwrap_or(rows), &mut renamed).or(out);
+            out = names::estimate_index(out.as_deref().unwrap_or(rows), &mut renamed).or(out);
+            names::normalize(out.as_deref().unwrap_or(rows), options, &mut renamed).or(out)
         }
-        // a survival curve's band under its producer's names
+        // a survival curve's band under its producer's names; estimates with
+        // a short interval name or a time column (#1638)
         "curve" | "auto" => {
-            let next = names::normalize(rows, options, &mut renamed);
-            names::survival_band(next.as_deref().unwrap_or(rows), &mut renamed).or(next)
+            let mut out = None;
+            if plot == "auto" {
+                out = names::estimate_interval(rows, &mut renamed);
+                out = names::estimate_index(out.as_deref().unwrap_or(rows), &mut renamed).or(out);
+            }
+            out = names::normalize(out.as_deref().unwrap_or(rows), options, &mut renamed).or(out);
+            names::survival_band(out.as_deref().unwrap_or(rows), &mut renamed).or(out)
         }
         _ => names::normalize(rows, options, &mut renamed),
     };

@@ -12,6 +12,8 @@ SELECT anofox_plot_tests(t) FROM (VALUES ('b-a', 'a', 'b', 1.2, 0.4, 2.0, 0.003)
      t(test_id, group1, group2, estimate, conf_low, conf_high, p_adj);
 ```
 
+Several rows per `term` with a `time`, `t`, `date`, `period`, `week`, … column (event study, coefficient over time) draw a line with a band per term; no reshaping.
+
 Raw statsmodels, broom and pingouin tables need no renaming. Case, `.`, spaces and symbols don't count (`Std. Error` = `std_error`, `.fitted` = `fitted`), and these are read as well:
 
 | Column | Also |
@@ -21,7 +23,7 @@ Raw statsmodels, broom and pingouin tables need no renaming. Case, `.`, spaces a
 | `statistic` | `t`, `z`, `tvalues`, `t value`, `t_stat` |
 | `p_value` | `P>\|t\|`, `Pr(>\|t\|)`, `p-val`, `p-unc`, `pval`, `p` |
 | `p_adj` | `p-corr`, `padj`, `p_adjusted` |
-| `conf_low` / `conf_high` | `[0.025` / `0.975]`, `ci_lower` / `ci_upper`, `lower` / `upper`; or one `[low, high]` column `conf_int`, `ci`, `CI95%` |
+| `conf_low` / `conf_high` | `[0.025` / `0.975]`, `ci_lower` / `ci_upper`, `lower` / `upper`, with `term` also `lo` / `hi`, `lo_95` / `hi_95`; or one `[low, high]` column `conf_int`, `ci`, `CI95%` |
 | `yhat_lower` / `yhat_upper` | the same names, next to a `yhat` |
 | `residual`, `std_residual` | `resid`, `residuals`; `std_resid` |
 | `leverage`, `cooks_d` | `hat`, `hat_diag`; `cooksd`, `cooks_distance` |

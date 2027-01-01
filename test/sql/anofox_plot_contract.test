@@ -951,3 +951,21 @@ SELECT anofox_plot_prediction(q) LIKE '%80 %, 90 % intervals%'
 FROM (SELECT i AS period, i - 2.0 AS "q0.05", i - 1.0 AS "q0.1", i * 1.0 AS "q0.5", i + 1.0 AS "q0.9", i + 2.0 AS "q0.95" FROM range(9) r(i)) q;
 ----
 true
+
+# #1638: lo / hi are the interval of a term
+query I
+SELECT anofox_plot_terms(c) LIKE '%x1: 0.5 [0.2, 0.8]%' FROM (VALUES ('x1', 0.5, 0.2, 0.8)) c(term, estimate, lo, hi);
+----
+true
+
+# #1638: several times per term are a line, not a forest
+query I
+SELECT anofox_plot_terms(c) LIKE '%>week</text>%' FROM (SELECT 'effect' AS term, i AS week, i * 0.1 AS estimate, i * 0.1 - 0.2 AS lo, i * 0.1 + 0.2 AS hi FROM range(-3, 4) r(i)) c;
+----
+true
+
+# #1638: numbered terms count up although the macro sorts them as text
+query I
+SELECT regexp_matches(anofox_plot_terms(c), '(?s)>week -2<.*>week -1<.*>week 0<.*>week 2<.*>week 10<') OR regexp_matches(anofox_plot_terms(c), '(?s)>week 10<.*>week 2<.*>week 0<.*>week -1<.*>week -2<') FROM (SELECT 'week ' || i AS term, i * 0.1 AS estimate FROM unnest([-2, -1, 0, 2, 10]) r(i)) c;
+----
+true
